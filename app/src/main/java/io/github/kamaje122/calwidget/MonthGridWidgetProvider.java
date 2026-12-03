@@ -78,8 +78,8 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
     private static final String ACTION_NEXT_MONTH = "io.github.kamaje122.calwidget.MG_NEXT_MONTH";
     private static final String ACTION_RESET_MONTH = "io.github.kamaje122.calwidget.MG_RESET_MONTH";
 
-    // Caps single-widget ARGB_8888 bitmap safely around ~6.6 MB max even at 10x10 on QHD+/4K screens
-    private static final long MAX_BITMAP_PIXELS = 1_650_000L;
+    // Caps single-widget ARGB_8888 bitmap safely around ~3.8 MB max even at 10x10 on QHD+/4K screens
+    private static final long MAX_BITMAP_PIXELS = 950_000L;
 
     private static final String[] WEEKDAYS_SUN = {"日", "一", "二", "三", "四", "五", "六"};
     private static final String[] WEEKDAYS_MON = {"一", "二", "三", "四", "五", "六", "日"};
@@ -175,6 +175,8 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
                 }
                 break;
             }
+            case Intent.ACTION_MY_PACKAGE_REPLACED:
+            case Intent.ACTION_BOOT_COMPLETED:
             case Intent.ACTION_PROVIDER_CHANGED:
             case Intent.ACTION_TIME_CHANGED:
             case Intent.ACTION_TIMEZONE_CHANGED:
@@ -503,8 +505,12 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
         // 1. Card Background Theme & Opacity
         int cardBgColor = isDark ? 0xFF181C24 : 0xFFFFFFFF;
         int alpha255 = Math.round(alphaPct * 2.55f);
-        views.setInt(R.id.mg_card_bg, "setColorFilter", cardBgColor);
-        views.setInt(R.id.mg_card_bg, "setImageAlpha", alpha255);
+        int cardArgb = Color.argb(
+                alpha255,
+                Color.red(cardBgColor),
+                Color.green(cardBgColor),
+                Color.blue(cardBgColor));
+        views.setInt(R.id.mg_card_bg, "setBackgroundColor", cardArgb);
 
         // 2. Sync Header & Weekday Spacer Exact Heights
         views.setViewLayoutHeight(R.id.mg_header_bar, headerDp, TypedValue.COMPLEX_UNIT_DIP);

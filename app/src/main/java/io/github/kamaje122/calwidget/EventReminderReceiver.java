@@ -62,9 +62,13 @@ public final class EventReminderReceiver extends BroadcastReceiver {
                 return;
             }
 
-            case ACTION_CHECK_REMINDERS:
             case Intent.ACTION_BOOT_COMPLETED:
             case Intent.ACTION_MY_PACKAGE_REPLACED:
+                CalendarWidgetProvider.updateAll(appCtx);
+                runAsyncCheck(appCtx);
+                return;
+
+            case ACTION_CHECK_REMINDERS:
             case Intent.ACTION_TIME_CHANGED:
             case Intent.ACTION_TIMEZONE_CHANGED:
             default:
