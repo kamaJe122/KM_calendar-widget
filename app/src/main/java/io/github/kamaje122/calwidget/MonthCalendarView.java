@@ -47,13 +47,19 @@ public final class MonthCalendarView extends View {
     private Map<Long, List<CalendarEvent>> eventsByDay = new HashMap<>();
     private Listener listener;
 
+    private static final int TEXT_PAINT_FLAGS =
+            Paint.ANTI_ALIAS_FLAG
+                    | Paint.SUBPIXEL_TEXT_FLAG
+                    | Paint.LINEAR_TEXT_FLAG
+                    | Paint.FILTER_BITMAP_FLAG;
+
     private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint cellPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final TextPaint weekdayPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-    private final TextPaint dayLabelPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-    private final TextPaint pillTextPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final TextPaint weekdayPaint = new TextPaint(TEXT_PAINT_FLAGS);
+    private final TextPaint dayLabelPaint = new TextPaint(TEXT_PAINT_FLAGS);
+    private final TextPaint pillTextPaint = new TextPaint(TEXT_PAINT_FLAGS);
     private final RectF tmpRect = new RectF();
 
     private float dragTranslationX = 0f;

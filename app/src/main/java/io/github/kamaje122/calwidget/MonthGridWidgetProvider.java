@@ -15,9 +15,12 @@ import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.TextPaint;
 import android.text.TextUtils;
+import android.util.DisplayMetrics;
+import android.util.SizeF;
 import android.util.TypedValue;
 import android.view.View;
 import android.widget.RemoteViews;
@@ -28,15 +31,19 @@ import java.time.YearMonth;
 import java.time.ZoneId;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 /**
  * Full-Month Grid Desktop Widget ("全月曆桌面小工具 · 最高支援 10×10"):
- * - Renders a crisp, density-aware full-month calendar grid matching Screenshot_20261129-085525.png
+ * - Renders a crisp, 1:1 physical-pixel full-month calendar grid matching Screenshot_20261129-085525.png
  *   (Gregorian + Lunar day headers, Today badge, stacked colored event pills, and ••• overflow dots)
- * - Dynamically adapts from compact 2×2 all the way up to 10×10 cells on any Android launcher
+ * - Uses Android 12+ OPTION_APPWIDGET_SIZES & RemoteViews(Map<SizeF, RemoteViews>) so every launcher
+ *   orientation/size gets exact aspect ratio and 1:1 native display resolution without fitXY blur
  * - Every widget instance (appWidgetId) has 100% independent display & calendar settings,
  *   accessible via desktop long-press -> Reconfigure (鉛筆/設定) OR optional header ⚙ button
  */
@@ -80,8 +87,15 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
     private static final String ACTION_NEXT_MONTH = "io.github.kamaje122.calwidget.MG_NEXT_MONTH";
     private static final String ACTION_RESET_MONTH = "io.github.kamaje122.calwidget.MG_RESET_MONTH";
 
-    // Caps single-widget ARGB_8888 bitmap safely around ~3.8 MB max even at 10x10 on QHD+/4K screens
-    private static final long MAX_BITMAP_PIXELS = 950_000L;
+    // Native TextView-grade paint flags (subpixel glyph positioning + linear metrics + smooth color emoji bitmaps)
+    private static final int TEXT_PAINT_FLAGS =
+            Paint.ANTI_ALIAS_FLAG
+                    | Paint.SUBPIXEL_TEXT_FLAG
+                    | Paint.LINEAR_TEXT_FLAG
+                    | Paint.FILTER_BITMAP_FLAG;
+
+    // Conservative fallback budget only if a custom OEM ROM lowers AppWidgetService's 1.5x screen bitmap limit
+    private static final long SAFE_FALLBACK_PIXELS = 950_000L;
 
     private static final String[] WEEKDAYS_SUN = {"日", "一", "二", "三", "四", "五", "六"};
     private static final String[] WEEKDAYS_MON = {"一", "二", "三", "四", "五", "六", "日"};
@@ -407,11 +421,7 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
         ensureInitialized(context, appWidgetId);
         AppWidgetManager mgr = AppWidgetManager.getInstance(context);
         if (mgr == null) return;
-        try {
-            RemoteViews views = buildViews(context, mgr, appWidgetId);
-            mgr.updateAppWidget(appWidgetId, views);
-        } catch (RuntimeException ignored) {
-        }
+        applyWidgetUpdate(context, mgr, appWidgetId);
     }
 
     public static void updateAll(Context context) {
@@ -421,10 +431,27 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
         if (ids.length == 0) return;
         for (int id : ids) {
             ensureInitialized(context, id);
+            applyWidgetUpdate(context, mgr, id);
+        }
+    }
+
+    private static void applyWidgetUpdate(Context context, AppWidgetManager mgr, int appWidgetId) {
+        DisplayMetrics dm = context.getResources().getDisplayMetrics();
+        long screenPixels = Math.max(1_100_000L, (long) dm.widthPixels * (long) dm.heightPixels);
+        // AOSP AppWidgetServiceImpl caps per-widget RemoteViews bitmap cache at 1.50x screen pixels;
+        // 1.25x safely allows 100% 1:1 native physical pixel bitmaps without hitting the IPC cache limit.
+        long primaryBudget = Math.round(screenPixels * 1.25);
+        try {
+            RemoteViews views = buildViews(context, mgr, appWidgetId, primaryBudget, true);
+            mgr.updateAppWidget(appWidgetId, views);
+        } catch (IllegalArgumentException oversize) {
             try {
-                mgr.updateAppWidget(id, buildViews(context, mgr, id));
+                RemoteViews fallback = buildViews(
+                        context, mgr, appWidgetId, SAFE_FALLBACK_PIXELS, false);
+                mgr.updateAppWidget(appWidgetId, fallback);
             } catch (RuntimeException ignored) {
             }
+        } catch (RuntimeException ignored) {
         }
     }
 
@@ -441,7 +468,95 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
         return AppPrefs.isMonochromeMode(context);
     }
 
-    private static RemoteViews buildViews(Context context, AppWidgetManager mgr, int appWidgetId) {
+    private static List<SizeF> extractWidgetSizes(Bundle opts) {
+        if (opts == null) return Collections.emptyList();
+        ArrayList<SizeF> raw;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            raw = opts.getParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES, SizeF.class);
+        } else {
+            @SuppressWarnings("deprecation")
+            ArrayList<SizeF> legacy = opts.getParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES);
+            raw = legacy;
+        }
+        if (raw == null || raw.isEmpty()) return Collections.emptyList();
+
+        List<SizeF> clean = new ArrayList<>(raw.size());
+        for (SizeF s : raw) {
+            if (s == null) continue;
+            float w = s.getWidth();
+            float h = s.getHeight();
+            if (!(w > 1f && h > 1f) || Float.isNaN(w) || Float.isNaN(h)
+                    || Float.isInfinite(w) || Float.isInfinite(h)) {
+                continue;
+            }
+            if (!clean.contains(s)) {
+                clean.add(s);
+            }
+        }
+        return clean;
+    }
+
+    private static int pickActiveSizeIndex(List<SizeF> sizes, DisplayMetrics dm, boolean landscape) {
+        if (sizes.size() <= 1) return 0;
+        float density = Math.max(1f, dm.density);
+        float screenWDp = dm.widthPixels / density;
+        float screenHDp = dm.heightPixels / density;
+
+        int bestIdx = 0;
+        float bestScore = -Float.MAX_VALUE;
+        for (int i = 0; i < sizes.size(); i++) {
+            SizeF s = sizes.get(i);
+            float w = s.getWidth();
+            float h = s.getHeight();
+            float score = 0f;
+            if (w <= screenWDp * 1.08f && h <= screenHDp * 1.08f) {
+                score += 10_000f;
+            }
+            boolean sizeIsWide = w > h * 1.05f;
+            if (sizeIsWide == landscape) {
+                score += 2_000f;
+            }
+            score += Math.min(1_500f, (w * h) * 0.002f);
+            if (score > bestScore) {
+                bestScore = score;
+                bestIdx = i;
+            }
+        }
+        return bestIdx;
+    }
+
+    private static float clampDp(float v, float min, float max) {
+        return Math.max(min, Math.min(max, v));
+    }
+
+    private static long computeNativeGridPixels(float rawW, float rawH, float density) {
+        float wDp = clampDp(rawW, 110f, 2400f);
+        float hDp = clampDp(rawH, 110f, 2800f);
+        int headerDp = (hDp < 210f || wDp < 210f) ? 42 : 54;
+        int wPx = Math.max(180, Math.round(wDp * density));
+        int totalHPx = Math.max(200, Math.round(hDp * density));
+        int headerPx = Math.round(headerDp * density);
+        int gridHPx = Math.max(140, totalHPx - headerPx);
+        return (long) wPx * (long) gridHPx;
+    }
+
+    private static long computeNativePixelKey(float rawW, float rawH, float density) {
+        float wDp = clampDp(rawW, 110f, 2400f);
+        float hDp = clampDp(rawH, 110f, 2800f);
+        int headerDp = (hDp < 210f || wDp < 210f) ? 42 : 54;
+        int wPx = Math.max(180, Math.round(wDp * density));
+        int totalHPx = Math.max(200, Math.round(hDp * density));
+        int headerPx = Math.round(headerDp * density);
+        int gridHPx = Math.max(140, totalHPx - headerPx);
+        return (((long) wPx) << 32) | (gridHPx & 0xffffffffL);
+    }
+
+    private static RemoteViews buildViews(
+            Context context,
+            AppWidgetManager mgr,
+            int appWidgetId,
+            long totalPixelBudget,
+            boolean allowMultiSize) {
         ZoneId zone = ZoneId.systemDefault();
         LocalDate today = LocalDate.now(zone);
         int monthOffset = getMonthOffset(context, appWidgetId, today.toEpochDay());
@@ -461,39 +576,13 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
         boolean includeAllDay = CalendarWidgetProvider.showAllDay(context, appWidgetId);
         Set<String> hidden = CalendarWidgetProvider.hiddenCalendars(context, appWidgetId);
 
-        // Determine widget dimensions in dp from AppWidgetOptions (supports 2x2 up to 10x10+)
-        Bundle opts = mgr.getAppWidgetOptions(appWidgetId);
-        boolean landscape = context.getResources().getConfiguration().orientation
-                == Configuration.ORIENTATION_LANDSCAPE;
-        int widthDp = 340;
-        int heightDp = 400;
-        if (opts != null) {
-            int minW = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0);
-            int maxW = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 0);
-            int minH = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0);
-            int maxH = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0);
-            int candW = landscape ? (maxW > 0 ? maxW : minW) : (minW > 0 ? minW : maxW);
-            int candH = landscape ? (minH > 0 ? minH : maxH) : (maxH > 0 ? maxH : minH);
-            if (candW > 0) widthDp = candW;
-            if (candH > 0) heightDp = candH;
-        }
-        widthDp = Math.max(120, Math.min(2400, widthDp));
-        heightDp = Math.max(120, Math.min(2800, heightDp));
-
-        boolean compactHeader = heightDp < 210 || widthDp < 210;
-        int headerDp = compactHeader ? 42 : 54;
-        int gridHeightDp = Math.max(76, heightDp - headerDp);
-        int weekdayDp = compactHeader
-                ? 18
-                : Math.round(Math.max(19f, Math.min(30f, 24f * Math.min(1.15f, fontScale))));
-
         // Compute Month Grid start date & dynamic 5-row vs 6-row layout (matching Screenshot_20261129-085525.png)
         DayOfWeek firstDow = startMonday ? DayOfWeek.MONDAY : DayOfWeek.SUNDAY;
         LocalDate gridStart = ym.atDay(1).with(TemporalAdjusters.previousOrSame(firstDow));
         int rowCount = ym.atEndOfMonth().isBefore(gridStart.plusDays(35)) ? 5 : 6;
         LocalDate gridEnd = gridStart.plusDays(rowCount * 7L - 1L);
 
-        // Load & filter events for this widget's independent calendar checklist
+        // Load & filter events ONCE across all orientation sizes for this widget's checklist
         List<CalendarEvent> rawEvents = CalendarDataRepository.loadEventsInRange(
                 context, gridStart, gridEnd, hidden);
         List<CalendarEvent> filteredEvents;
@@ -507,6 +596,142 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
         }
         Map<Long, List<CalendarEvent>> byDay = CalendarDataRepository.groupEventsByEpochDay(
                 filteredEvents, gridStart.toEpochDay(), gridEnd.toEpochDay());
+
+        DisplayMetrics dm = context.getResources().getDisplayMetrics();
+        float density = Math.max(1f, dm.density);
+        boolean landscape = context.getResources().getConfiguration().orientation
+                == Configuration.ORIENTATION_LANDSCAPE;
+        Bundle opts = mgr.getAppWidgetOptions(appWidgetId);
+        List<SizeF> sizes = extractWidgetSizes(opts);
+        Map<Long, Bitmap> bitmapCache = new HashMap<>(4);
+
+        if (!sizes.isEmpty()) {
+            int activeIdx = pickActiveSizeIndex(sizes, dm, landscape);
+            if (!allowMultiSize || sizes.size() == 1) {
+                SizeF active = sizes.get(activeIdx);
+                return buildSingleSizeViews(
+                        context, appWidgetId, active.getWidth(), active.getHeight(),
+                        totalPixelBudget, ym, today, monthOffset, gridStart, rowCount,
+                        startMonday, showLunar, isDark, isMono, alphaPct, fontScale,
+                        dimMode, tapAction, showGear, byDay, bitmapCache);
+            }
+
+            // Allocate pixel budgets across unique SizeF dimensions so active orientation gets 1:1 native pixels
+            Map<Long, Long> uniqueNativeByKey = new LinkedHashMap<>(sizes.size());
+            long[] keyPerIndex = new long[sizes.size()];
+            long[] nativePerIndex = new long[sizes.size()];
+            for (int i = 0; i < sizes.size(); i++) {
+                SizeF s = sizes.get(i);
+                long key = computeNativePixelKey(s.getWidth(), s.getHeight(), density);
+                long nat = computeNativeGridPixels(s.getWidth(), s.getHeight(), density);
+                keyPerIndex[i] = key;
+                nativePerIndex[i] = nat;
+                uniqueNativeByKey.putIfAbsent(key, nat);
+            }
+
+            long sumUniqueNative = 0L;
+            for (long nat : uniqueNativeByKey.values()) {
+                sumUniqueNative += nat;
+            }
+
+            Map<Long, Long> budgetByKey = new HashMap<>(uniqueNativeByKey.size());
+            if (sumUniqueNative <= totalPixelBudget) {
+                // Every orientation fits at 100.0% 1:1 native physical display pixels!
+                budgetByKey.putAll(uniqueNativeByKey);
+            } else {
+                long screenPixels = Math.max(1_100_000L, (long) dm.widthPixels * (long) dm.heightPixels);
+                long activeKey = keyPerIndex[activeIdx];
+                long activeNat = nativePerIndex[activeIdx];
+                int inactiveCount = Math.max(0, uniqueNativeByKey.size() - 1);
+                long minReservePerInactive = 240_000L;
+                long maxForActive = Math.max(
+                        SAFE_FALLBACK_PIXELS,
+                        Math.min(Math.round(screenPixels * 0.95),
+                                totalPixelBudget - inactiveCount * minReservePerInactive));
+                long activeAlloc = Math.min(activeNat, maxForActive);
+                budgetByKey.put(activeKey, activeAlloc);
+
+                long remainingBudget = Math.max(minReservePerInactive * inactiveCount, totalPixelBudget - activeAlloc);
+                long inactiveNatSum = Math.max(1L, sumUniqueNative - activeNat);
+                for (Map.Entry<Long, Long> entry : uniqueNativeByKey.entrySet()) {
+                    long k = entry.getKey();
+                    if (k == activeKey) continue;
+                    long nat = entry.getValue();
+                    long share = Math.max(
+                            minReservePerInactive,
+                            Math.min(nat, Math.round((double) remainingBudget * nat / inactiveNatSum)));
+                    budgetByKey.put(k, share);
+                }
+            }
+
+            Map<SizeF, RemoteViews> sizeMap = new LinkedHashMap<>(sizes.size());
+            for (int i = 0; i < sizes.size(); i++) {
+                SizeF s = sizes.get(i);
+                Long b = budgetByKey.get(keyPerIndex[i]);
+                long sizeBudget = (b != null) ? b : SAFE_FALLBACK_PIXELS;
+                RemoteViews rv = buildSingleSizeViews(
+                        context, appWidgetId, s.getWidth(), s.getHeight(),
+                        sizeBudget, ym, today, monthOffset, gridStart, rowCount,
+                        startMonday, showLunar, isDark, isMono, alphaPct, fontScale,
+                        dimMode, tapAction, showGear, byDay, bitmapCache);
+                sizeMap.put(s, rv);
+            }
+            return new RemoteViews(sizeMap);
+        }
+
+        // Fallback for non-standard launchers that omit OPTION_APPWIDGET_SIZES
+        float screenWDp = dm.widthPixels / density;
+        float screenHDp = dm.heightPixels / density;
+        float widthDp = Math.max(200f, screenWDp - 32f);
+        float heightDp = Math.max(240f, screenHDp * 0.50f);
+        if (opts != null) {
+            int minW = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0);
+            int maxW = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 0);
+            int minH = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0);
+            int maxH = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0);
+            int candW = landscape ? (maxW > 0 ? maxW : minW) : (minW > 0 ? minW : maxW);
+            int candH = landscape ? (minH > 0 ? minH : maxH) : (maxH > 0 ? maxH : minH);
+            if (candW > 0) widthDp = candW;
+            if (candH > 0) heightDp = candH;
+        }
+
+        return buildSingleSizeViews(
+                context, appWidgetId, widthDp, heightDp,
+                totalPixelBudget, ym, today, monthOffset, gridStart, rowCount,
+                startMonday, showLunar, isDark, isMono, alphaPct, fontScale,
+                dimMode, tapAction, showGear, byDay, bitmapCache);
+    }
+
+    private static RemoteViews buildSingleSizeViews(
+            Context context,
+            int appWidgetId,
+            float rawWidthDp,
+            float rawHeightDp,
+            long maxAllowedPixels,
+            YearMonth ym,
+            LocalDate today,
+            int monthOffset,
+            LocalDate gridStart,
+            int rowCount,
+            boolean startMonday,
+            boolean showLunar,
+            boolean isDark,
+            boolean isMono,
+            int alphaPct,
+            float fontScale,
+            int dimMode,
+            int tapAction,
+            boolean showGear,
+            Map<Long, List<CalendarEvent>> byDay,
+            Map<Long, Bitmap> bitmapCache) {
+
+        float widthDp = clampDp(rawWidthDp, 110f, 2400f);
+        float heightDp = clampDp(rawHeightDp, 110f, 2800f);
+        boolean compactHeader = heightDp < 210f || widthDp < 210f;
+        int headerDp = compactHeader ? 42 : 54;
+        int weekdayDp = compactHeader
+                ? 18
+                : Math.round(Math.max(19f, Math.min(30f, 24f * Math.min(1.15f, fontScale))));
 
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_month_grid);
 
@@ -631,12 +856,14 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
             views.setOnClickPendingIntent(CELL_IDS[i], activityPi(context, reqBase + 10 + i, cellIntent));
         }
 
-        // 5. Render Crisp High-DPI Month Grid Bitmap
+        // 5. Render Crisp 1:1 Physical-Pixel Month Grid Bitmap
         Bitmap bmp = renderGridBitmap(
                 context,
                 widthDp,
-                gridHeightDp,
+                heightDp,
+                headerDp,
                 weekdayDp,
+                maxAllowedPixels,
                 ym,
                 today,
                 gridStart,
@@ -648,17 +875,26 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
                 alphaPct,
                 fontScale,
                 dimMode,
-                byDay);
+                byDay,
+                bitmapCache);
         views.setImageViewBitmap(R.id.mg_grid_image, bmp);
 
         return views;
     }
 
+    private static float snapLineCoord(float pos, int strokePx) {
+        return (strokePx % 2 == 1)
+                ? ((float) Math.floor(pos) + 0.5f)
+                : (float) Math.round(pos);
+    }
+
     private static Bitmap renderGridBitmap(
             Context context,
-            int widthDp,
-            int gridHeightDp,
+            float widthDp,
+            float totalHeightDp,
+            int headerDp,
             int weekdayDp,
+            long maxAllowedPixels,
             YearMonth ym,
             LocalDate today,
             LocalDate gridStart,
@@ -670,22 +906,34 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
             int alphaPct,
             float fontScale,
             int dimMode,
-            Map<Long, List<CalendarEvent>> eventsByDay) {
+            Map<Long, List<CalendarEvent>> eventsByDay,
+            Map<Long, Bitmap> bitmapCache) {
 
-        float rawDensity = context.getResources().getDisplayMetrics().density;
+        DisplayMetrics dm = context.getResources().getDisplayMetrics();
+        float rawDensity = Math.max(1f, dm.density);
+        // Match LinearLayout's exact integer pixel subtraction (totalHeightPx - headerPx) to 1 physical pixel
         int wPx = Math.max(180, Math.round(widthDp * rawDensity));
-        int hPx = Math.max(140, Math.round(gridHeightDp * rawDensity));
+        int totalHPx = Math.max(200, Math.round(totalHeightDp * rawDensity));
+        int headerPx = Math.round(headerDp * rawDensity);
+        int hPx = Math.max(140, totalHPx - headerPx);
         float d = rawDensity;
 
         long totalPixels = (long) wPx * (long) hPx;
-        if (totalPixels > MAX_BITMAP_PIXELS) {
-            float scale = (float) Math.sqrt((double) MAX_BITMAP_PIXELS / (double) totalPixels);
+        if (maxAllowedPixels > 0L && totalPixels > maxAllowedPixels) {
+            float scale = (float) Math.sqrt((double) maxAllowedPixels / (double) totalPixels);
             wPx = Math.max(180, Math.round(wPx * scale));
             hPx = Math.max(140, Math.round(hPx * scale));
             d = rawDensity * scale;
         }
 
+        long cacheKey = (((long) wPx) << 32) | (hPx & 0xffffffffL);
+        if (bitmapCache != null) {
+            Bitmap cached = bitmapCache.get(cacheKey);
+            if (cached != null) return cached;
+        }
+
         Bitmap bmp = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888);
+        bmp.setDensity(dm.densityDpi);
         Canvas canvas = new Canvas(bmp);
 
         AppTheme.Palette refPalette = AppTheme.of(isDark, isMono);
@@ -712,42 +960,46 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
                 ? (isDark ? 0xFFA3A3A3 : 0xFF555555)
                 : (isDark ? 0xFF9CA3AF : 0xFF5F6368);
 
-        float weekdayPx = weekdayDp * d;
+        float weekdayPx = Math.round(weekdayDp * d);
         float colW = wPx / 7f;
         float rowH = Math.max(1f, (hPx - weekdayPx) / (float) rowCount);
 
-        Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        // Pixel-snapped integer stroke width prevents 3-pixel grey anti-alias bleed on dividers
+        int gridStrokePx = Math.max(1, Math.round(0.65f * d));
+        Paint linePaint = new Paint();
+        linePaint.setAntiAlias(false);
         linePaint.setColor(gridLineColor);
-        linePaint.setStrokeWidth(Math.max(1f, 0.85f * d));
+        linePaint.setStrokeWidth(gridStrokePx);
 
         Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         fillPaint.setStyle(Paint.Style.FILL);
 
-        TextPaint weekdayPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        weekdayPaint.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        TextPaint weekdayPaint = new TextPaint(TEXT_PAINT_FLAGS);
+        weekdayPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         weekdayPaint.setTextAlign(Paint.Align.CENTER);
         weekdayPaint.setColor(textPrimary);
         float maxWkText = Math.min(weekdayPx * 0.68f, colW * 0.45f);
-        weekdayPaint.setTextSize(Math.min(maxWkText, 14.5f * d * Math.min(1.15f, fontScale)));
+        weekdayPaint.setTextSize(Math.min(maxWkText, 14.2f * d * Math.min(1.15f, fontScale)));
 
         // Draw Weekday Labels ("日  一  二  三  四  五  六")
         String[] weekdays = startMonday ? WEEKDAYS_MON : WEEKDAYS_SUN;
         Paint.FontMetrics wkFm = weekdayPaint.getFontMetrics();
-        float wkBaseline = (weekdayPx - wkFm.bottom - wkFm.top) * 0.5f;
+        float wkBaseline = Math.round((weekdayPx - wkFm.bottom - wkFm.top) * 0.5f);
         for (int c = 0; c < 7; c++) {
             canvas.drawText(weekdays[c], c * colW + colW * 0.5f, wkBaseline, weekdayPaint);
         }
 
-        // Draw Vertical Hairlines (starting from top of weekday bar down to bottom, matching Screenshot_20261129-085525.png)
+        // Draw Crisp Vertical Hairlines
         for (int c = 1; c < 7; c++) {
-            float x = Math.round(c * colW) + 0.5f;
+            float x = snapLineCoord(c * colW, gridStrokePx);
             canvas.drawLine(x, 0f, x, hPx, linePaint);
         }
 
-        // Draw Horizontal Hairlines (below weekday bar & between each week row)
-        canvas.drawLine(0f, Math.round(weekdayPx) + 0.5f, wPx, Math.round(weekdayPx) + 0.5f, linePaint);
+        // Draw Crisp Horizontal Hairlines
+        float wkLineY = snapLineCoord(weekdayPx, gridStrokePx);
+        canvas.drawLine(0f, wkLineY, wPx, wkLineY, linePaint);
         for (int r = 1; r < rowCount; r++) {
-            float y = Math.round(weekdayPx + r * rowH) + 0.5f;
+            float y = snapLineCoord(weekdayPx + r * rowH, gridStrokePx);
             canvas.drawLine(0f, y, wPx, y, linePaint);
         }
 
@@ -757,22 +1009,22 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
             cellScale = Math.min(cellScale, Math.max(0.62f, rowH / (52f * d)));
         }
 
-        TextPaint dayPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        TextPaint dayPaint = new TextPaint(TEXT_PAINT_FLAGS);
         dayPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        dayPaint.setTextSize(10.6f * d * cellScale);
+        dayPaint.setTextSize(10.8f * d * cellScale);
 
-        TextPaint todayNumPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        TextPaint todayNumPaint = new TextPaint(TEXT_PAINT_FLAGS);
         todayNumPaint.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         todayNumPaint.setTextAlign(Paint.Align.CENTER);
-        todayNumPaint.setTextSize(10.6f * d * cellScale);
+        todayNumPaint.setTextSize(10.8f * d * cellScale);
 
-        TextPaint pillTextPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        TextPaint pillTextPaint = new TextPaint(TEXT_PAINT_FLAGS);
         pillTextPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        pillTextPaint.setTextSize(10.3f * d * cellScale);
+        pillTextPaint.setTextSize(10.5f * d * cellScale);
 
-        float dayHeaderH = Math.min(rowH * 0.44f, 21.0f * d * cellScale);
-        float pillH = 15.6f * d * cellScale;
-        float pillGap = 2.1f * d * Math.min(1.1f, cellScale);
+        float dayHeaderH = Math.round(Math.min(rowH * 0.44f, 21.0f * d * cellScale));
+        float pillH = Math.max(8f, Math.round(15.8f * d * cellScale));
+        float pillGap = Math.max(1f, Math.round(2.0f * d * Math.min(1.1f, cellScale)));
         float pillRadius = 3.6f * d;
 
         boolean canFitLunar = showLunar && colW >= 37f * d;
@@ -781,8 +1033,8 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
         RectF rect = new RectF();
 
         for (int r = 0; r < rowCount; r++) {
-            float top = weekdayPx + r * rowH;
-            float bottom = top + rowH;
+            float top = Math.round(weekdayPx + r * rowH);
+            float bottom = Math.round(weekdayPx + (r + 1) * rowH);
 
             for (int c = 0; c < 7; c++) {
                 LocalDate date = gridStart.plusDays(r * 7L + c);
@@ -792,18 +1044,18 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
                 boolean isToday = date.equals(today);
                 boolean isPast = date.isBefore(today);
 
-                float left = c * colW;
-                float right = left + colW;
+                float left = Math.round(c * colW);
+                float right = Math.round((c + 1) * colW);
                 float centerX = (left + right) * 0.5f;
 
                 boolean desaturateCell = (dimMode == DIM_PAST_DAYS && isPast);
                 if (desaturateCell && alphaPct > 15) {
                     int washAlpha = Math.round((isDark ? 38 : 13) * (alphaPct / 100f));
                     fillPaint.setColor(Color.argb(washAlpha, 0, 0, 0));
-                    canvas.drawRect(left + 0.5f, top + 0.5f, right - 0.5f, bottom - 0.5f, fillPaint);
+                    canvas.drawRect(left + gridStrokePx, top + gridStrokePx, right, bottom, fillPaint);
                 }
 
-                // 1. Day Header ("1 (廿三)", or Today "[29] (廿一)" matching Screenshot_20261129-085525.png!)
+                // 1. Day Header ("1 (廿三)", or Today "[3] (廿五)")
                 String dayNum = String.valueOf(date.getDayOfMonth());
                 String lunarSuffix = "";
                 if (canFitLunar) {
@@ -813,14 +1065,14 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
 
                 Paint.FontMetrics dfm = dayPaint.getFontMetrics();
                 float headerCenterY = top + dayHeaderH * 0.52f;
-                float dayBaseline = headerCenterY - (dfm.top + dfm.bottom) * 0.5f;
+                float dayBaseline = Math.round(headerCenterY - (dfm.top + dfm.bottom) * 0.5f);
 
                 if (isToday) {
                     float numW = todayNumPaint.measureText(dayNum);
-                    float badgeH = Math.min(dayHeaderH - 2f * d, 16.8f * d * cellScale);
-                    float badgeW = Math.max(badgeH, numW + 7.2f * d * cellScale);
+                    float badgeH = Math.round(Math.min(dayHeaderH - 2f * d, 17.0f * d * cellScale));
+                    float badgeW = Math.round(Math.max(badgeH, numW + 7.2f * d * cellScale));
                     float lunarW = lunarSuffix.isEmpty() ? 0f : dayPaint.measureText(lunarSuffix);
-                    float gapAfterBadge = lunarSuffix.isEmpty() ? 0f : 1.4f * d;
+                    float gapAfterBadge = lunarSuffix.isEmpty() ? 0f : Math.round(1.5f * d);
                     float totalW = badgeW + gapAfterBadge + lunarW;
 
                     if (totalW > colW - 2f * d && !lunarSuffix.isEmpty()) {
@@ -828,14 +1080,14 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
                         totalW = badgeW;
                     }
 
-                    float startX = centerX - totalW * 0.5f;
-                    rect.set(startX, headerCenterY - badgeH * 0.5f,
-                            startX + badgeW, headerCenterY + badgeH * 0.5f);
+                    float startX = Math.round(centerX - totalW * 0.5f);
+                    float badgeTop = Math.round(headerCenterY - badgeH * 0.5f);
+                    rect.set(startX, badgeTop, startX + badgeW, badgeTop + badgeH);
                     fillPaint.setColor(todayBadgeBg);
                     canvas.drawRoundRect(rect, badgeH * 0.5f, badgeH * 0.5f, fillPaint);
 
                     Paint.FontMetrics tfm = todayNumPaint.getFontMetrics();
-                    float tBase = headerCenterY - (tfm.top + tfm.bottom) * 0.5f;
+                    float tBase = Math.round(badgeTop + (badgeH - tfm.bottom - tfm.top) * 0.5f);
                     todayNumPaint.setColor(todayBadgeFg);
                     canvas.drawText(dayNum, startX + badgeW * 0.5f, tBase, todayNumPaint);
 
@@ -865,7 +1117,7 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
                 if (dayEvents == null || dayEvents.isEmpty()) continue;
 
                 float pillsTop = top + dayHeaderH;
-                float availH = (bottom - 2.0f * d) - pillsTop;
+                float availH = (bottom - Math.round(2.0f * d)) - pillsTop;
                 if (availH < pillH * 0.75f) continue;
 
                 int fullSlots = Math.max(1, (int) ((availH + pillGap) / (pillH + pillGap)));
@@ -881,7 +1133,7 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
                             : Math.max(0, fullSlots - 1);
                 }
 
-                float yCursor = pillsTop;
+                float yCursor = Math.round(pillsTop);
                 Paint.FontMetrics pfm = pillTextPaint.getFontMetrics();
 
                 for (int i = 0; i < renderCount; i++) {
@@ -889,10 +1141,12 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
                     boolean contLeft = c > 0 && ev.startEpochDay < epochDay;
                     boolean contRight = c < 6 && ev.endEpochDay > epochDay;
 
-                    float pLeft = contLeft ? (left + 0.6f * d) : (left + 1.8f * d);
-                    float pRight = contRight ? (right - 0.6f * d) : (right - 1.8f * d);
-                    float actualH = Math.min(pillH, bottom - 1.5f * d - yCursor);
-                    rect.set(pLeft, yCursor, pRight, yCursor + actualH);
+                    int pLeft = Math.round(contLeft ? (left + 0.6f * d) : (left + 1.8f * d));
+                    int pRight = Math.round(contRight ? (right - 0.6f * d) : (right - 1.8f * d));
+                    int pillTop = Math.round(yCursor);
+                    int actualH = Math.round(Math.min(pillH, bottom - 1.5f * d - pillTop));
+                    int pillBottom = pillTop + Math.max(4, actualH);
+                    rect.set(pLeft, pillTop, pRight, pillBottom);
 
                     int pillBg = desaturateCell
                             ? AppTheme.pastPillColor(ev.color, refPalette)
@@ -905,15 +1159,19 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
                                 ? AppTheme.pastTextColorOnPill(ev.color, refPalette)
                                 : AppTheme.textColorOnPill(pillBg);
                         pillTextPaint.setColor(pillFg);
-                        float pBase = yCursor + (actualH - pfm.bottom - pfm.top) * 0.5f;
+                        float pBase = Math.round(pillTop + ((pillBottom - pillTop) - pfm.bottom - pfm.top) * 0.5f);
 
-                        canvas.save();
-                        canvas.clipRect(pLeft + 2.2f * d, yCursor, pRight - 1.6f * d, yCursor + actualH);
-                        canvas.drawText(ev.title, pLeft + 2.5f * d, pBase, pillTextPaint);
-                        canvas.restore();
+                        int clipLeft = pLeft + Math.max(1, Math.round(2.2f * d));
+                        int clipRight = pRight - Math.max(1, Math.round(1.5f * d));
+                        if (clipRight > clipLeft) {
+                            canvas.save();
+                            canvas.clipRect(clipLeft, pillTop, clipRight, pillBottom);
+                            canvas.drawText(ev.title, pLeft + Math.round(2.5f * d), pBase, pillTextPaint);
+                            canvas.restore();
+                        }
                     }
 
-                    yCursor += pillH + pillGap;
+                    yCursor = pillTop + pillH + pillGap;
                 }
 
                 // Draw 3 crisp geometric dots "•••" at bottom-left when there are more events
@@ -930,6 +1188,9 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
             }
         }
 
+        if (bitmapCache != null) {
+            bitmapCache.put(cacheKey, bmp);
+        }
         return bmp;
     }
 
