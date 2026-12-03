@@ -54,6 +54,10 @@
     <!-- Widget Strings -->
     <string name="widget_label">月曆＋今日行程 5×2</string>
     <string name="widget_description">左邊月曆（含週數）、右邊當日行程，支援多個小工具各自設定不同日曆與全天開關。</string>
+    <string name="month_widget_label">全月曆（自由縮放最高 10×10）</string>
+    <string name="month_widget_description">完整農曆＋彩色行程方塊全月曆桌面小工具，可自由縮放至最高 10×10 格，每個小工具皆可獨立設定主題、字體、飽和度與顯示日曆。</string>
+    <string name="btn_pin_month_grid">② 新增「全月曆小工具（最高 10×10）」到桌面</string>
+    <string name="btn_pin_agenda">③ 新增「5×2 月曆＋今日清單」到桌面</string>
     <string name="month_title">%d月</string>
     <string name="week_title">第 %d 週</string>
     <string name="day_title">%d日</string>
@@ -64,5 +68,5 @@
     <string name="need_permission">點這裡設定\n行事曆或 Notion</string>
     <string name="add_event">新增行程</string>
 
-    <string name="main_tips">小工具操作：\n• 桌面可放多個小工具，各自設定不同的全天開關與日曆清單\n• 長按桌面小工具 → 點「設定（鉛筆）」可直接調整該小工具\n• 點任一日期 → 右邊顯示那一天的行程（各小工具獨立記憶）\n• 點灰色日期 → 跳到上／下個月；點左上角月份 → 回到今天\n• 點系統行程 → 開啟行事曆 App；點 Notion 行程 → 直接開啟 Notion 頁面\n• 點 ＋ → 新增行程</string>
+    <string name="main_tips">小工具操作：\n• 桌面可同時放多個「全月曆（最高 10×10）」或「5×2 清單」小工具，每個小工具都有完全獨立的顯示設定與日曆清單\n• 在桌面「長按任一小工具 → 點設定（鉛筆圖示）」，或點小工具右上角「⚙」，即可直接開啟該小工具的專屬設定頁\n• 全月曆小工具支援「＜」「＞」直接在桌面翻看上／下個月，點左上角月份即可回到本月\n• 長按小工具拖拉邊框即可自由調整大小（最高支援 10×10 格，拉越大每格自動顯示越多筆行程）</string>
 </resources>

@@ -1,0 +1,247 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/mg_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/mg_clip_round_24"
+    android:clipToOutline="true">
+
+    <ImageView
+        android:id="@+id/mg_card_bg"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:src="@drawable/mg_card_bg_shape" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+
+        <!-- Header Bar matching Screenshot_20261129-085525.png -->
+        <LinearLayout
+            android:id="@+id/mg_header_bar"
+            android:layout_width="match_parent"
+            android:layout_height="54dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="16dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="2dp">
+
+            <LinearLayout
+                android:id="@+id/mg_title_box"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:gravity="center_vertical"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/mg_month_title"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:includeFontPadding="false"
+                    android:singleLine="true"
+                    android:text="11月"
+                    android:textColor="#111827"
+                    android:textSize="19sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/mg_lunar_subtitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:ellipsize="end"
+                    android:includeFontPadding="false"
+                    android:singleLine="true"
+                    android:text="丙午年九月 - 十月"
+                    android:textColor="#1F2937"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <ImageView
+                android:id="@+id/mg_btn_settings"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="此小工具專屬顯示設定"
+                android:padding="7dp"
+                android:src="@drawable/ic_mg_settings"
+                android:tint="#6B7280" />
+
+            <ImageView
+                android:id="@+id/mg_btn_prev"
+                android:layout_width="38dp"
+                android:layout_height="36dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="上個月"
+                android:padding="7dp"
+                android:src="@drawable/ic_mg_chevron_left"
+                android:tint="#111827" />
+
+            <ImageView
+                android:id="@+id/mg_btn_next"
+                android:layout_width="38dp"
+                android:layout_height="36dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="下個月"
+                android:padding="7dp"
+                android:src="@drawable/ic_mg_chevron_right"
+                android:tint="#111827" />
+
+            <FrameLayout
+                android:id="@+id/mg_btn_add"
+                android:layout_width="48dp"
+                android:layout_height="32dp"
+                android:layout_marginStart="6dp"
+                android:contentDescription="@string/add_event"
+                android:foreground="?android:attr/selectableItemBackgroundBorderless">
+
+                <ImageView
+                    android:id="@+id/mg_btn_add_bg"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/mg_add_pill_bg"
+                    android:tint="#0F0F12" />
+
+                <ImageView
+                    android:id="@+id/mg_btn_add_icon"
+                    android:layout_width="19dp"
+                    android:layout_height="19dp"
+                    android:layout_gravity="center"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_mg_plus"
+                    android:tint="#FFFFFF" />
+            </FrameLayout>
+        </LinearLayout>
+
+        <!-- Dynamic Canvas Month Grid + Pixel-Aligned 6x7 Interactive Cell Hit Matrix -->
+        <FrameLayout
+            android:id="@+id/mg_grid_frame"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <ImageView
+                android:id="@+id/mg_grid_image"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:importantForAccessibility="no"
+                android:scaleType="fitXY" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:orientation="vertical">
+
+                <View
+                    android:id="@+id/mg_weekday_spacer"
+                    android:layout_width="match_parent"
+                    android:layout_height="24dp" />
+
+                <!-- Row 0 -->
+                <LinearLayout
+                    android:id="@+id/mg_row_0"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:orientation="horizontal">
+                    <FrameLayout android:id="@+id/mg_c0" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c5" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c6" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                </LinearLayout>
+
+                <!-- Row 1 -->
+                <LinearLayout
+                    android:id="@+id/mg_row_1"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:orientation="horizontal">
+                    <FrameLayout android:id="@+id/mg_c7" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c8" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c9" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c10" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c11" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c12" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c13" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                </LinearLayout>
+
+                <!-- Row 2 -->
+                <LinearLayout
+                    android:id="@+id/mg_row_2"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:orientation="horizontal">
+                    <FrameLayout android:id="@+id/mg_c14" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c15" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c16" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c17" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c18" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c19" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c20" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                </LinearLayout>
+
+                <!-- Row 3 -->
+                <LinearLayout
+                    android:id="@+id/mg_row_3"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:orientation="horizontal">
+                    <FrameLayout android:id="@+id/mg_c21" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c22" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c23" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c24" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c25" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c26" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c27" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                </LinearLayout>
+
+                <!-- Row 4 -->
+                <LinearLayout
+                    android:id="@+id/mg_row_4"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:orientation="horizontal">
+                    <FrameLayout android:id="@+id/mg_c28" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c29" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c30" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c31" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c32" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c33" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c34" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                </LinearLayout>
+
+                <!-- Row 5 (dynamically GONE on 5-week months like Nov 2026!) -->
+                <LinearLayout
+                    android:id="@+id/mg_row_5"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:orientation="horizontal">
+                    <FrameLayout android:id="@+id/mg_c35" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c36" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c37" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c38" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c39" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c40" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                    <FrameLayout android:id="@+id/mg_c41" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="?android:attr/selectableItemBackground" />
+                </LinearLayout>
+            </LinearLayout>
+        </FrameLayout>
+    </LinearLayout>
+</FrameLayout>

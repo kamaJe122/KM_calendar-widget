@@ -64,6 +64,21 @@
                 android:text="@string/btn_finish_configure" />
         </LinearLayout>
 
+        <Button
+            android:id="@+id/btn_toggle_global_backend"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="⚙️ 展開全域後台設定（連接 Notion · 檢查更新 · 新增其他小工具）▾"
+            android:textSize="13sp"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:id="@+id/global_backend_container"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -154,11 +169,18 @@
             android:text="@string/btn_grant" />
 
         <Button
-            android:id="@+id/btn_pin"
+            android:id="@+id/btn_pin_month_grid"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="@string/btn_pin" />
+            android:text="@string/btn_pin_month_grid" />
+
+        <Button
+            android:id="@+id/btn_pin"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="@string/btn_pin_agenda" />
 
         <!-- Notion Integration Card -->
         <LinearLayout
@@ -327,13 +349,14 @@
                     android:textSize="13sp" />
             </LinearLayout>
         </LinearLayout>
+        </LinearLayout>
 
         <!-- Per-Widget Instance Selector Card -->
         <LinearLayout
             android:id="@+id/widget_selector_card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="28dp"
+            android:layout_marginTop="20dp"
             android:background="@drawable/card_bg"
             android:orientation="vertical"
             android:padding="16dp">
@@ -421,49 +444,68 @@
             android:text="@string/show_all_day"
             android:textSize="15sp" />
 
+        <!-- Exclusive Display Options for Full-Month Grid Widget (up to 10x10) -->
         <LinearLayout
+            android:id="@+id/month_grid_settings_container"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:minHeight="48dp"
-            android:orientation="horizontal">
+            android:layout_marginTop="6dp"
+            android:background="@drawable/card_bg"
+            android:orientation="vertical"
+            android:padding="14dp"
+            android:visibility="gone" />
+
+        <!-- Exclusive Display Options for 5x2 Agenda List Widget -->
+        <LinearLayout
+            android:id="@+id/agenda_days_section"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:minHeight="48dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/days_label"
+                    android:textSize="15sp" />
+
+                <Button
+                    android:id="@+id/btn_days_minus"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:text="−"
+                    android:textSize="18sp" />
+
+                <TextView
+                    android:id="@+id/days_value"
+                    android:layout_width="64dp"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btn_days_plus"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:text="＋"
+                    android:textSize="18sp" />
+            </LinearLayout>
 
             <TextView
-                android:layout_width="0dp"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="@string/days_label"
-                android:textSize="15sp" />
-
-            <Button
-                android:id="@+id/btn_days_minus"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:text="−"
-                android:textSize="18sp" />
-
-            <TextView
-                android:id="@+id/days_value"
-                android:layout_width="64dp"
-                android:layout_height="wrap_content"
-                android:gravity="center"
-                android:textSize="16sp"
-                android:textStyle="bold" />
-
-            <Button
-                android:id="@+id/btn_days_plus"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:text="＋"
-                android:textSize="18sp" />
+                android:lineSpacingExtra="3dp"
+                android:text="@string/days_hint"
+                android:textSize="13sp" />
         </LinearLayout>
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:lineSpacingExtra="3dp"
-            android:text="@string/days_hint"
-            android:textSize="13sp" />
 
         <!-- Calendars Checklist (Scoped to Selected Widget) -->
         <TextView
@@ -491,10 +533,18 @@
             android:layout_marginTop="8dp"
             android:orientation="vertical" />
 
+        <Button
+            android:id="@+id/btn_finish_configure_bottom"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="@string/btn_finish_configure"
+            android:visibility="gone" />
+
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="28dp"
+            android:layout_marginTop="24dp"
             android:lineSpacingExtra="4dp"
             android:text="@string/main_tips"
             android:textSize="15sp" />

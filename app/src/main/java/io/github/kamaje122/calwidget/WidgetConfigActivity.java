@@ -29,8 +29,10 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -45,8 +47,8 @@ import java.util.Set;
 
 /**
  * Dedicated configuration & management screen for:
- * - Per-widget independent settings (show all-day, days count, per-widget calendar checklist, nicknames)
- * - Launcher APPWIDGET_CONFIGURE / reconfigurable widget support
+ * - Per-widget independent settings for both Full-Month Grid Widgets (up to 10×10) & 5×2 Agenda Widgets
+ * - Launcher APPWIDGET_CONFIGURE / desktop long-press reconfigurable widget support
  * - Notion Integration Token, Access permissions, URL/ID import, and custom views
  * - GitHub Releases In-App OTA Updater
  */
@@ -62,12 +64,17 @@ public class WidgetConfigActivity extends Activity {
 
     private boolean askedOnce;
     private int configureWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID;
-    private int editingProfileId = -1;
+    private int editingProfileId = -999;
     private boolean updatingControlsProgrammatically;
+    private boolean globalBackendExpanded = true;
 
+    private ScrollView mainScroll;
     private LinearLayout configBannerCard;
     private TextView configBannerText;
     private Button btnBackToApp;
+    private Button btnToggleGlobalBackend;
+    private LinearLayout globalBackendContainer;
+    private Button btnFinishConfigureBottom;
 
     private TextView status;
     private Button grant;
@@ -78,6 +85,8 @@ public class WidgetConfigActivity extends Activity {
     private Button btnRenameWidget;
     private Button btnCopyToAll;
     private Switch switchAllDay;
+    private LinearLayout monthGridSettingsContainer;
+    private LinearLayout agendaDaysSection;
     private TextView daysValue;
     private TextView sectionDisplayTitle;
     private TextView sectionCalendarsTitle;
@@ -106,6 +115,7 @@ public class WidgetConfigActivity extends Activity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
+        mainScroll = findViewById(R.id.main_scroll);
         btnBackToApp = findViewById(R.id.btn_back_to_calendar);
         if (btnBackToApp != null) {
             btnBackToApp.setOnClickListener(v -> finish());
@@ -119,7 +129,16 @@ public class WidgetConfigActivity extends Activity {
 
         configBannerCard = findViewById(R.id.config_banner_card);
         configBannerText = findViewById(R.id.config_banner_text);
+        btnToggleGlobalBackend = findViewById(R.id.btn_toggle_global_backend);
+        globalBackendContainer = findViewById(R.id.global_backend_container);
+        btnFinishConfigureBottom = findViewById(R.id.btn_finish_configure_bottom);
+
         findViewById(R.id.btn_finish_configure).setOnClickListener(v -> finishWidgetConfiguration());
+        btnFinishConfigureBottom.setOnClickListener(v -> finishWidgetConfiguration());
+        btnToggleGlobalBackend.setOnClickListener(v -> {
+            globalBackendExpanded = !globalBackendExpanded;
+            syncGlobalBackendVisibility();
+        });
 
         updateStatus = findViewById(R.id.update_status);
         updateProgress = findViewById(R.id.update_progress);
@@ -146,9 +165,18 @@ public class WidgetConfigActivity extends Activity {
             }
         });
 
+        findViewById(R.id.btn_pin_month_grid).setOnClickListener(v -> {
+            AppWidgetManager mgr = AppWidgetManager.getInstance(this);
+            if (mgr != null && mgr.isRequestPinAppWidgetSupported()) {
+                mgr.requestPinAppWidget(new ComponentName(this, MonthGridWidgetProvider.class), null, null);
+            } else {
+                Toast.makeText(this, R.string.pin_unsupported, Toast.LENGTH_LONG).show();
+            }
+        });
+
         findViewById(R.id.btn_pin).setOnClickListener(v -> {
             AppWidgetManager mgr = AppWidgetManager.getInstance(this);
-            if (mgr.isRequestPinAppWidgetSupported()) {
+            if (mgr != null && mgr.isRequestPinAppWidgetSupported()) {
                 mgr.requestPinAppWidget(new ComponentName(this, CalendarWidgetProvider.class), null, null);
             } else {
                 Toast.makeText(this, R.string.pin_unsupported, Toast.LENGTH_LONG).show();
@@ -197,6 +225,8 @@ public class WidgetConfigActivity extends Activity {
         editingTargetLabel = findViewById(R.id.editing_target_label);
         btnRenameWidget = findViewById(R.id.btn_rename_widget);
         btnCopyToAll = findViewById(R.id.btn_copy_to_all);
+        monthGridSettingsContainer = findViewById(R.id.month_grid_settings_container);
+        agendaDaysSection = findViewById(R.id.agenda_days_section);
         sectionDisplayTitle = findViewById(R.id.section_display_title);
         sectionCalendarsTitle = findViewById(R.id.section_calendars_title);
 
@@ -255,37 +285,68 @@ public class WidgetConfigActivity extends Activity {
         refresh();
     }
 
+    private void syncGlobalBackendVisibility() {
+        if (configureWidgetId > 0) {
+            btnToggleGlobalBackend.setVisibility(View.VISIBLE);
+            globalBackendContainer.setVisibility(globalBackendExpanded ? View.VISIBLE : View.GONE);
+            btnToggleGlobalBackend.setText(globalBackendExpanded
+                    ? "▲ 收合全域後台設定（僅顯示此小工具專屬設定）"
+                    : "⚙️ 展開全域後台設定（連接 Notion · 檢查更新 · 新增其他小工具）▾");
+        } else {
+            btnToggleGlobalBackend.setVisibility(View.GONE);
+            globalBackendContainer.setVisibility(View.VISIBLE);
+        }
+    }
+
     private void applyConfigureIntent(Intent intent) {
         int id = intent != null
                 ? intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
                 : AppWidgetManager.INVALID_APPWIDGET_ID;
         if (id != AppWidgetManager.INVALID_APPWIDGET_ID && id > 0) {
             configureWidgetId = id;
-            CalendarWidgetProvider.ensureWidgetInitialized(this, configureWidgetId);
+            if (MonthGridWidgetProvider.isMonthGridWidget(this, configureWidgetId)) {
+                MonthGridWidgetProvider.ensureInitialized(this, configureWidgetId);
+            } else {
+                CalendarWidgetProvider.ensureWidgetInitialized(this, configureWidgetId);
+            }
             editingProfileId = configureWidgetId;
+            globalBackendExpanded = false;
 
             Intent resultValue = new Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, configureWidgetId);
             setResult(RESULT_OK, resultValue);
 
             configBannerCard.setVisibility(View.VISIBLE);
-            configBannerText.setText("🎯 正在個別設定「"
-                    + CalendarWidgetProvider.getWidgetName(this, configureWidgetId)
-                    + "」\n下方調整的「顯示全天」、「顯示天數」與「勾選的日曆」，只會套用到這一個小工具！");
+            btnFinishConfigureBottom.setVisibility(View.VISIBLE);
+            updateConfigBannerLabel(configureWidgetId);
             if (btnBackToApp != null) {
                 btnBackToApp.setVisibility(View.GONE);
             }
+            syncGlobalBackendVisibility();
+            if (mainScroll != null) {
+                mainScroll.post(() -> mainScroll.scrollTo(0, 0));
+            }
         } else {
+            configureWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID;
+            globalBackendExpanded = true;
             configBannerCard.setVisibility(View.GONE);
+            btnFinishConfigureBottom.setVisibility(View.GONE);
             if (btnBackToApp != null) {
                 btnBackToApp.setVisibility(View.VISIBLE);
             }
-            int[] activeIds = CalendarWidgetProvider.getActiveWidgetIds(this);
-            if (editingProfileId < 0) {
-                editingProfileId = activeIds.length > 0
-                        ? activeIds[0]
-                        : CalendarWidgetProvider.PROFILE_DEFAULT;
+            syncGlobalBackendVisibility();
+            int[] allIds = CalendarWidgetProvider.getAllActiveWidgetIds(this);
+            if (editingProfileId == -999) {
+                editingProfileId = allIds.length > 0
+                        ? allIds[0]
+                        : MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT;
             }
         }
+    }
+
+    private void updateConfigBannerLabel(int profileId) {
+        String wName = CalendarWidgetProvider.getWidgetName(this, profileId);
+        configBannerText.setText("🎯 正在設定專屬小工具：「" + wName + "」\n"
+                + "下方調整的外觀顯示設定與勾選日曆，只會獨立套用到這一個小工具，不會影響桌面其他小工具！");
     }
 
     private void finishWidgetConfiguration() {
@@ -319,39 +380,298 @@ public class WidgetConfigActivity extends Activity {
     }
 
     private void refreshWidgetSelectorTabs() {
-        int[] activeIds = CalendarWidgetProvider.getActiveWidgetIds(this);
-        boolean validCurrent = (editingProfileId == CalendarWidgetProvider.PROFILE_DEFAULT);
-        for (int id : activeIds) {
+        int[] monthIds = MonthGridWidgetProvider.getActiveWidgetIds(this);
+        int[] listIds = CalendarWidgetProvider.getActiveWidgetIds(this);
+        int totalActive = monthIds.length + listIds.length;
+
+        boolean validCurrent = (editingProfileId == CalendarWidgetProvider.PROFILE_DEFAULT
+                || editingProfileId == MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT);
+        for (int id : monthIds) {
+            MonthGridWidgetProvider.ensureInitialized(this, id);
+            if (id == editingProfileId) validCurrent = true;
+        }
+        for (int id : listIds) {
             CalendarWidgetProvider.ensureWidgetInitialized(this, id);
             if (id == editingProfileId) validCurrent = true;
         }
         if (!validCurrent) {
-            editingProfileId = activeIds.length > 0 ? activeIds[0] : CalendarWidgetProvider.PROFILE_DEFAULT;
+            if (monthIds.length > 0) {
+                editingProfileId = monthIds[0];
+            } else if (listIds.length > 0) {
+                editingProfileId = listIds[0];
+            } else {
+                editingProfileId = MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT;
+            }
         }
 
         widgetTabs.removeAllViews();
-        for (int id : activeIds) {
-            addWidgetTabPill(id, "📌 " + CalendarWidgetProvider.getWidgetName(this, id));
+        for (int id : monthIds) {
+            addWidgetTabPill(id, "🗓️ " + CalendarWidgetProvider.getWidgetName(this, id));
         }
-        addWidgetTabPill(CalendarWidgetProvider.PROFILE_DEFAULT, "⚙️ 預設模板");
+        for (int id : listIds) {
+            addWidgetTabPill(id, "📋 " + CalendarWidgetProvider.getWidgetName(this, id));
+        }
+        addWidgetTabPill(MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT, "🗓️ 預設模板（全月曆）");
+        addWidgetTabPill(CalendarWidgetProvider.PROFILE_DEFAULT, "📋 預設模板（5×2）");
 
+        boolean isMonthTarget = MonthGridWidgetProvider.isMonthGridWidget(this, editingProfileId);
         String targetName = CalendarWidgetProvider.getWidgetName(this, editingProfileId);
         boolean allDay = CalendarWidgetProvider.showAllDay(this, editingProfileId);
-        int days = CalendarWidgetProvider.daysToShow(this, editingProfileId);
 
-        editingTargetLabel.setText(String.format(Locale.TAIWAN,
-                "👉 目前正在調整：%s（全天：%s · 顯示 %d 天）",
-                targetName, allDay ? "開" : "關", days));
+        if (isMonthTarget) {
+            int alpha = MonthGridWidgetProvider.getBgAlphaPercent(this, editingProfileId);
+            boolean monday = MonthGridWidgetProvider.isStartOnMonday(this, editingProfileId);
+            editingTargetLabel.setText(String.format(Locale.TAIWAN,
+                    "👉 目前正在調整：%s（全月曆最高 10×10 · 底色 %d%% · %s）",
+                    targetName, alpha, monday ? "週一起始" : "週日起始"));
+            monthGridSettingsContainer.setVisibility(View.VISIBLE);
+            agendaDaysSection.setVisibility(View.GONE);
+            rebuildMonthGridSettingsUi();
+        } else {
+            int days = CalendarWidgetProvider.daysToShow(this, editingProfileId);
+            editingTargetLabel.setText(String.format(Locale.TAIWAN,
+                    "👉 目前正在調整：%s（全天：%s · 顯示 %d 天）",
+                    targetName, allDay ? "開" : "關", days));
+            monthGridSettingsContainer.setVisibility(View.GONE);
+            agendaDaysSection.setVisibility(View.VISIBLE);
+            daysValue.setText(getString(R.string.days_value, days));
+        }
+
         sectionDisplayTitle.setText(getString(R.string.section_display) + " — " + targetName);
         sectionCalendarsTitle.setText(getString(R.string.section_calendars) + " — " + targetName);
 
         btnRenameWidget.setEnabled(editingProfileId > 0);
-        btnCopyToAll.setVisibility(activeIds.length > 1 ? View.VISIBLE : View.GONE);
+        btnCopyToAll.setVisibility(totalActive > 1 ? View.VISIBLE : View.GONE);
 
         updatingControlsProgrammatically = true;
         switchAllDay.setChecked(allDay);
-        daysValue.setText(getString(R.string.days_value, days));
         updatingControlsProgrammatically = false;
+    }
+
+    private void rebuildMonthGridSettingsUi() {
+        monthGridSettingsContainer.removeAllViews();
+        final int pid = editingProfileId;
+
+        // 1. Theme Mode
+        monthGridSettingsContainer.addView(subOptionHeader("🎨 外觀主題"));
+        int curTheme = MonthGridWidgetProvider.getThemeMode(this, pid);
+        LinearLayout themeRow = optionPillRow();
+        addChoiceChip(themeRow, "跟隨系統", curTheme == MonthGridWidgetProvider.THEME_SYSTEM, () -> {
+            MonthGridWidgetProvider.setThemeMode(this, pid, MonthGridWidgetProvider.THEME_SYSTEM);
+            applyMonthSettingChange();
+        });
+        addChoiceChip(themeRow, "淺色白底", curTheme == MonthGridWidgetProvider.THEME_LIGHT, () -> {
+            MonthGridWidgetProvider.setThemeMode(this, pid, MonthGridWidgetProvider.THEME_LIGHT);
+            applyMonthSettingChange();
+        });
+        addChoiceChip(themeRow, "深色黑底", curTheme == MonthGridWidgetProvider.THEME_DARK, () -> {
+            MonthGridWidgetProvider.setThemeMode(this, pid, MonthGridWidgetProvider.THEME_DARK);
+            applyMonthSettingChange();
+        });
+        monthGridSettingsContainer.addView(wrapHorizontalScroll(themeRow));
+
+        // 2. Background Opacity
+        int curAlpha = MonthGridWidgetProvider.getBgAlphaPercent(this, pid);
+        LinearLayout alphaRow = new LinearLayout(this);
+        alphaRow.setOrientation(LinearLayout.HORIZONTAL);
+        alphaRow.setGravity(Gravity.CENTER_VERTICAL);
+        alphaRow.setPadding(0, dp(10), 0, dp(4));
+
+        TextView alphaLabel = new TextView(this);
+        alphaLabel.setText("🪟 背景卡片不透明度");
+        alphaLabel.setTextSize(14.5f);
+        alphaLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        alphaRow.addView(alphaLabel, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button btnAlphaMinus = new Button(this);
+        btnAlphaMinus.setText("−10%");
+        btnAlphaMinus.setTextSize(12.5f);
+        btnAlphaMinus.setOnClickListener(v -> {
+            MonthGridWidgetProvider.setBgAlphaPercent(this, pid, Math.max(0, curAlpha - 10));
+            applyMonthSettingChange();
+        });
+        alphaRow.addView(btnAlphaMinus);
+
+        TextView alphaVal = new TextView(this);
+        alphaVal.setText(curAlpha + "%");
+        alphaVal.setTextSize(15f);
+        alphaVal.setTypeface(Typeface.DEFAULT_BOLD);
+        alphaVal.setGravity(Gravity.CENTER);
+        alphaVal.setWidth(dp(56));
+        alphaRow.addView(alphaVal);
+
+        Button btnAlphaPlus = new Button(this);
+        btnAlphaPlus.setText("＋10%");
+        btnAlphaPlus.setTextSize(12.5f);
+        btnAlphaPlus.setOnClickListener(v -> {
+            MonthGridWidgetProvider.setBgAlphaPercent(this, pid, Math.min(100, curAlpha + 10));
+            applyMonthSettingChange();
+        });
+        alphaRow.addView(btnAlphaPlus);
+        monthGridSettingsContainer.addView(alphaRow);
+
+        // 3. Font & Pill Density Scale
+        monthGridSettingsContainer.addView(subOptionHeader("🔤 字體與每格行程列大小（拉到 8×8 / 10×10 可選大字或顯示超多筆）"));
+        int curFont = MonthGridWidgetProvider.getFontScaleMode(this, pid);
+        LinearLayout fontRow = optionPillRow();
+        addChoiceChip(fontRow, "緊湊小字・多筆", curFont == MonthGridWidgetProvider.FONT_SMALL, () -> {
+            MonthGridWidgetProvider.setFontScaleMode(this, pid, MonthGridWidgetProvider.FONT_SMALL);
+            applyMonthSettingChange();
+        });
+        addChoiceChip(fontRow, "標準適中", curFont == MonthGridWidgetProvider.FONT_NORMAL, () -> {
+            MonthGridWidgetProvider.setFontScaleMode(this, pid, MonthGridWidgetProvider.FONT_NORMAL);
+            applyMonthSettingChange();
+        });
+        addChoiceChip(fontRow, "清晰大字", curFont == MonthGridWidgetProvider.FONT_LARGE, () -> {
+            MonthGridWidgetProvider.setFontScaleMode(this, pid, MonthGridWidgetProvider.FONT_LARGE);
+            applyMonthSettingChange();
+        });
+        addChoiceChip(fontRow, "特大字體", curFont == MonthGridWidgetProvider.FONT_XLARGE, () -> {
+            MonthGridWidgetProvider.setFontScaleMode(this, pid, MonthGridWidgetProvider.FONT_XLARGE);
+            applyMonthSettingChange();
+        });
+        monthGridSettingsContainer.addView(wrapHorizontalScroll(fontRow));
+
+        // 4. First Day of Week
+        monthGridSettingsContainer.addView(subOptionHeader("📅 每週起始日"));
+        boolean monday = MonthGridWidgetProvider.isStartOnMonday(this, pid);
+        LinearLayout dowRow = optionPillRow();
+        addChoiceChip(dowRow, "週日起始（日～六）", !monday, () -> {
+            MonthGridWidgetProvider.setStartOnMonday(this, pid, false);
+            applyMonthSettingChange();
+        });
+        addChoiceChip(dowRow, "週一起始（一～日）", monday, () -> {
+            MonthGridWidgetProvider.setStartOnMonday(this, pid, true);
+            applyMonthSettingChange();
+        });
+        monthGridSettingsContainer.addView(wrapHorizontalScroll(dowRow));
+
+        // 5. Saturation / Dimming Mode
+        monthGridSettingsContainer.addView(subOptionHeader("🌈 日期飽和度／淡化樣式"));
+        int curDim = MonthGridWidgetProvider.getDimMode(this, pid);
+        LinearLayout dimRow = optionPillRow();
+        addChoiceChip(dimRow, "同參考圖（非當月字微淡）", curDim == MonthGridWidgetProvider.DIM_OUTSIDE_MONTH, () -> {
+            MonthGridWidgetProvider.setDimMode(this, pid, MonthGridWidgetProvider.DIM_OUTSIDE_MONTH);
+            applyMonthSettingChange();
+        });
+        addChoiceChip(dimRow, "昨日往前降低飽和度", curDim == MonthGridWidgetProvider.DIM_PAST_DAYS, () -> {
+            MonthGridWidgetProvider.setDimMode(this, pid, MonthGridWidgetProvider.DIM_PAST_DAYS);
+            applyMonthSettingChange();
+        });
+        addChoiceChip(dimRow, "全部全彩", curDim == MonthGridWidgetProvider.DIM_NONE, () -> {
+            MonthGridWidgetProvider.setDimMode(this, pid, MonthGridWidgetProvider.DIM_NONE);
+            applyMonthSettingChange();
+        });
+        monthGridSettingsContainer.addView(wrapHorizontalScroll(dimRow));
+
+        // 6. Day Cell Tap Action
+        monthGridSettingsContainer.addView(subOptionHeader("👆 點擊月曆日期格子的動作"));
+        int curTap = MonthGridWidgetProvider.getDayTapAction(this, pid);
+        LinearLayout tapRow = optionPillRow();
+        addChoiceChip(tapRow, "開啟單日時間軸浮窗", curTap == MonthGridWidgetProvider.TAP_DAY_OVERVIEW, () -> {
+            MonthGridWidgetProvider.setDayTapAction(this, pid, MonthGridWidgetProvider.TAP_DAY_OVERVIEW);
+            applyMonthSettingChange();
+        });
+        addChoiceChip(tapRow, "進入 App 月視圖", curTap == MonthGridWidgetProvider.TAP_APP_MONTH, () -> {
+            MonthGridWidgetProvider.setDayTapAction(this, pid, MonthGridWidgetProvider.TAP_APP_MONTH);
+            applyMonthSettingChange();
+        });
+        addChoiceChip(tapRow, "直接新增該日行程", curTap == MonthGridWidgetProvider.TAP_CREATE_EVENT, () -> {
+            MonthGridWidgetProvider.setDayTapAction(this, pid, MonthGridWidgetProvider.TAP_CREATE_EVENT);
+            applyMonthSettingChange();
+        });
+        monthGridSettingsContainer.addView(wrapHorizontalScroll(tapRow));
+
+        // 7. Lunar Calendar Switch
+        Switch swLunar = new Switch(this);
+        swLunar.setText("🏮 顯示農曆（丙午年月份副標 ＆ 每日初一～三十）");
+        swLunar.setTextSize(14.5f);
+        swLunar.setMinHeight(dp(44));
+        swLunar.setChecked(MonthGridWidgetProvider.isShowLunar(this, pid));
+        swLunar.setOnCheckedChangeListener((b, chk) -> {
+            MonthGridWidgetProvider.setShowLunar(this, pid, chk);
+            applyMonthSettingChange();
+        });
+        LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        swLp.topMargin = dp(8);
+        monthGridSettingsContainer.addView(swLunar, swLp);
+
+        // 8. Optional Quick Gear Icon Switch + Long-Press Reconfigure Hint
+        Switch swGear = new Switch(this);
+        swGear.setText("⚙️ 在小工具右上角顯示「⚙」一鍵設定小圖示");
+        swGear.setTextSize(14.5f);
+        swGear.setMinHeight(dp(44));
+        swGear.setChecked(MonthGridWidgetProvider.isShowGearButton(this, pid));
+        swGear.setOnCheckedChangeListener((b, chk) -> {
+            MonthGridWidgetProvider.setShowGearButton(this, pid, chk);
+            applyMonthSettingChange();
+        });
+        monthGridSettingsContainer.addView(swGear);
+
+        TextView gearHint = new TextView(this);
+        gearHint.setText("💡 關閉「⚙」圖示後，右上角只留 ＜ ＞ ＋（與參考圖 100% 一致）。不論開關與否，你隨時都可以在桌面「長按該小工具 → 點設定／鉛筆圖示」直接開啟它的專屬設定！");
+        gearHint.setTextSize(12.5f);
+        gearHint.setTextColor(getColor(R.color.text_muted));
+        gearHint.setLineSpacing(dp(2), 1f);
+        gearHint.setPadding(0, dp(2), 0, dp(2));
+        monthGridSettingsContainer.addView(gearHint);
+    }
+
+    private void applyMonthSettingChange() {
+        CalendarWidgetProvider.updateWidget(this, editingProfileId);
+        refreshWidgetSelectorTabs();
+    }
+
+    private TextView subOptionHeader(String title) {
+        TextView tv = new TextView(this);
+        tv.setText(title);
+        tv.setTextSize(13.8f);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setPadding(0, dp(10), 0, dp(6));
+        return tv;
+    }
+
+    private LinearLayout optionPillRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        return row;
+    }
+
+    private HorizontalScrollView wrapHorizontalScroll(View child) {
+        HorizontalScrollView hsv = new HorizontalScrollView(this);
+        hsv.setHorizontalScrollBarEnabled(false);
+        hsv.addView(child);
+        return hsv;
+    }
+
+    private void addChoiceChip(LinearLayout row, String label, boolean selected, Runnable onClick) {
+        TextView chip = new TextView(this);
+        chip.setText(label);
+        chip.setTextSize(13f);
+        chip.setTypeface(chip.getTypeface(), Typeface.BOLD);
+        chip.setPadding(dp(12), dp(7), dp(12), dp(7));
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMarginEnd(dp(8));
+        chip.setLayoutParams(lp);
+
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(16));
+        int accentColor = getColor(R.color.accent);
+        if (selected) {
+            bg.setColor(accentColor);
+            chip.setTextColor(Color.WHITE);
+        } else {
+            bg.setColor(Color.TRANSPARENT);
+            bg.setStroke(dp(1), accentColor);
+            chip.setTextColor(getColor(R.color.text_primary));
+        }
+        chip.setBackground(bg);
+        chip.setOnClickListener(v -> onClick.run());
+        row.addView(chip);
     }
 
     private void addWidgetTabPill(int profileId, String title) {
@@ -383,8 +703,7 @@ public class WidgetConfigActivity extends Activity {
         pill.setOnClickListener(v -> {
             editingProfileId = profileId;
             if (configureWidgetId > 0 && profileId > 0) {
-                configBannerText.setText("🎯 正在個別設定「"
-                        + CalendarWidgetProvider.getWidgetName(this, profileId) + "」");
+                updateConfigBannerLabel(profileId);
             }
             refreshWidgetSelectorTabs();
             showCalendars(hasCalPermission());
@@ -395,7 +714,7 @@ public class WidgetConfigActivity extends Activity {
     private void showRenameWidgetDialog() {
         if (editingProfileId <= 0) return;
         EditText input = new EditText(this);
-        input.setHint("例如：主桌面、工作 Notion、LockDock");
+        input.setHint("例如：主桌面月曆、工作排班、家庭行事曆");
         input.setText(CalendarWidgetProvider.getRawWidgetNickname(this, editingProfileId));
         input.setSingleLine(true);
         int pad = dp(20);
@@ -406,10 +725,13 @@ public class WidgetConfigActivity extends Activity {
 
         new AlertDialog.Builder(this)
                 .setTitle("修改小工具 #" + editingProfileId + " 名稱")
-                .setMessage("取個好記的位置名稱，方便在多個小工具之間快速辨識與切換：")
+                .setMessage("取個好記的位置或用途名稱，方便在多個桌面小工具之間快速辨識與切換：")
                 .setView(wrap)
                 .setPositiveButton("儲存", (d, w) -> {
                     CalendarWidgetProvider.setWidgetNickname(this, editingProfileId, input.getText().toString());
+                    if (configureWidgetId == editingProfileId) {
+                        updateConfigBannerLabel(editingProfileId);
+                    }
                     refreshWidgetSelectorTabs();
                 })
                 .setNegativeButton("取消", null)
@@ -420,7 +742,7 @@ public class WidgetConfigActivity extends Activity {
         String srcName = CalendarWidgetProvider.getWidgetName(this, editingProfileId);
         new AlertDialog.Builder(this)
                 .setTitle("套用到所有小工具")
-                .setMessage("要把「" + srcName + "」的全天開關、顯示天數與勾選日曆，一併套用到手機上所有小工具嗎？")
+                .setMessage("要把「" + srcName + "」的顯示設定與勾選日曆，一併套用到手機上所有小工具嗎？")
                 .setPositiveButton("全部套用", (d, w) -> {
                     CalendarWidgetProvider.copyProfileToAllWidgets(this, editingProfileId);
                     Toast.makeText(this, "已套用到所有小工具", Toast.LENGTH_SHORT).show();

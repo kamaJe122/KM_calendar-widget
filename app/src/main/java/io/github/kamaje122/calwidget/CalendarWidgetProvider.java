@@ -256,14 +256,32 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         return ids != null ? ids : new int[0];
     }
 
+    public static int[] getAllActiveWidgetIds(Context context) {
+        int[] listIds = getActiveWidgetIds(context);
+        int[] monthIds = MonthGridWidgetProvider.getActiveWidgetIds(context);
+        if (monthIds.length == 0) return listIds;
+        if (listIds.length == 0) return monthIds;
+        int[] merged = new int[listIds.length + monthIds.length];
+        System.arraycopy(monthIds, 0, merged, 0, monthIds.length);
+        System.arraycopy(listIds, 0, merged, monthIds.length, listIds.length);
+        return merged;
+    }
+
     public static void ensureWidgetInitialized(Context context, int appWidgetId) {
         if (appWidgetId <= 0) return;
         SharedPreferences sp = prefs(context);
         if (sp.contains(KEY_INIT_PREFIX + appWidgetId)) return;
 
+        boolean isMonth = MonthGridWidgetProvider.isMonthGridWidget(context, appWidgetId);
+        int defProfile = isMonth ? MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT : PROFILE_DEFAULT;
         int defDays = daysToShow(context, PROFILE_DEFAULT);
-        boolean defAllDay = showAllDay(context, PROFILE_DEFAULT);
-        Set<String> defHidden = hiddenCalendars(context, PROFILE_DEFAULT);
+        boolean defAllDay = showAllDay(context, defProfile);
+        Set<String> defHidden;
+        if (isMonth && !sp.contains(scopedKey(KEY_HIDDEN_CALENDARS, defProfile))) {
+            defHidden = AppPrefs.getAppHiddenCalendars(context);
+        } else {
+            defHidden = hiddenCalendars(context, defProfile);
+        }
 
         sp.edit()
                 .putBoolean(KEY_INIT_PREFIX + appWidgetId, true)
@@ -274,14 +292,18 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
     }
 
     public static String getWidgetName(Context context, int profileId) {
-        if (profileId <= 0) {
-            return "預設模板（新小工具）";
+        if (profileId == MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT) {
+            return "預設模板（全月曆）";
         }
+        if (profileId <= 0) {
+            return "預設模板（5×2 清單）";
+        }
+        boolean isMonth = MonthGridWidgetProvider.isMonthGridWidget(context, profileId);
         String custom = prefs(context).getString(KEY_NAME_PREFIX + profileId, "").trim();
         if (!custom.isEmpty()) {
             return custom + " (#" + profileId + ")";
         }
-        return "小工具 #" + profileId;
+        return (isMonth ? "全月曆小工具 #" : "5×2 清單小工具 #") + profileId;
     }
 
     public static String getRawWidgetNickname(Context context, int profileId) {
@@ -302,21 +324,28 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         SharedPreferences.Editor ed = prefs(context).edit();
         ed.putInt(KEY_DAYS, days)
                 .putBoolean(KEY_SHOW_ALL_DAY, allDay)
-                .putStringSet(KEY_HIDDEN_CALENDARS, new HashSet<>(hidden));
+                .putStringSet(KEY_HIDDEN_CALENDARS, new HashSet<>(hidden))
+                .putBoolean(scopedKey(KEY_SHOW_ALL_DAY, MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT), allDay)
+                .putStringSet(scopedKey(KEY_HIDDEN_CALENDARS, MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT),
+                        new HashSet<>(hidden));
 
-        for (int id : getActiveWidgetIds(context)) {
+        for (int id : getAllActiveWidgetIds(context)) {
             ed.putBoolean(KEY_INIT_PREFIX + id, true)
                     .putInt(scopedKey(KEY_DAYS, id), days)
                     .putBoolean(scopedKey(KEY_SHOW_ALL_DAY, id), allDay)
                     .putStringSet(scopedKey(KEY_HIDDEN_CALENDARS, id), new HashSet<>(hidden));
         }
         ed.apply();
+
+        if (MonthGridWidgetProvider.isMonthGridWidget(context, sourceProfileId)) {
+            MonthGridWidgetProvider.copyMonthDisplaySettingsToAll(context, sourceProfileId);
+        }
         updateAll(context);
     }
 
     /**
-     * Returns true ONLY if the main Calendar App, every active widget, AND the default profile
-     * all hide this calendar key.
+     * Returns true ONLY if the main Calendar App, every active widget (both 5x2 and Full-Month),
+     * AND the default profiles all hide this calendar key.
      */
     public static boolean isHiddenInAllProfiles(Context context, String calendarKey) {
         if (!AppPrefs.getAppHiddenCalendars(context).contains(calendarKey)) {
@@ -325,7 +354,11 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         if (!hiddenCalendars(context, PROFILE_DEFAULT).contains(calendarKey)) {
             return false;
         }
-        for (int id : getActiveWidgetIds(context)) {
+        if (prefs(context).contains(scopedKey(KEY_HIDDEN_CALENDARS, MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT))
+                && !hiddenCalendars(context, MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT).contains(calendarKey)) {
+            return false;
+        }
+        for (int id : getAllActiveWidgetIds(context)) {
             ensureWidgetInitialized(context, id);
             if (!hiddenCalendars(context, id).contains(calendarKey)) {
                 return false;
@@ -335,8 +368,17 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
     }
 
     static void updateWidget(Context context, int appWidgetId) {
+        if (appWidgetId == MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT) {
+            MonthGridWidgetProvider.updateAll(context);
+            return;
+        }
         if (appWidgetId <= 0) {
             updateAll(context);
+            return;
+        }
+        if (MonthGridWidgetProvider.isMonthGridWidget(context, appWidgetId)) {
+            MonthGridWidgetProvider.updateWidget(context, appWidgetId);
+            scheduleNextTick(context);
             return;
         }
         ensureWidgetInitialized(context, appWidgetId);
@@ -349,14 +391,14 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         EventReminderManager.scheduleAsync(context);
         AppWidgetManager mgr = AppWidgetManager.getInstance(context);
         int[] ids = getActiveWidgetIds(context);
-        if (ids.length == 0) {
-            return;
-        }
         for (int id : ids) {
             ensureWidgetInitialized(context, id);
             mgr.updateAppWidget(id, buildViews(context, id));
         }
-        scheduleNextTick(context);
+        MonthGridWidgetProvider.updateAll(context);
+        if (ids.length > 0 || MonthGridWidgetProvider.getActiveWidgetIds(context).length > 0) {
+            scheduleNextTick(context);
+        }
     }
 
     static void requestSync(Context context, long minIntervalMs) {
@@ -381,30 +423,34 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
     }
 
     static int daysToShow(Context context, int profileId) {
-        ensureWidgetInitialized(context, profileId);
+        if (profileId > 0) ensureWidgetInitialized(context, profileId);
         int val = prefs(context).getInt(scopedKey(KEY_DAYS, profileId), 1);
         return Math.max(1, Math.min(MAX_DAYS, val));
     }
 
     static void setDaysToShow(Context context, int profileId, int days) {
-        ensureWidgetInitialized(context, profileId);
+        if (profileId > 0) ensureWidgetInitialized(context, profileId);
         prefs(context).edit()
                 .putInt(scopedKey(KEY_DAYS, profileId), Math.max(1, Math.min(MAX_DAYS, days)))
                 .apply();
     }
 
     static boolean showAllDay(Context context, int profileId) {
-        ensureWidgetInitialized(context, profileId);
+        if (profileId > 0) ensureWidgetInitialized(context, profileId);
         return prefs(context).getBoolean(scopedKey(KEY_SHOW_ALL_DAY, profileId), true);
     }
 
     static void setShowAllDay(Context context, int profileId, boolean show) {
-        ensureWidgetInitialized(context, profileId);
+        if (profileId > 0) ensureWidgetInitialized(context, profileId);
         prefs(context).edit().putBoolean(scopedKey(KEY_SHOW_ALL_DAY, profileId), show).apply();
     }
 
     static Set<String> hiddenCalendars(Context context, int profileId) {
-        ensureWidgetInitialized(context, profileId);
+        if (profileId > 0) ensureWidgetInitialized(context, profileId);
+        if (profileId == MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT
+                && !prefs(context).contains(scopedKey(KEY_HIDDEN_CALENDARS, profileId))) {
+            return AppPrefs.getAppHiddenCalendars(context);
+        }
         return new HashSet<>(prefs(context).getStringSet(
                 scopedKey(KEY_HIDDEN_CALENDARS, profileId), Collections.emptySet()));
     }
@@ -414,7 +460,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
     }
 
     static void setCalendarKeyHidden(Context context, int profileId, String key, boolean hidden) {
-        ensureWidgetInitialized(context, profileId);
+        if (profileId > 0) ensureWidgetInitialized(context, profileId);
         Set<String> set = hiddenCalendars(context, profileId);
         if (hidden) {
             set.add(key);
@@ -425,6 +471,9 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
     }
 
     private static String scopedKey(String base, int profileId) {
+        if (profileId == MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT) {
+            return base + "_mg_def";
+        }
         return profileId > 0 ? (base + "_" + profileId) : base;
     }
 

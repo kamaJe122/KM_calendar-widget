@@ -65,6 +65,9 @@ public class MainActivity extends Activity {
 
     public static final String EXTRA_TARGET_EPOCH_DAY = "km_target_epoch_day";
     public static final String EXTRA_OPEN_CREATE_EVENT = "km_open_create_event";
+    public static final String EXTRA_OPEN_DAY_OVERVIEW = "km_open_day_overview";
+    public static final String EXTRA_FORCE_VIEW_MODE = "km_force_view_mode";
+    public static final String EXTRA_SOURCE_WIDGET_ID = "km_source_widget_id";
     public static final String EXTRA_DISMISS_NOTIF_ID = "km_dismiss_notif_id";
 
     private static final int REQ_PERMISSIONS = 201;
@@ -328,6 +331,19 @@ public class MainActivity extends Activity {
             intent.removeExtra(EXTRA_TARGET_EPOCH_DAY);
         }
 
+        if (intent.hasExtra(EXTRA_FORCE_VIEW_MODE)) {
+            int forced = intent.getIntExtra(EXTRA_FORCE_VIEW_MODE, viewMode);
+            intent.removeExtra(EXTRA_FORCE_VIEW_MODE);
+            if (forced >= AppPrefs.VIEW_SCHEDULE && forced <= AppPrefs.VIEW_MONTH) {
+                viewMode = forced;
+                AppPrefs.setViewMode(this, viewMode);
+                rebuildDrawerContent();
+            }
+        }
+
+        final int sourceWidgetId = intent.getIntExtra(EXTRA_SOURCE_WIDGET_ID, -1);
+        intent.removeExtra(EXTRA_SOURCE_WIDGET_ID);
+
         final CalendarEvent tappedEvent = CalendarEvent.fromIntent(intent);
         if (tappedEvent != null) {
             intent.removeExtra(CalendarEvent.EXTRA_HAS_EVENT);
@@ -337,6 +353,31 @@ public class MainActivity extends Activity {
             intent.removeExtra(EXTRA_OPEN_CREATE_EVENT);
             mainHandler.post(() -> CalendarDialogs.showCreateEventDialog(
                     this, anchorDate, -1, palette, dialogCallbacks));
+        } else if (intent.getBooleanExtra(EXTRA_OPEN_DAY_OVERVIEW, false)) {
+            intent.removeExtra(EXTRA_OPEN_DAY_OVERVIEW);
+            final LocalDate targetDay = anchorDate;
+            dataExecutor.execute(() -> {
+                Set<String> hidden = sourceWidgetId > 0
+                        ? CalendarWidgetProvider.hiddenCalendars(getApplicationContext(), sourceWidgetId)
+                        : AppPrefs.getAppHiddenCalendars(getApplicationContext());
+                List<CalendarEvent> dayList = CalendarDataRepository.loadEventsInRange(
+                        getApplicationContext(), targetDay, targetDay, hidden);
+                if (sourceWidgetId > 0
+                        && !CalendarWidgetProvider.showAllDay(getApplicationContext(), sourceWidgetId)) {
+                    List<CalendarEvent> timedOnly = new ArrayList<>();
+                    for (CalendarEvent ce : dayList) {
+                        if (!ce.allDay) timedOnly.add(ce);
+                    }
+                    dayList = timedOnly;
+                }
+                final List<CalendarEvent> finalDayList = dayList;
+                mainHandler.post(() -> {
+                    if (!isFinishing()) {
+                        CalendarDialogs.showDayOverviewDialog(
+                                MainActivity.this, targetDay, finalDayList, palette, dialogCallbacks);
+                    }
+                });
+            });
         }
     }
 
