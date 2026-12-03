@@ -5,13 +5,14 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 
 /**
- * Google-Calendar-inspired Material 3 color palettes for Light & Dark modes,
- * plus contrast-aware text color helpers for colored event pills.
+ * Material 3 color palettes for Light, Dark, and Pure Monochrome (Black & White) modes,
+ * plus contrast-aware text color helpers for event pills.
  */
 public final class AppTheme {
 
     public static final class Palette {
         public final boolean isDark;
+        public final boolean isMonochrome;
         public final int bgAppBar;
         public final int bgCanvas;
         public final int bgCell;
@@ -33,12 +34,13 @@ public final class AppTheme {
         public final int cardElevated;
         public final int chipBg;
 
-        Palette(boolean isDark, int bgAppBar, int bgCanvas, int bgCell, int bgCellOutsideMonth,
+        Palette(boolean isDark, boolean isMonochrome, int bgAppBar, int bgCanvas, int bgCell, int bgCellOutsideMonth,
                 int gridBorder, int textPrimary, int textSecondary, int textDim,
                 int todayFill, int todayText, int selectedStroke, int nowIndicator,
                 int fabBg, int fabIcon, int drawerBg, int drawerActivePill, int drawerActiveText,
                 int divider, int cardElevated, int chipBg) {
             this.isDark = isDark;
+            this.isMonochrome = isMonochrome;
             this.bgAppBar = bgAppBar;
             this.bgCanvas = bgCanvas;
             this.bgCell = bgCell;
@@ -62,22 +64,22 @@ public final class AppTheme {
         }
     }
 
-    // Matches the user's Google Calendar screenshots (warm-cool light gray + crisp white rounded slots)
     private static final Palette LIGHT = new Palette(
             false,
+            false,
             0xFFEDEFF3, // bgAppBar
-            0xFFE6E9EF, // bgCanvas (gap between rounded white cells)
+            0xFFE6E9EF, // bgCanvas
             0xFFFFFFFF, // bgCell
             0xFFF6F7FA, // bgCellOutsideMonth
             0xFFDCE0E8, // gridBorder
             0xFF1F1F1F, // textPrimary
             0xFF5F6368, // textSecondary
             0xFF9AA0A6, // textDim
-            0xFF1B1B1F, // todayFill (solid dark pill/circle like screenshot "26 (十八)")
+            0xFF1B1B1F, // todayFill
             0xFFFFFFFF, // todayText
             0xFF1A73E8, // selectedStroke
-            0xFF1B1B1F, // nowIndicator (black dot + horizontal line)
-            0xFF2D3135, // fabBg (dark rounded-square '+' button)
+            0xFF1B1B1F, // nowIndicator
+            0xFF2D3135, // fabBg
             0xFFFFFFFF, // fabIcon
             0xFFF4F6FA, // drawerBg
             0xFF42454A, // drawerActivePill
@@ -89,6 +91,7 @@ public final class AppTheme {
 
     private static final Palette DARK = new Palette(
             true,
+            false,
             0xFF14171F, // bgAppBar
             0xFF0E1117, // bgCanvas
             0xFF1B202B, // bgCell
@@ -111,6 +114,57 @@ public final class AppTheme {
             0xFF262D3D  // chipBg
     );
 
+    // Pure Black & White Minimalist Palettes (zero chromatic saturation anywhere!)
+    private static final Palette MONO_LIGHT = new Palette(
+            false,
+            true,
+            0xFFFFFFFF, // bgAppBar
+            0xFFEDEDED, // bgCanvas
+            0xFFFFFFFF, // bgCell
+            0xFFF4F4F4, // bgCellOutsideMonth
+            0xFFE0E0E0, // gridBorder
+            0xFF000000, // textPrimary
+            0xFF525252, // textSecondary
+            0xFF969696, // textDim
+            0xFF000000, // todayFill
+            0xFFFFFFFF, // todayText
+            0xFF000000, // selectedStroke
+            0xFF000000, // nowIndicator
+            0xFF000000, // fabBg
+            0xFFFFFFFF, // fabIcon
+            0xFFFFFFFF, // drawerBg
+            0xFF000000, // drawerActivePill
+            0xFFFFFFFF, // drawerActiveText
+            0xFFE2E2E2, // divider
+            0xFFFFFFFF, // cardElevated
+            0xFFEDEDED  // chipBg
+    );
+
+    private static final Palette MONO_DARK = new Palette(
+            true,
+            true,
+            0xFF000000, // bgAppBar
+            0xFF000000, // bgCanvas
+            0xFF0E0E0E, // bgCell
+            0xFF060606, // bgCellOutsideMonth
+            0xFF262626, // gridBorder
+            0xFFFFFFFF, // textPrimary
+            0xFFA3A3A3, // textSecondary
+            0xFF595959, // textDim
+            0xFFFFFFFF, // todayFill
+            0xFF000000, // todayText
+            0xFFFFFFFF, // selectedStroke
+            0xFFFFFFFF, // nowIndicator
+            0xFFFFFFFF, // fabBg
+            0xFF000000, // fabIcon
+            0xFF080808, // drawerBg
+            0xFFFFFFFF, // drawerActivePill
+            0xFF000000, // drawerActiveText
+            0xFF242424, // divider
+            0xFF121212, // cardElevated
+            0xFF1F1F1F  // chipBg
+    );
+
     private AppTheme() {
     }
 
@@ -124,37 +178,55 @@ public final class AppTheme {
     }
 
     public static Palette of(Context context) {
-        return resolveIsDark(context) ? DARK : LIGHT;
+        return of(resolveIsDark(context), AppPrefs.isMonochromeMode(context));
+    }
+
+    public static Palette of(boolean isDark, boolean isMonochrome) {
+        if (isMonochrome) {
+            return isDark ? MONO_DARK : MONO_LIGHT;
+        }
+        return isDark ? DARK : LIGHT;
     }
 
     /**
-     * Picks dark charcoal text (#1F1F1F) on bright/yellow/amber pills and crisp white (#FFFFFF)
-     * on darker pills — matching Google Calendar's event pill contrast.
+     * Resolves an event or calendar swatch color for display, converting any color to pure
+     * high-contrast Black/White when Monochrome Mode is active.
+     */
+    public static int displayEventColor(int rawColor, Palette palette) {
+        if (palette != null && palette.isMonochrome) {
+            return palette.isDark ? 0xFFEDEDED : 0xFF141414;
+        }
+        return normalizePillColor(rawColor);
+    }
+
+    /**
+     * Picks dark text on bright/white pills and crisp white text on dark/black pills.
      */
     public static int textColorOnPill(int bgColor) {
         int r = Color.red(bgColor);
         int g = Color.green(bgColor);
         int b = Color.blue(bgColor);
         double lum = 0.299 * r + 0.587 * g + 0.114 * b;
-        return lum >= 158.0 ? 0xFF1F1F1F : 0xFFFFFFFF;
+        return lum >= 158.0 ? 0xFF111111 : 0xFFFFFFFF;
     }
 
     public static int subTextColorOnPill(int bgColor) {
         int main = textColorOnPill(bgColor);
-        return main == 0xFF1F1F1F ? 0xCC1F1F1F : 0xEBFFFFFF;
+        return main == 0xFF111111 ? 0xCC111111 : 0xEBFFFFFF;
     }
 
-    /** Slightly softens overly neon calendar colors to match Google Calendar's pleasant pill tones. */
     public static int normalizePillColor(int rawColor) {
         return rawColor | 0xFF000000;
     }
 
     /**
-     * Lowers chromatic saturation for past dates (yesterday and earlier) using luminance-preserving
-     * desaturation plus a gentle blend toward the muted past-cell card background, preserving each
-     * event's hue identity and text contrast in both Light and Dark themes.
+     * Lowers chromatic saturation for past dates (yesterday and earlier), or uses pure neutral gray
+     * in Monochrome Mode.
      */
     public static int pastPillColor(int rawColor, Palette palette) {
+        if (palette != null && palette.isMonochrome) {
+            return palette.isDark ? 0xFF2E2E2E : 0xFFDCDCDC;
+        }
         int c = normalizePillColor(rawColor);
         int r = Color.red(c);
         int g = Color.green(c);
@@ -167,8 +239,8 @@ public final class AppTheme {
         float dg = g * chromaKeep + lum * grayMix;
         float db = b * chromaKeep + lum * grayMix;
 
-        int bg = palette.bgCellOutsideMonth;
-        float cellKeep = palette.isDark ? 0.80f : 0.84f;
+        int bg = palette != null ? palette.bgCellOutsideMonth : 0xFFF6F7FA;
+        float cellKeep = (palette != null && palette.isDark) ? 0.80f : 0.84f;
         float cellMix = 1f - cellKeep;
         int outR = Math.round(dr * cellKeep + Color.red(bg) * cellMix);
         int outG = Math.round(dg * cellKeep + Color.green(bg) * cellMix);
@@ -181,9 +253,15 @@ public final class AppTheme {
         );
     }
 
-    /** Softens pill label contrast slightly on desaturated past-date event pills. */
     public static int pastTextColorOnPill(int origBgColor) {
         int main = textColorOnPill(origBgColor);
-        return main == 0xFF1F1F1F ? 0xBF1F1F1F : 0xEEFFFFFF;
+        return main == 0xFF111111 ? 0xBF111111 : 0xEEFFFFFF;
+    }
+
+    public static int pastTextColorOnPill(int origBgColor, Palette palette) {
+        if (palette != null && palette.isMonochrome) {
+            return palette.isDark ? 0xFFA8A8A8 : 0xFF333333;
+        }
+        return pastTextColorOnPill(origBgColor);
     }
 }

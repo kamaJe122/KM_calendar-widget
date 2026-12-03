@@ -269,4 +269,60 @@ public final class AppPrefs {
         }
         return String.format(Locale.US, "%.2f 秒", delayMs / 1000f);
     }
+
+    // ===================== Global Monochrome (Pure Black & White) Mode =====================
+
+    private static final String KEY_MONOCHROME_MODE = "monochromeMode";
+
+    public static boolean isMonochromeMode(Context context) {
+        return sp(context).getBoolean(KEY_MONOCHROME_MODE, false);
+    }
+
+    public static void setMonochromeMode(Context context, boolean mono) {
+        sp(context).edit().putBoolean(KEY_MONOCHROME_MODE, mono).apply();
+    }
+
+    // ===================== Custom Calendar List Drag-Sort Order =====================
+
+    private static final String KEY_CALENDAR_ORDER = "calendarSortOrder";
+
+    public static List<String> getCalendarOrder(Context context) {
+        String raw = sp(context).getString(KEY_CALENDAR_ORDER, "");
+        if (raw == null || raw.isEmpty()) return Collections.emptyList();
+        String[] parts = raw.split("\n");
+        List<String> out = new ArrayList<>(parts.length);
+        for (String p : parts) {
+            String trimmed = p.trim();
+            if (!trimmed.isEmpty() && !out.contains(trimmed)) {
+                out.add(trimmed);
+            }
+        }
+        return out;
+    }
+
+    public static void setCalendarOrder(Context context, List<String> orderedKeys) {
+        StringBuilder sb = new StringBuilder();
+        if (orderedKeys != null) {
+            Set<String> seen = new HashSet<>();
+            for (String k : orderedKeys) {
+                if (k == null) continue;
+                String t = k.trim();
+                if (!t.isEmpty() && seen.add(t)) {
+                    if (sb.length() > 0) sb.append('\n');
+                    sb.append(t);
+                }
+            }
+        }
+        sp(context).edit().putString(KEY_CALENDAR_ORDER, sb.toString()).apply();
+    }
+
+    public static java.util.Map<String, Integer> getCalendarOrderRankMap(Context context) {
+        List<String> list = getCalendarOrder(context);
+        if (list.isEmpty()) return Collections.emptyMap();
+        java.util.Map<String, Integer> map = new java.util.HashMap<>(list.size() * 2);
+        for (int i = 0; i < list.size(); i++) {
+            map.put(list.get(i), i);
+        }
+        return map;
+    }
 }

@@ -243,16 +243,17 @@ public final class ScheduleAgendaView extends FrameLayout {
             }
 
             CalendarEvent ev = item.event;
+            int dispColor = AppTheme.displayEventColor(ev.color, palette);
             LinearLayout card = new LinearLayout(ctx);
             card.setOrientation(LinearLayout.VERTICAL);
             card.setPadding(dp(14), dp(9), dp(14), dp(9));
             GradientDrawable cardBg = new GradientDrawable();
             cardBg.setCornerRadius(dp(12));
-            cardBg.setColor(ev.color);
+            cardBg.setColor(dispColor);
             card.setBackground(cardBg);
 
-            int mainColor = AppTheme.textColorOnPill(ev.color);
-            int subColor = AppTheme.subTextColorOnPill(ev.color);
+            int mainColor = AppTheme.textColorOnPill(dispColor);
+            int subColor = AppTheme.subTextColorOnPill(dispColor);
 
             TextView titleTv = new TextView(ctx);
             titleTv.setText(ev.title);

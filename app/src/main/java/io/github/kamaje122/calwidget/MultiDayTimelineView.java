@@ -996,6 +996,8 @@ public final class MultiDayTimelineView extends View {
             }
         }
         rawAllDay.sort((a, b) -> {
+            int rCmp = Integer.compare(a.event.calendarSortRank, b.event.calendarSortRank);
+            if (rCmp != 0) return rCmp;
             int c1 = Integer.compare(a.startCol, b.startCol);
             if (c1 != 0) return c1;
             return Integer.compare(b.endCol - b.startCol, a.endCol - a.startCol);
@@ -1277,11 +1279,12 @@ public final class MultiDayTimelineView extends View {
             }
 
             boolean isBeingDragged = isDraggingEvent && !draggingAllDay && b.event == draggingEvent;
+            int dispTimedColor = AppTheme.displayEventColor(b.event.color, palette);
             tmpRect.set(left, top, right, bottom);
             if (isBeingDragged) {
-                pillPaint.setColor((b.event.color & 0x00FFFFFF) | 0x4A000000);
+                pillPaint.setColor((dispTimedColor & 0x00FFFFFF) | 0x4A000000);
             } else {
-                pillPaint.setColor(b.event.color);
+                pillPaint.setColor(dispTimedColor);
             }
             canvas.drawRoundRect(tmpRect, dp(5.5f), dp(5.5f), pillPaint);
 
@@ -1292,7 +1295,7 @@ public final class MultiDayTimelineView extends View {
 
             int textW = (int) ((right - left) - dp(7f));
             if (textW > dp(8f) && visibleH >= dp(12f)) {
-                int baseTxt = AppTheme.textColorOnPill(b.event.color);
+                int baseTxt = AppTheme.textColorOnPill(dispTimedColor);
                 eventTitlePaint.setColor(isBeingDragged ? ((baseTxt & 0x00FFFFFF) | 0x66000000) : baseTxt);
                 if (visibleH < dp(29f)) {
                     CharSequence ellip = TextUtils.ellipsize(
@@ -1360,17 +1363,18 @@ public final class MultiDayTimelineView extends View {
             canvas.drawRoundRect(tmpRect, dp(6.5f), dp(6.5f), pillPaint);
 
             // Vivid lifted block + crisp highlight border
+            int dispDragColor = AppTheme.displayEventColor(draggingEvent.color, palette);
             tmpRect.set(dLeft, dTop, dRight, dBottom);
-            pillPaint.setColor(draggingEvent.color | 0xFF000000);
+            pillPaint.setColor(dispDragColor);
             canvas.drawRoundRect(tmpRect, dp(6.5f), dp(6.5f), pillPaint);
-            dragStrokePaint.setColor(palette.isDark ? 0xFFFFFFFF : 0xFF1A73E8);
+            dragStrokePaint.setColor(palette.isDark ? 0xFFFFFFFF : palette.selectedStroke);
             dragStrokePaint.setStrokeWidth(dp(2f));
             canvas.drawRoundRect(tmpRect, dp(6.5f), dp(6.5f), dragStrokePaint);
 
             int textW = (int) ((dRight - dLeft) - dp(8f));
             float boxH = dBottom - dTop;
             if (textW > dp(8f) && boxH >= dp(12f)) {
-                eventTitlePaint.setColor(AppTheme.textColorOnPill(draggingEvent.color));
+                eventTitlePaint.setColor(AppTheme.textColorOnPill(dispDragColor));
                 CharSequence ellip = TextUtils.ellipsize(
                         draggingEvent.title, eventTitlePaint, textW, TextUtils.TruncateAt.END);
                 Paint.FontMetrics fm = eventTitlePaint.getFontMetrics();
@@ -1439,10 +1443,11 @@ public final class MultiDayTimelineView extends View {
 
             span.hitRect.set(Math.max(gutterW, left), top, Math.min(gridRightEdge, right), bottom);
             boolean isBeingDragged = isDraggingEvent && draggingAllDay && span.event == draggingEvent;
+            int dispSpanColor = AppTheme.displayEventColor(span.event.color, palette);
             tmpRect.set(left, top, right, bottom);
             pillPaint.setColor(isBeingDragged
-                    ? ((span.event.color & 0x00FFFFFF) | 0x4A000000)
-                    : span.event.color);
+                    ? ((dispSpanColor & 0x00FFFFFF) | 0x4A000000)
+                    : dispSpanColor);
             canvas.drawRoundRect(tmpRect, dp(5f), dp(5f), pillPaint);
 
             // Keep spanning all-day title pinned inside the visible left edge
@@ -1450,7 +1455,7 @@ public final class MultiDayTimelineView extends View {
             float availW = (Math.min(right, gridRightEdge) - dp(4f)) - textStartX;
             if (availW > dp(8f)) {
                 eventTitlePaint.setTextSize(sp(11f));
-                int baseTxt = AppTheme.textColorOnPill(span.event.color);
+                int baseTxt = AppTheme.textColorOnPill(dispSpanColor);
                 eventTitlePaint.setColor(isBeingDragged ? ((baseTxt & 0x00FFFFFF) | 0x66000000) : baseTxt);
                 CharSequence ellip = TextUtils.ellipsize(
                         span.event.title, eventTitlePaint, availW, TextUtils.TruncateAt.END);
@@ -1482,10 +1487,11 @@ public final class MultiDayTimelineView extends View {
             float dRight = gutterW + (eCol + 1f) * colW - dp(1.8f) - horizScrollPx;
             float dTop = dayHeaderH + dp(1.5f);
             float dBottom = dTop + dp(19.5f);
+            int dispDragSpan = AppTheme.displayEventColor(draggingEvent.color, palette);
             tmpRect.set(dLeft, dTop, dRight, dBottom);
-            pillPaint.setColor(draggingEvent.color | 0xFF000000);
+            pillPaint.setColor(dispDragSpan);
             canvas.drawRoundRect(tmpRect, dp(5.5f), dp(5.5f), pillPaint);
-            dragStrokePaint.setColor(palette.isDark ? 0xFFFFFFFF : 0xFF1A73E8);
+            dragStrokePaint.setColor(palette.isDark ? 0xFFFFFFFF : palette.selectedStroke);
             dragStrokePaint.setStrokeWidth(dp(1.8f));
             canvas.drawRoundRect(tmpRect, dp(5.5f), dp(5.5f), dragStrokePaint);
         }

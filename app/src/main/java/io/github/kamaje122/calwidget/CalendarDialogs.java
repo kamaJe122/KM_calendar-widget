@@ -814,7 +814,7 @@ public final class CalendarDialogs {
         TextView computedDateHint = new TextView(activity);
         computedDateHint.setText("⚠️ 此 Notion 檢視的日期來自公式／關聯欄位（僅可修改標題、狀態與備註）");
         computedDateHint.setTextSize(12f);
-        computedDateHint.setTextColor(0xFFE65100);
+        computedDateHint.setTextColor(palette.isMonochrome ? palette.textSecondary : 0xFFE65100);
         computedDateHint.setPadding(dp(activity, 56), dp(activity, 2), 0, dp(activity, 4));
         computedDateHint.setVisibility(View.GONE);
         body.addView(computedDateHint);
@@ -2316,19 +2316,20 @@ public final class CalendarDialogs {
             @Override
             public View getView(int position, View convertView, ViewGroup parent) {
                 CalendarEvent ev = results.get(position);
+                int dispColor = AppTheme.displayEventColor(ev.color, palette);
                 LinearLayout card = new LinearLayout(activity);
                 card.setOrientation(LinearLayout.VERTICAL);
                 card.setPadding(dp(activity, 12), dp(activity, 8), dp(activity, 12), dp(activity, 8));
                 GradientDrawable bg = new GradientDrawable();
                 bg.setCornerRadius(dp(activity, 10));
-                bg.setColor(ev.color);
+                bg.setColor(dispColor);
                 card.setBackground(bg);
 
                 TextView t = new TextView(activity);
                 t.setText(ev.title);
                 t.setTextSize(14.5f);
                 t.setTypeface(Typeface.DEFAULT_BOLD);
-                t.setTextColor(AppTheme.textColorOnPill(ev.color));
+                t.setTextColor(AppTheme.textColorOnPill(dispColor));
                 card.addView(t);
 
                 LocalDate d = LocalDate.ofEpochDay(ev.startEpochDay);
@@ -2340,7 +2341,7 @@ public final class CalendarDialogs {
                 TextView sub = new TextView(activity);
                 sub.setText(meta);
                 sub.setTextSize(12f);
-                sub.setTextColor(AppTheme.subTextColorOnPill(ev.color));
+                sub.setTextColor(AppTheme.subTextColorOnPill(dispColor));
                 card.addView(sub);
 
                 LinearLayout wrap = new LinearLayout(activity);

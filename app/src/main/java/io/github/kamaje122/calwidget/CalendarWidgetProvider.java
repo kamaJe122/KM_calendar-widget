@@ -481,9 +481,11 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         ZoneId zone = ZoneId.systemDefault();
         LocalDate today = LocalDate.now(zone);
         LocalDate selected = selectedDay(context, appWidgetId, today);
+        boolean mono = AppPrefs.isMonochromeMode(context);
 
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_calendar);
         views.setTextViewText(R.id.month_title, context.getString(R.string.month_title, selected.getMonthValue()));
+        views.setColor(R.id.month_title, "setTextColor", mono ? R.color.text_primary : R.color.accent);
         views.setTextViewText(R.id.week_title, context.getString(R.string.week_title, weekNumber(selected)));
 
         Intent todayIntent = new Intent(context, CalendarWidgetProvider.class)
@@ -505,12 +507,13 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
 
             int textColorRes;
             if (d.equals(selected)) {
-                textColorRes = R.color.on_accent;
-                views.setInt(cellId, "setBackgroundResource", R.drawable.day_selected);
+                textColorRes = mono ? R.color.widget_bg : R.color.on_accent;
+                views.setInt(cellId, "setBackgroundResource",
+                        mono ? R.drawable.day_selected_mono : R.drawable.day_selected);
             } else {
                 views.setInt(cellId, "setBackgroundResource", 0);
                 if (d.equals(today)) {
-                    textColorRes = R.color.accent;
+                    textColorRes = mono ? R.color.text_primary : R.color.accent;
                 } else if (d.getMonth() == selected.getMonth()) {
                     textColorRes = R.color.text_primary;
                 } else {
@@ -527,6 +530,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
 
         views.setTextViewText(R.id.weekday_title, WEEKDAYS[selected.getDayOfWeek().getValue() - 1]);
         views.setTextViewText(R.id.day_title, context.getString(R.string.day_title, selected.getDayOfMonth()));
+        views.setColor(R.id.day_title, "setTextColor", mono ? R.color.text_primary : R.color.accent);
 
         int reqBase = appWidgetId * 16;
         Intent openDayApp = new Intent(context, MainActivity.class)
@@ -579,6 +583,8 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
 
         int days = daysToShow(context, appWidgetId);
         long itemId = 0L;
+        boolean mono = AppPrefs.isMonochromeMode(context);
+        boolean sysDark = AppTheme.resolveIsDark(context);
 
         for (int offset = 0; offset < days; offset++) {
             LocalDate day = startDay.plusDays(offset);
@@ -591,6 +597,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                 RemoteViews dayHeader = new RemoteViews(pkg, R.layout.widget_day_item);
                 dayHeader.setTextViewText(R.id.item_weekday, WEEKDAYS[day.getDayOfWeek().getValue() - 1]);
                 dayHeader.setTextViewText(R.id.item_day, context.getString(R.string.day_title, day.getDayOfMonth()));
+                dayHeader.setColor(R.id.item_day, "setTextColor", mono ? R.color.text_primary : R.color.accent);
                 dayHeader.setOnClickFillInIntent(R.id.item_root, dayFill);
                 builder.addItem(itemId++, dayHeader);
             }
@@ -606,7 +613,10 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
             } else {
                 for (Event ev : events) {
                     RemoteViews row = new RemoteViews(pkg, R.layout.widget_event_item);
-                    row.setInt(R.id.item_bar, "setColorFilter", ev.color | 0xFF000000);
+                    int barColor = mono
+                            ? (sysDark ? 0xFFFFFFFF : 0xFF111111)
+                            : (ev.color | 0xFF000000);
+                    row.setInt(R.id.item_bar, "setColorFilter", barColor);
                     row.setTextViewText(R.id.item_title, ev.title);
                     row.setTextViewText(R.id.item_time, ev.subtitle);
 
@@ -759,9 +769,15 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         list.addAll(NotionManager.loadEventsForDay(
                 context, day, zone, filterEndedToday, includeAllDay, hidden));
 
+        final java.util.Map<String, Integer> rankMap = AppPrefs.getCalendarOrderRankMap(context);
         list.sort((a, b) -> {
             if (a.allDay != b.allDay) {
                 return a.allDay ? -1 : 1;
+            }
+            if (a.allDay && !rankMap.isEmpty()) {
+                int ra = a.sourceKey != null && rankMap.containsKey(a.sourceKey) ? rankMap.get(a.sourceKey) : Integer.MAX_VALUE;
+                int rb = b.sourceKey != null && rankMap.containsKey(b.sourceKey) ? rankMap.get(b.sourceKey) : Integer.MAX_VALUE;
+                if (ra != rb) return Integer.compare(ra, rb);
             }
             return Long.compare(a.begin, b.begin);
         });

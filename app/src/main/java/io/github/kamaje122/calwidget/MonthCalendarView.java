@@ -320,15 +320,15 @@ public final class MonthCalendarView extends View {
 
                     int pColor = isPast
                             ? AppTheme.pastPillColor(ev.color, palette)
-                            : AppTheme.normalizePillColor(ev.color);
+                            : AppTheme.displayEventColor(ev.color, palette);
                     pillPaint.setColor(pColor);
                     canvas.drawRoundRect(tmpRect, dp(3.6f), dp(3.6f), pillPaint);
 
                     float textAvailW = (pRight - pLeft) - dp(5f);
                     if (textAvailW > dp(6f)) {
                         pillTextPaint.setColor(isPast
-                                ? AppTheme.pastTextColorOnPill(ev.color)
-                                : AppTheme.textColorOnPill(ev.color));
+                                ? AppTheme.pastTextColorOnPill(ev.color, palette)
+                                : AppTheme.textColorOnPill(pColor));
                         CharSequence ellip = TextUtils.ellipsize(
                                 ev.title, pillTextPaint, textAvailW, TextUtils.TruncateAt.END);
                         Paint.FontMetrics fm = pillTextPaint.getFontMetrics();

@@ -649,6 +649,15 @@ public final class CalendarDataRepository {
         // Merge Notion events
         all.addAll(NotionManager.loadAppEventsInRange(context, startDate, endDate, hiddenCalendars));
 
+        // Stamp custom calendar drag-sort rank onto each event
+        Map<String, Integer> rankMap = AppPrefs.getCalendarOrderRankMap(context);
+        if (!rankMap.isEmpty()) {
+            for (CalendarEvent ev : all) {
+                Integer r = ev.sourceKey != null ? rankMap.get(ev.sourceKey) : null;
+                ev.calendarSortRank = (r != null) ? r : Integer.MAX_VALUE;
+            }
+        }
+
         sortEvents(all);
         return all;
     }
@@ -674,11 +683,23 @@ public final class CalendarDataRepository {
             if (a.allDay != b.allDay) {
                 return a.allDay ? -1 : 1;
             }
-            if (a.isMultiDay() != b.isMultiDay()) {
-                return a.isMultiDay() ? -1 : 1;
+            if (a.allDay) {
+                int rankCmp = Integer.compare(a.calendarSortRank, b.calendarSortRank);
+                if (rankCmp != 0) return rankCmp;
+                if (a.isMultiDay() != b.isMultiDay()) {
+                    return a.isMultiDay() ? -1 : 1;
+                }
+                int startCmp = Long.compare(a.startEpochDay, b.startEpochDay);
+                if (startCmp != 0) return startCmp;
+            } else {
+                if (a.isMultiDay() != b.isMultiDay()) {
+                    return a.isMultiDay() ? -1 : 1;
+                }
+                int cmp = Long.compare(a.beginMillis, b.beginMillis);
+                if (cmp != 0) return cmp;
+                int rankCmp = Integer.compare(a.calendarSortRank, b.calendarSortRank);
+                if (rankCmp != 0) return rankCmp;
             }
-            int cmp = Long.compare(a.beginMillis, b.beginMillis);
-            if (cmp != 0) return cmp;
             return a.title.compareToIgnoreCase(b.title);
         });
     }

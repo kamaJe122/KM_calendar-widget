@@ -47,6 +47,8 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
     public static final int THEME_SYSTEM = 0;
     public static final int THEME_LIGHT = 1;
     public static final int THEME_DARK = 2;
+    public static final int THEME_MONO_LIGHT = 3;
+    public static final int THEME_MONO_DARK = 4;
 
     public static final int FONT_SMALL = 0;
     public static final int FONT_NORMAL = 1;
@@ -250,12 +252,12 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
     public static int getThemeMode(Context context, int profileId) {
         if (profileId > 0) ensureInitialized(context, profileId);
         int v = prefs(context).getInt(scopedKey(KEY_MG_THEME, profileId), THEME_SYSTEM);
-        return (v == THEME_LIGHT || v == THEME_DARK) ? v : THEME_SYSTEM;
+        return (v >= THEME_SYSTEM && v <= THEME_MONO_DARK) ? v : THEME_SYSTEM;
     }
 
     public static void setThemeMode(Context context, int profileId, int mode) {
         if (profileId > 0) ensureInitialized(context, profileId);
-        int safe = (mode == THEME_LIGHT || mode == THEME_DARK) ? mode : THEME_SYSTEM;
+        int safe = (mode >= THEME_SYSTEM && mode <= THEME_MONO_DARK) ? mode : THEME_SYSTEM;
         prefs(context).edit().putInt(scopedKey(KEY_MG_THEME, profileId), safe).apply();
     }
 
@@ -427,11 +429,16 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
     }
 
     private static boolean resolveIsDark(Context context, int themeMode) {
-        if (themeMode == THEME_LIGHT) return false;
-        if (themeMode == THEME_DARK) return true;
+        if (themeMode == THEME_LIGHT || themeMode == THEME_MONO_LIGHT) return false;
+        if (themeMode == THEME_DARK || themeMode == THEME_MONO_DARK) return true;
         int nightFlags = context.getResources().getConfiguration().uiMode
                 & Configuration.UI_MODE_NIGHT_MASK;
         return nightFlags == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    private static boolean resolveIsMonochrome(Context context, int themeMode) {
+        if (themeMode == THEME_MONO_LIGHT || themeMode == THEME_MONO_DARK) return true;
+        return AppPrefs.isMonochromeMode(context);
     }
 
     private static RemoteViews buildViews(Context context, AppWidgetManager mgr, int appWidgetId) {
@@ -442,6 +449,7 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
 
         int themeMode = getThemeMode(context, appWidgetId);
         boolean isDark = resolveIsDark(context, themeMode);
+        boolean isMono = resolveIsMonochrome(context, themeMode);
         int alphaPct = getBgAlphaPercent(context, appWidgetId);
         int fontMode = getFontScaleMode(context, appWidgetId);
         float fontScale = resolveFontScaleFactor(fontMode);
@@ -503,7 +511,9 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_month_grid);
 
         // 1. Card Background Theme & Opacity
-        int cardBgColor = isDark ? 0xFF181C24 : 0xFFFFFFFF;
+        int cardBgColor = isMono
+                ? (isDark ? 0xFF0A0A0A : 0xFFFFFFFF)
+                : (isDark ? 0xFF181C24 : 0xFFFFFFFF);
         int alpha255 = Math.round(alphaPct * 2.55f);
         int cardArgb = Color.argb(
                 alpha255,
@@ -516,11 +526,21 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
         views.setViewLayoutHeight(R.id.mg_header_bar, headerDp, TypedValue.COMPLEX_UNIT_DIP);
         views.setViewLayoutHeight(R.id.mg_weekday_spacer, weekdayDp, TypedValue.COMPLEX_UNIT_DIP);
 
-        int titleColor = isDark ? 0xFFF3F4F6 : 0xFF111827;
-        int subColor = isDark ? 0xFF9CA3AF : 0xFF1F2937;
-        int gearColor = isDark ? 0xFF9CA3AF : 0xFF6B7280;
-        int addBgColor = isDark ? 0xFFE5E7EB : 0xFF0F0F12;
-        int addIconColor = isDark ? 0xFF111827 : 0xFFFFFFFF;
+        int titleColor = isMono
+                ? (isDark ? 0xFFFFFFFF : 0xFF000000)
+                : (isDark ? 0xFFF3F4F6 : 0xFF111827);
+        int subColor = isMono
+                ? (isDark ? 0xFFA3A3A3 : 0xFF404040)
+                : (isDark ? 0xFF9CA3AF : 0xFF1F2937);
+        int gearColor = isMono
+                ? (isDark ? 0xFFA3A3A3 : 0xFF666666)
+                : (isDark ? 0xFF9CA3AF : 0xFF6B7280);
+        int addBgColor = isMono
+                ? (isDark ? 0xFFFFFFFF : 0xFF000000)
+                : (isDark ? 0xFFE5E7EB : 0xFF0F0F12);
+        int addIconColor = isMono
+                ? (isDark ? 0xFF000000 : 0xFFFFFFFF)
+                : (isDark ? 0xFF111827 : 0xFFFFFFFF);
 
         String mTitle = (ym.getYear() == today.getYear())
                 ? (ym.getMonthValue() + "月")
@@ -624,6 +644,7 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
                 startMonday,
                 showLunar,
                 isDark,
+                isMono,
                 alphaPct,
                 fontScale,
                 dimMode,
@@ -645,6 +666,7 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
             boolean startMonday,
             boolean showLunar,
             boolean isDark,
+            boolean isMono,
             int alphaPct,
             float fontScale,
             int dimMode,
@@ -666,15 +688,29 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
         Bitmap bmp = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bmp);
 
-        AppTheme.Palette refPalette = resolveRefPalette(context, isDark);
+        AppTheme.Palette refPalette = AppTheme.of(isDark, isMono);
 
-        int gridLineColor = isDark ? 0xFF2A3140 : 0xFFE6E8EC;
-        int textPrimary = isDark ? 0xFFF3F4F6 : 0xFF111827;
-        int textOutside = isDark ? 0xFF7B8393 : 0xFF6B7280;
-        int textPastDim = isDark ? 0xFF666E7D : 0xFF9AA0A6;
-        int todayBadgeBg = isDark ? 0xFFA8C7FA : 0xFF111111;
-        int todayBadgeFg = isDark ? 0xFF062E6F : 0xFFFFFFFF;
-        int overflowDotColor = isDark ? 0xFF9CA3AF : 0xFF5F6368;
+        int gridLineColor = isMono
+                ? (isDark ? 0xFF262626 : 0xFFE2E2E2)
+                : (isDark ? 0xFF2A3140 : 0xFFE6E8EC);
+        int textPrimary = isMono
+                ? (isDark ? 0xFFFFFFFF : 0xFF000000)
+                : (isDark ? 0xFFF3F4F6 : 0xFF111827);
+        int textOutside = isMono
+                ? (isDark ? 0xFF787878 : 0xFF6E6E6E)
+                : (isDark ? 0xFF7B8393 : 0xFF6B7280);
+        int textPastDim = isMono
+                ? (isDark ? 0xFF5E5E5E : 0xFF999999)
+                : (isDark ? 0xFF666E7D : 0xFF9AA0A6);
+        int todayBadgeBg = isMono
+                ? (isDark ? 0xFFFFFFFF : 0xFF000000)
+                : (isDark ? 0xFFA8C7FA : 0xFF111111);
+        int todayBadgeFg = isMono
+                ? (isDark ? 0xFF000000 : 0xFFFFFFFF)
+                : (isDark ? 0xFF062E6F : 0xFFFFFFFF);
+        int overflowDotColor = isMono
+                ? (isDark ? 0xFFA3A3A3 : 0xFF555555)
+                : (isDark ? 0xFF9CA3AF : 0xFF5F6368);
 
         float weekdayPx = weekdayDp * d;
         float colW = wPx / 7f;
@@ -860,14 +896,14 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
 
                     int pillBg = desaturateCell
                             ? AppTheme.pastPillColor(ev.color, refPalette)
-                            : AppTheme.normalizePillColor(ev.color);
+                            : AppTheme.displayEventColor(ev.color, refPalette);
                     fillPaint.setColor(pillBg);
                     canvas.drawRoundRect(rect, pillRadius, pillRadius, fillPaint);
 
                     if (pRight - pLeft > 8f * d && !TextUtils.isEmpty(ev.title)) {
                         int pillFg = desaturateCell
-                                ? AppTheme.pastTextColorOnPill(ev.color)
-                                : AppTheme.textColorOnPill(ev.color);
+                                ? AppTheme.pastTextColorOnPill(ev.color, refPalette)
+                                : AppTheme.textColorOnPill(pillBg);
                         pillTextPaint.setColor(pillFg);
                         float pBase = yCursor + (actualH - pfm.bottom - pfm.top) * 0.5f;
 
@@ -895,35 +931,6 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
         }
 
         return bmp;
-    }
-
-    private static AppTheme.Palette resolveRefPalette(Context context, boolean wantDark) {
-        // Temporarily obtain matching Light/Dark palette for AppTheme.pastPillColor
-        AppTheme.Palette cur = AppTheme.of(context);
-        if (cur.isDark == wantDark) return cur;
-        return new AppTheme.Palette(
-                wantDark,
-                wantDark ? 0xFF14171F : 0xFFEDEFF3,
-                wantDark ? 0xFF0E1117 : 0xFFE6E9EF,
-                wantDark ? 0xFF1B202B : 0xFFFFFFFF,
-                wantDark ? 0xFF151922 : 0xFFF6F7FA,
-                wantDark ? 0xFF282F3E : 0xFFDCE0E8,
-                wantDark ? 0xFFE8EAED : 0xFF1F1F1F,
-                wantDark ? 0xFF9AA0A6 : 0xFF5F6368,
-                wantDark ? 0xFF5F6672 : 0xFF9AA0A6,
-                wantDark ? 0xFFA8C7FA : 0xFF1B1B1F,
-                wantDark ? 0xFF062E6F : 0xFFFFFFFF,
-                wantDark ? 0xFF8AB4F8 : 0xFF1A73E8,
-                wantDark ? 0xFFE8EAED : 0xFF1B1B1F,
-                wantDark ? 0xFF334155 : 0xFF2D3135,
-                0xFFFFFFFF,
-                wantDark ? 0xFF181C26 : 0xFFF4F6FA,
-                wantDark ? 0xFF334155 : 0xFF42454A,
-                wantDark ? 0xFFE8EAED : 0xFFFFFFFF,
-                wantDark ? 0xFF2A3140 : 0xFFDADCE0,
-                wantDark ? 0xFF212735 : 0xFFFFFFFF,
-                wantDark ? 0xFF262D3D : 0xFFE2E6EE
-        );
     }
 
     private static SharedPreferences prefs(Context context) {

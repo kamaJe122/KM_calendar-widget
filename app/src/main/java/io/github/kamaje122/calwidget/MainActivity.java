@@ -420,18 +420,24 @@ public class MainActivity extends Activity {
         topBar.addView(titleCol, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        // 1-Tap Monochrome (Pure Black & White) Toggle button ("◐")
+        MonochromeToggleIconView monoBtn = new MonochromeToggleIconView(this);
+        monoBtn.setContentDescription("一鍵切換極簡黑白／彩色模式");
+        monoBtn.setOnClickListener(v -> toggleMonochromeMode());
+        topBar.addView(monoBtn, new LinearLayout.LayoutParams(dp(36), dp(42)));
+
         // Search icon button
         SearchIconView searchBtn = new SearchIconView(this);
         searchBtn.setContentDescription("搜尋行程");
         searchBtn.setOnClickListener(v -> CalendarDialogs.showSearchDialog(
                 this, AppPrefs.getAppHiddenCalendars(this), palette, dialogCallbacks));
-        topBar.addView(searchBtn, new LinearLayout.LayoutParams(dp(40), dp(42)));
+        topBar.addView(searchBtn, new LinearLayout.LayoutParams(dp(36), dp(42)));
 
         // 1-Tap Instant Cloud Sync icon button ("↻")
         RefreshIconView syncNowBtn = new RefreshIconView(this);
         syncNowBtn.setContentDescription("立即雙向同步 Google 與 Notion");
         syncNowBtn.setOnClickListener(v -> triggerManualInstantSync());
-        topBar.addView(syncNowBtn, new LinearLayout.LayoutParams(dp(40), dp(42)));
+        topBar.addView(syncNowBtn, new LinearLayout.LayoutParams(dp(36), dp(42)));
 
         // Today "[26]" icon button
         todayBadgeBtn = new TodayBadgeIconView(this, LocalDate.now().getDayOfMonth());
@@ -443,14 +449,14 @@ public class MainActivity extends Activity {
             }
             reloadCalendarData();
         });
-        topBar.addView(todayBadgeBtn, new LinearLayout.LayoutParams(dp(40), dp(42)));
+        topBar.addView(todayBadgeBtn, new LinearLayout.LayoutParams(dp(36), dp(42)));
 
-        // Widget & Notion Settings button
+        // Settings Center button
         settingsBadgeBtn = new SettingsBadgeIconView(this);
-        settingsBadgeBtn.setContentDescription("小工具、Notion 與更新設定");
+        settingsBadgeBtn.setContentDescription("開啟設定中心");
         settingsBadgeBtn.setOnClickListener(v ->
                 startActivity(new Intent(this, WidgetConfigActivity.class)));
-        topBar.addView(settingsBadgeBtn, new LinearLayout.LayoutParams(dp(40), dp(42)));
+        topBar.addView(settingsBadgeBtn, new LinearLayout.LayoutParams(dp(36), dp(42)));
 
         mainRoot.addView(topBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -656,7 +662,10 @@ public class MainActivity extends Activity {
             return;
         }
         syncStatusLabel.setText(message);
-        if (state == CalendarSyncEngine.STATE_SYNCING) {
+        if (palette.isMonochrome) {
+            syncStatusStrip.setBackgroundColor(palette.chipBg);
+            syncStatusLabel.setTextColor(palette.textPrimary);
+        } else if (state == CalendarSyncEngine.STATE_SYNCING) {
             syncStatusStrip.setBackgroundColor(palette.isDark ? 0xFF1A273B : 0xFFE8F0FE);
             syncStatusLabel.setTextColor(palette.isDark ? 0xFF8AB4F8 : 0xFF1967D2);
         } else if (state == CalendarSyncEngine.STATE_SYNCED) {
@@ -809,34 +818,65 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void toggleMonochromeMode() {
+        boolean next = !AppPrefs.isMonochromeMode(this);
+        AppPrefs.setMonochromeMode(this, next);
+        applyThemeToShell();
+        rebuildDrawerContent();
+        reloadCalendarData();
+        CalendarWidgetProvider.updateAll(this);
+        Toast.makeText(this,
+                next ? "◐ 已開啟「極簡黑白模式」（全介面與小工具僅保留黑白）"
+                        : "🎨 已恢復「彩色顯示模式」",
+                Toast.LENGTH_SHORT).show();
+    }
+
     private void rebuildDrawerContent() {
         if (drawerContent == null) return;
         drawerContent.removeAllViews();
 
-        // 1. Brand Header ("KM 行事曆" in Google multi-color accent)
+        // 1. Brand Header ("KM 行事曆" + 1-Tap Monochrome Pill + Version)
         LinearLayout brandRow = new LinearLayout(this);
         brandRow.setOrientation(LinearLayout.HORIZONTAL);
         brandRow.setGravity(Gravity.CENTER_VERTICAL);
-        brandRow.setPadding(dp(12), dp(6), dp(12), dp(12));
+        brandRow.setPadding(dp(12), dp(4), dp(8), dp(10));
 
         SpannableString brandSpan = new SpannableString("KM 行事曆");
-        brandSpan.setSpan(new ForegroundColorSpan(0xFF4285F4), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        brandSpan.setSpan(new ForegroundColorSpan(0xFFEA4335), 1, 2, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        if (!palette.isMonochrome) {
+            brandSpan.setSpan(new ForegroundColorSpan(0xFF4285F4), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            brandSpan.setSpan(new ForegroundColorSpan(0xFFEA4335), 1, 2, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
         TextView brandTv = new TextView(this);
         brandTv.setText(brandSpan);
-        brandTv.setTextSize(21f);
+        brandTv.setTextSize(20f);
         brandTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         brandTv.setTextColor(palette.textPrimary);
         brandRow.addView(brandTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        TextView monoPill = new TextView(this);
+        monoPill.setText(palette.isMonochrome ? "◐ 黑白中" : "◐ 黑白");
+        monoPill.setTextSize(11.5f);
+        monoPill.setTypeface(Typeface.DEFAULT_BOLD);
+        monoPill.setPadding(dp(10), dp(5), dp(10), dp(5));
+        GradientDrawable mpBg = new GradientDrawable();
+        mpBg.setCornerRadius(dp(14));
+        mpBg.setColor(palette.isMonochrome ? palette.drawerActivePill : palette.chipBg);
+        monoPill.setBackground(mpBg);
+        monoPill.setTextColor(palette.isMonochrome ? palette.drawerActiveText : palette.textPrimary);
+        monoPill.setOnClickListener(v -> toggleMonochromeMode());
+        LinearLayout.LayoutParams mpLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mpLp.setMarginEnd(dp(6));
+        brandRow.addView(monoPill, mpLp);
+
         TextView verChip = new TextView(this);
         verChip.setText("v" + AppUpdater.getCurrentVersionName(this));
-        verChip.setTextSize(11.5f);
+        verChip.setTextSize(11f);
         verChip.setTextColor(palette.textSecondary);
         brandRow.addView(verChip);
         drawerContent.addView(brandRow);
 
-        // 2. 5 View Mode Items (matching Screenshot_20261126-152005.png)
+        // 2. 5 Compact View Mode Items
         addDrawerViewModeItem(AppPrefs.VIEW_SCHEDULE, "☰", "時間表");
         addDrawerViewModeItem(AppPrefs.VIEW_DAY_1, "▣", "天");
         addDrawerViewModeItem(AppPrefs.VIEW_DAY_3, "▥", "3 天");
@@ -845,246 +885,113 @@ public class MainActivity extends Activity {
 
         addDrawerDivider();
 
-        // 3. Refresh Action ("↻ 重新整理")
-        LinearLayout refreshRow = new LinearLayout(this);
-        refreshRow.setOrientation(LinearLayout.HORIZONTAL);
-        refreshRow.setGravity(Gravity.CENTER_VERTICAL);
-        refreshRow.setPadding(dp(14), dp(11), dp(14), dp(11));
-        refreshRow.setOnClickListener(v -> {
+        // 3. Compact 2-Column Quick Actions (Sync + Systematic Settings Center)
+        LinearLayout quickRow = new LinearLayout(this);
+        quickRow.setOrientation(LinearLayout.HORIZONTAL);
+        quickRow.setPadding(dp(4), 0, dp(4), dp(4));
+        addSegmentPill(quickRow, "↻ 立即同步", false, () -> {
             drawerLayout.closeDrawer();
             triggerManualInstantSync();
         });
-        TextView refIcon = new TextView(this);
-        refIcon.setText("↻");
-        refIcon.setTextSize(18f);
-        refIcon.setTypeface(Typeface.DEFAULT_BOLD);
-        refIcon.setTextColor(palette.textPrimary);
-        refIcon.setWidth(dp(34));
-        refreshRow.addView(refIcon);
+        addSegmentPill(quickRow,
+                hasAvailableUpdate ? "⚙️ 設定中心 🎉" : "⚙️ 設定中心",
+                true,
+                () -> {
+                    drawerLayout.closeDrawer();
+                    startActivity(new Intent(this, WidgetConfigActivity.class));
+                });
+        drawerContent.addView(quickRow);
 
-        TextView refLabel = new TextView(this);
-        refLabel.setText("重新整理");
-        refLabel.setTextSize(15f);
-        refLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        refLabel.setTextColor(palette.textPrimary);
-        refreshRow.addView(refLabel);
-        drawerContent.addView(refreshRow);
-
-        // 3B. Real-Time Cloud Sync Diagnostics & 1-Second Optimization Row
-        LinearLayout syncDiagRow = new LinearLayout(this);
-        syncDiagRow.setOrientation(LinearLayout.HORIZONTAL);
-        syncDiagRow.setGravity(Gravity.CENTER_VERTICAL);
-        syncDiagRow.setPadding(dp(14), dp(10), dp(14), dp(10));
-        syncDiagRow.setOnClickListener(v -> {
+        LinearLayout quickSubRow = new LinearLayout(this);
+        quickSubRow.setOrientation(LinearLayout.HORIZONTAL);
+        quickSubRow.setPadding(dp(4), dp(2), dp(4), dp(2));
+        addSegmentPill(quickSubRow, "🧩 桌面小工具", false, () -> {
             drawerLayout.closeDrawer();
-            CalendarSyncEngine.showSyncDiagnosticsDialog(this, palette);
+            startActivity(new Intent(this, WidgetConfigActivity.class)
+                    .putExtra(WidgetConfigActivity.EXTRA_INITIAL_TAB, WidgetConfigActivity.TAB_WIDGETS));
         });
-        TextView sdIcon = new TextView(this);
-        sdIcon.setText("⚡");
-        sdIcon.setTextSize(16.5f);
-        sdIcon.setWidth(dp(34));
-        syncDiagRow.addView(sdIcon);
-
-        TextView sdLabel = new TextView(this);
-        sdLabel.setText("雲端同步診斷 · 1 秒極速設定");
-        sdLabel.setTextSize(14.5f);
-        sdLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        sdLabel.setTextColor(palette.selectedStroke);
-        syncDiagRow.addView(sdLabel);
-        drawerContent.addView(syncDiagRow);
-
-        // 4. Widget & Notion Settings Entry Card
-        LinearLayout widgetBtn = new LinearLayout(this);
-        widgetBtn.setOrientation(LinearLayout.VERTICAL);
-        widgetBtn.setPadding(dp(14), dp(10), dp(14), dp(10));
-        GradientDrawable wBg = new GradientDrawable();
-        wBg.setCornerRadius(dp(14));
-        wBg.setColor(palette.chipBg);
-        widgetBtn.setBackground(wBg);
-        LinearLayout.LayoutParams wLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        wLp.setMargins(dp(4), dp(4), dp(4), dp(8));
-        widgetBtn.setLayoutParams(wLp);
-        widgetBtn.setOnClickListener(v -> {
+        addSegmentPill(quickSubRow, "🎛️ 主題·拖曳·提醒", false, () -> {
             drawerLayout.closeDrawer();
-            startActivity(new Intent(this, WidgetConfigActivity.class));
+            startActivity(new Intent(this, WidgetConfigActivity.class)
+                    .putExtra(WidgetConfigActivity.EXTRA_INITIAL_TAB, WidgetConfigActivity.TAB_INTERFACE));
         });
-
-        TextView wTitle = new TextView(this);
-        wTitle.setText(hasAvailableUpdate
-                ? "⚙️ 桌面小工具 · Notion 串接（🎉 有新版可更新）"
-                : "⚙️ 桌面小工具設定 · Notion 串接 · 更新");
-        wTitle.setTextSize(13.8f);
-        wTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        wTitle.setTextColor(palette.textPrimary);
-        widgetBtn.addView(wTitle);
-
-        TextView wSub = new TextView(this);
-        wSub.setText("管理各桌面小工具獨立設定、Notion 權限與 GitHub 更新");
-        wSub.setTextSize(11.5f);
-        wSub.setTextColor(palette.textSecondary);
-        widgetBtn.addView(wSub);
-        drawerContent.addView(widgetBtn);
+        drawerContent.addView(quickSubRow);
 
         addDrawerDivider();
 
-        // 5. Quick Theme & First-Day-Of-Week Segmented Switches
-        TextView prefHeader = new TextView(this);
-        prefHeader.setText("介面主題 ＆ 每週起始日");
-        prefHeader.setTextSize(12f);
-        prefHeader.setTypeface(Typeface.DEFAULT_BOLD);
-        prefHeader.setTextColor(palette.textSecondary);
-        prefHeader.setPadding(dp(10), dp(6), dp(10), dp(6));
-        drawerContent.addView(prefHeader);
+        // 4. Unified Drag-and-Drop Reorderable Calendar List (affects Month View All-Day order!)
+        LinearLayout calHeader = new LinearLayout(this);
+        calHeader.setOrientation(LinearLayout.VERTICAL);
+        calHeader.setPadding(dp(8), dp(2), dp(8), dp(6));
 
-        int curTheme = AppPrefs.getThemeMode(this);
-        LinearLayout themeRow = new LinearLayout(this);
-        themeRow.setOrientation(LinearLayout.HORIZONTAL);
-        themeRow.setPadding(dp(6), 0, dp(6), dp(6));
-        addSegmentPill(themeRow, "淺色", curTheme == AppPrefs.THEME_LIGHT, () -> changeTheme(AppPrefs.THEME_LIGHT));
-        addSegmentPill(themeRow, "深色", curTheme == AppPrefs.THEME_DARK, () -> changeTheme(AppPrefs.THEME_DARK));
-        addSegmentPill(themeRow, "跟隨系統", curTheme == AppPrefs.THEME_SYSTEM, () -> changeTheme(AppPrefs.THEME_SYSTEM));
-        drawerContent.addView(themeRow);
+        TextView calTitle = new TextView(this);
+        calTitle.setText("📅 顯示日曆 ＆ 排序");
+        calTitle.setTextSize(13.2f);
+        calTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        calTitle.setTextColor(palette.textPrimary);
+        calHeader.addView(calTitle);
 
-        boolean startMon = AppPrefs.isStartWeekOnMonday(this);
-        LinearLayout dowRow = new LinearLayout(this);
-        dowRow.setOrientation(LinearLayout.HORIZONTAL);
-        dowRow.setPadding(dp(6), 0, dp(6), dp(6));
-        addSegmentPill(dowRow, "週日起始", !startMon, () -> changeWeekStart(false));
-        addSegmentPill(dowRow, "週一起始", startMon, () -> changeWeekStart(true));
-        drawerContent.addView(dowRow);
+        TextView calHint = new TextView(this);
+        calHint.setText("按住「≡」或長按列上下拖曳，直接調整月視曆全天行程順序");
+        calHint.setTextSize(11f);
+        calHint.setTextColor(palette.textSecondary);
+        calHeader.addView(calHint);
+        drawerContent.addView(calHeader);
 
-        addDrawerDivider();
+        final Set<String> appHidden = AppPrefs.getAppHiddenCalendars(this);
+        LinearLayout calListBox = new LinearLayout(this);
+        calListBox.setOrientation(LinearLayout.VERTICAL);
+        calListBox.setPadding(dp(4), 0, dp(4), dp(8));
 
-        // 5A. Long-Press Event Drag Detection Time Control
-        TextView dragHeader = new TextView(this);
-        dragHeader.setText("✋ 事件長按拖曳改時間");
-        dragHeader.setTextSize(12f);
-        dragHeader.setTypeface(Typeface.DEFAULT_BOLD);
-        dragHeader.setTextColor(palette.textSecondary);
-        dragHeader.setPadding(dp(10), dp(6), dp(10), dp(6));
-        drawerContent.addView(dragHeader);
+        int count = ReorderableCalendarList.populate(
+                this,
+                calListBox,
+                drawerScroll,
+                palette,
+                new ReorderableCalendarList.Callbacks() {
+                    @Override
+                    public boolean isRowChecked(ReorderableCalendarList.CalendarRow row) {
+                        return row.synced && !appHidden.contains(row.key);
+                    }
 
-        int dragHoldMs = AppPrefs.getEventDragHoldMs(this);
-        LinearLayout dragCfgRow = new LinearLayout(this);
-        dragCfgRow.setOrientation(LinearLayout.HORIZONTAL);
-        dragCfgRow.setPadding(dp(6), 0, dp(6), dp(6));
-        addSegmentPill(dragCfgRow,
-                "偵測時間：" + AppPrefs.formatDragHoldLabel(dragHoldMs) + " ▾",
-                dragHoldMs > 0,
-                this::showDragHoldDelayPicker);
-        addSegmentPill(dragCfgRow, "✏️ 自訂秒數", false, this::showCustomDragHoldDialog);
-        drawerContent.addView(dragCfgRow);
-
-        addDrawerDivider();
-
-        // 5B. Event Reminder Notification Controls
-        TextView notifHeader = new TextView(this);
-        notifHeader.setText("🔔 行程提醒通知");
-        notifHeader.setTextSize(12f);
-        notifHeader.setTypeface(Typeface.DEFAULT_BOLD);
-        notifHeader.setTextColor(palette.textSecondary);
-        notifHeader.setPadding(dp(10), dp(6), dp(10), dp(6));
-        drawerContent.addView(notifHeader);
-
-        int notifMode = AppPrefs.getNotifMode(this);
-        LinearLayout notifModeRow = new LinearLayout(this);
-        notifModeRow.setOrientation(LinearLayout.HORIZONTAL);
-        notifModeRow.setPadding(dp(6), 0, dp(6), dp(6));
-        addSegmentPill(notifModeRow, "全部通知", notifMode == AppPrefs.NOTIF_MODE_ALL,
-                () -> changeNotifMode(AppPrefs.NOTIF_MODE_ALL));
-        addSegmentPill(notifModeRow, "僅 Notion", notifMode == AppPrefs.NOTIF_MODE_NOTION_ONLY,
-                () -> changeNotifMode(AppPrefs.NOTIF_MODE_NOTION_ONLY));
-        addSegmentPill(notifModeRow, "關閉", notifMode == AppPrefs.NOTIF_MODE_OFF,
-                () -> changeNotifMode(AppPrefs.NOTIF_MODE_OFF));
-        drawerContent.addView(notifModeRow);
-
-        if (notifMode != AppPrefs.NOTIF_MODE_OFF) {
-            int notionDefMin = AppPrefs.getNotionDefaultReminderMinutes(this);
-            int snoozeMin = AppPrefs.getSnoozeMinutes(this);
-            LinearLayout cfgRow = new LinearLayout(this);
-            cfgRow.setOrientation(LinearLayout.HORIZONTAL);
-            cfgRow.setPadding(dp(6), 0, dp(6), dp(6));
-            addSegmentPill(cfgRow, "Notion：" + formatShortOffset(notionDefMin) + " ▾", false,
-                    this::showNotionDefaultReminderPicker);
-            addSegmentPill(cfgRow, "延後：" + snoozeMin + " 分鐘 ▾", false,
-                    this::showSnoozeMinutesPicker);
-            drawerContent.addView(cfgRow);
-
-            TextView previewBtn = new TextView(this);
-            previewBtn.setText("🔔 發送測試通知預覽（查看群組摺疊 ＆ 延後效果）");
-            previewBtn.setTextSize(12.2f);
-            previewBtn.setTypeface(Typeface.DEFAULT_BOLD);
-            previewBtn.setGravity(Gravity.CENTER);
-            previewBtn.setPadding(dp(10), dp(8), dp(10), dp(8));
-            GradientDrawable pvBg = new GradientDrawable();
-            pvBg.setCornerRadius(dp(14));
-            pvBg.setColor(palette.chipBg);
-            previewBtn.setBackground(pvBg);
-            previewBtn.setTextColor(palette.selectedStroke);
-            previewBtn.setOnClickListener(v -> triggerTestNotificationPreview());
-            LinearLayout.LayoutParams pvLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            pvLp.setMargins(dp(8), 0, dp(8), dp(6));
-            drawerContent.addView(previewBtn, pvLp);
-        }
-
-        addDrawerDivider();
-
-        // 6. Calendar Account Checkboxes (Notion + Google/System Accounts)
-        Set<String> appHidden = AppPrefs.getAppHiddenCalendars(this);
-
-        // 6A. Notion Workspace
-        if (NotionManager.hasToken(this)) {
-            NotionManager.CachedWorkspace ws = NotionManager.loadCache(this);
-            if (ws != null && !ws.sources.isEmpty()) {
-                addAccountSectionHeader("📓 " + ws.workspaceName, "Notion 日曆資料庫（點色塊可改色）");
-                for (NotionManager.NotionSource src : ws.sources) {
-                    int color = NotionManager.getSourceColor(this, src);
-                    boolean checked = !appHidden.contains(src.sourceKey);
-                    int count = ws.countEventsForSource(src.sourceKey);
-                    addDrawerCalendarCheckbox(
-                            src.fullTitleWithIcon() + " (" + count + ")",
-                            color,
-                            checked,
-                            isChecked -> {
-                                AppPrefs.setAppCalendarHidden(this, src.sourceKey, !isChecked);
-                                reloadCalendarData();
-                            },
-                            () -> showNotionColorPickerFromDrawer(src)
-                    );
-                }
-                addDrawerDivider();
-            }
-        }
-
-        // 6B. Google / System Calendars grouped by Account Email
-        List<CalendarDataRepository.SystemCalendarItem> sysCals =
-                CalendarDataRepository.loadSystemCalendars(this);
-        String currentAccount = null;
-        for (CalendarDataRepository.SystemCalendarItem cal : sysCals) {
-            if (!cal.accountName.equals(currentAccount)) {
-                if (currentAccount != null) {
-                    addDrawerDivider();
-                }
-                currentAccount = cal.accountName;
-                addAccountSectionHeader(
-                        currentAccount.isEmpty() ? "手機本機行事曆" : currentAccount,
-                        cal.accountType.contains("google") ? "Google" : "");
-            }
-            String key = String.valueOf(cal.id);
-            boolean checked = cal.synced && !appHidden.contains(key);
-            addDrawerCalendarCheckbox(
-                    cal.displayName,
-                    cal.color,
-                    checked,
-                    isChecked -> {
-                        AppPrefs.setAppCalendarHidden(this, key, !isChecked);
+                    @Override
+                    public void onRowCheckedChanged(ReorderableCalendarList.CalendarRow row, boolean checked) {
+                        if (checked) {
+                            appHidden.remove(row.key);
+                        } else {
+                            appHidden.add(row.key);
+                        }
+                        AppPrefs.setAppCalendarHidden(MainActivity.this, row.key, !checked);
                         reloadCalendarData();
-                    },
-                    null
-            );
+                    }
+
+                    @Override
+                    public void onOrderChanged() {
+                        reloadCalendarData();
+                    }
+
+                    @Override
+                    public void onNotionColorClick(NotionManager.NotionSource src) {
+                        showNotionColorPickerFromDrawer(src);
+                    }
+
+                    @Override
+                    public void onNotionRemoveClick(NotionManager.NotionSource src) {
+                        NotionManager.removeCustomSource(MainActivity.this, src.sourceKey);
+                        rebuildDrawerContent();
+                        reloadCalendarData();
+                    }
+                });
+
+        if (count == 0) {
+            TextView emptyTv = new TextView(this);
+            emptyTv.setText("尚未讀取到日曆，請至「⚙️ 設定中心」授權系統日曆或連接 Notion。");
+            emptyTv.setTextSize(12.5f);
+            emptyTv.setTextColor(palette.textSecondary);
+            emptyTv.setPadding(dp(8), dp(4), dp(8), dp(8));
+            calListBox.addView(emptyTv);
         }
+        drawerContent.addView(calListBox);
     }
 
     private void changeTheme(int nextTheme) {
@@ -1587,6 +1494,43 @@ public class MainActivity extends Activity {
         }
     }
 
+    private final class MonochromeToggleIconView extends View {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF box = new RectF();
+
+        MonochromeToggleIconView(MainActivity ctx) {
+            super(ctx);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float d = getResources().getDisplayMetrics().density;
+            float cx = getWidth() * 0.5f;
+            float cy = getHeight() * 0.5f;
+            boolean mono = palette.isMonochrome;
+
+            if (mono) {
+                float hw = 14f * d;
+                float hh = 13f * d;
+                box.set(cx - hw, cy - hh, cx + hw, cy + hh);
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(palette.todayFill);
+                canvas.drawRoundRect(box, 8f * d, 8f * d, p);
+            }
+
+            int fg = mono ? palette.todayText : palette.textPrimary;
+            float r = 8.2f * d;
+            box.set(cx - r, cy - r, cx + r, cy + r);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(1.9f * d);
+            p.setColor(fg);
+            canvas.drawCircle(cx, cy, r, p);
+
+            p.setStyle(Paint.Style.FILL);
+            canvas.drawArc(box, 90f, 180f, true, p);
+        }
+    }
+
     private final class SettingsBadgeIconView extends View {
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1610,7 +1554,6 @@ public class MainActivity extends Activity {
             p.setColor(palette.textPrimary);
             p.setStyle(Paint.Style.STROKE);
             p.setStrokeWidth(2.0f * d);
-            // Sliders / Tune icon for widget & Notion settings
             float hw = 8.5f * d;
             canvas.drawLine(cx - hw, cy - 5f * d, cx + hw, cy - 5f * d, p);
             canvas.drawLine(cx - hw, cy + 5f * d, cx + hw, cy + 5f * d, p);
@@ -1619,8 +1562,10 @@ public class MainActivity extends Activity {
             canvas.drawCircle(cx + 3.5f * d, cy + 5f * d, 2.8f * d, p);
 
             if (showDot) {
-                dotPaint.setColor(0xFFEA4335);
-                canvas.drawCircle(cx + 8.5f * d, cy - 8.5f * d, 4f * d, dotPaint);
+                dotPaint.setColor(palette.bgAppBar);
+                canvas.drawCircle(cx + 8.5f * d, cy - 8.5f * d, 5.2f * d, dotPaint);
+                dotPaint.setColor(palette.isMonochrome ? palette.textPrimary : 0xFFEA4335);
+                canvas.drawCircle(cx + 8.5f * d, cy - 8.5f * d, 3.8f * d, dotPaint);
             }
         }
     }

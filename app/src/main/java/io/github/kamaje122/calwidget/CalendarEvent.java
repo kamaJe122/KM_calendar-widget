@@ -51,6 +51,7 @@ public final class CalendarEvent {
     public long beginMillis;
     public long endMillis;
     public boolean hasExplicitEnd = true;
+    public int calendarSortRank = Integer.MAX_VALUE;
 
     public boolean isNotion() {
         return !TextUtils.isEmpty(notionPageId)

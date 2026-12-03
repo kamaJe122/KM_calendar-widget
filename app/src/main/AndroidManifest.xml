@@ -41,6 +41,7 @@
             android:name=".WidgetConfigActivity"
             android:exported="true"
             android:label="@string/main_title"
+            android:theme="@style/Theme.KMCalendar.NoActionBar"
             android:windowSoftInputMode="stateHidden|adjustResize">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />

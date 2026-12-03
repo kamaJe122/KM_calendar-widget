@@ -794,7 +794,7 @@ public final class CalendarSyncEngine {
                 hasNotion
                         ? "✅ HTTPS 直連雲端（0.3～0.8 秒即時寫入）\nKM 行事曆直接透過加密連線寫回 api.notion.com，不受 Android 省電模式限制。"
                         : "尚未連接 Notion（可於桌面小工具設定頁串接）",
-                hasNotion ? 0xFF1E8E3E : palette.textSecondary);
+                hasNotion ? (palette.isMonochrome ? palette.textPrimary : 0xFF1E8E3E) : palette.textSecondary);
 
         // 2. Google / System Calendar Pipeline Card
         String googleSummary;
@@ -802,7 +802,7 @@ public final class CalendarSyncEngine {
         if (report.totalDirty == 0) {
             googleSummary = "✅ 所有變更皆已 100% 同步至 Google 雲端（0 筆積壓）\n"
                     + "已啟用 Android 加急上傳通道（Expedited Job + Upload-Only + 解除大量刪除保護）。";
-            googleAccent = 0xFF1E8E3E;
+            googleAccent = palette.isMonochrome ? palette.textPrimary : 0xFF1E8E3E;
         } else {
             StringBuilder sb = new StringBuilder();
             sb.append("⏳ 目前有 ").append(report.totalDirty).append(" 筆本機變更等待 Google 背景上傳")
@@ -817,7 +817,7 @@ public final class CalendarSyncEngine {
                 sb.append('\n');
             }
             googleSummary = sb.toString().trim();
-            googleAccent = 0xFFE65100;
+            googleAccent = palette.isMonochrome ? palette.textPrimary : 0xFFE65100;
         }
         addStatusCard(activity, root, palette, "📅 Google／系統行事曆同步通道", googleSummary, googleAccent);
 
@@ -837,7 +837,7 @@ public final class CalendarSyncEngine {
         }
         addStatusCard(activity, root, palette, "🔍 系統環境檢測", diag.toString(),
                 (report.batterySaverOn || report.masterSyncOff || !report.disabledSyncAccounts.isEmpty())
-                        ? 0xFFD93025 : palette.selectedStroke);
+                        ? (palette.isMonochrome ? palette.textPrimary : 0xFFD93025) : palette.selectedStroke);
 
         AlertDialog dialog = new AlertDialog.Builder(activity)
                 .setView(scroll)
