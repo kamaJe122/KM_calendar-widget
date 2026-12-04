@@ -84,6 +84,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         long eventId = -1L;
         String notionPageId = "";
         String sourceKey = "";
+        String orderKey = "";
         String notionUrl = "";
         String title = "";
         String subtitle = "";
@@ -470,6 +471,19 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         prefs(context).edit().putStringSet(scopedKey(KEY_HIDDEN_CALENDARS, profileId), set).apply();
     }
 
+    static void setCalendarKeysHidden(
+            Context context, int profileId, java.util.Collection<String> keys, boolean hidden) {
+        if (keys == null || keys.isEmpty()) return;
+        if (profileId > 0) ensureWidgetInitialized(context, profileId);
+        Set<String> set = hiddenCalendars(context, profileId);
+        if (hidden) {
+            set.addAll(keys);
+        } else {
+            set.removeAll(keys);
+        }
+        prefs(context).edit().putStringSet(scopedKey(KEY_HIDDEN_CALENDARS, profileId), set).apply();
+    }
+
     private static String scopedKey(String base, int profileId) {
         if (profileId == MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT) {
             return base + "_mg_def";
@@ -720,6 +734,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                         Event ev = new Event();
                         ev.eventId = c.getLong(0);
                         ev.sourceKey = calKey;
+                        ev.orderKey = calKey;
                         ev.begin = c.getLong(2);
                         ev.end = c.getLong(3);
                         ev.allDay = c.getInt(4) != 0;
@@ -775,8 +790,12 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                 return a.allDay ? -1 : 1;
             }
             if (a.allDay && !rankMap.isEmpty()) {
-                int ra = a.sourceKey != null && rankMap.containsKey(a.sourceKey) ? rankMap.get(a.sourceKey) : Integer.MAX_VALUE;
-                int rb = b.sourceKey != null && rankMap.containsKey(b.sourceKey) ? rankMap.get(b.sourceKey) : Integer.MAX_VALUE;
+                Integer raObj = !TextUtils.isEmpty(a.orderKey) ? rankMap.get(a.orderKey) : null;
+                if (raObj == null && a.sourceKey != null) raObj = rankMap.get(a.sourceKey);
+                Integer rbObj = !TextUtils.isEmpty(b.orderKey) ? rankMap.get(b.orderKey) : null;
+                if (rbObj == null && b.sourceKey != null) rbObj = rankMap.get(b.sourceKey);
+                int ra = raObj != null ? raObj : Integer.MAX_VALUE;
+                int rb = rbObj != null ? rbObj : Integer.MAX_VALUE;
                 if (ra != rb) return Integer.compare(ra, rb);
             }
             return Long.compare(a.begin, b.begin);

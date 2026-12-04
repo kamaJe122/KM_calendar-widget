@@ -703,7 +703,7 @@ public class WidgetConfigActivity extends Activity {
                 new ReorderableCalendarList.Callbacks() {
                     @Override
                     public boolean isRowChecked(ReorderableCalendarList.CalendarRow row) {
-                        return row.synced && !hiddenSet.contains(row.key);
+                        return row.synced && !row.isHiddenIn(hiddenSet);
                     }
 
                     @Override
@@ -714,15 +714,15 @@ public class WidgetConfigActivity extends Activity {
                                     getString(ok ? R.string.sync_requested : R.string.sync_failed, row.title),
                                     Toast.LENGTH_LONG).show();
                         }
-                        if (checked) hiddenSet.remove(row.key);
-                        else hiddenSet.add(row.key);
+                        if (checked) hiddenSet.removeAll(row.allKeys);
+                        else hiddenSet.addAll(row.allKeys);
 
                         if (targetId == PROFILE_APP_MAIN) {
-                            AppPrefs.setAppCalendarHidden(WidgetConfigActivity.this, row.key, !checked);
+                            AppPrefs.setAppCalendarKeysHidden(WidgetConfigActivity.this, row.allKeys, !checked);
                             CalendarWidgetProvider.updateAll(WidgetConfigActivity.this);
                         } else {
-                            CalendarWidgetProvider.setCalendarKeyHidden(
-                                    WidgetConfigActivity.this, targetId, row.key, !checked);
+                            CalendarWidgetProvider.setCalendarKeysHidden(
+                                    WidgetConfigActivity.this, targetId, row.allKeys, !checked);
                             CalendarWidgetProvider.updateWidget(WidgetConfigActivity.this, targetId);
                         }
                     }
@@ -735,13 +735,13 @@ public class WidgetConfigActivity extends Activity {
                     }
 
                     @Override
-                    public void onNotionColorClick(NotionManager.NotionSource src) {
-                        showSourceColorPicker(src);
+                    public void onNotionColorClick(ReorderableCalendarList.CalendarRow row) {
+                        showSourceColorPicker(row);
                     }
 
                     @Override
-                    public void onNotionRemoveClick(NotionManager.NotionSource src) {
-                        NotionManager.removeCustomSource(WidgetConfigActivity.this, src.sourceKey);
+                    public void onNotionRemoveClick(ReorderableCalendarList.CalendarRow row) {
+                        NotionManager.removeCustomSources(WidgetConfigActivity.this, row.customSourceKeys);
                         rebuildActiveTabBody();
                     }
                 });
@@ -1233,7 +1233,7 @@ public class WidgetConfigActivity extends Activity {
         Set<String> hidden = CalendarWidgetProvider.hiddenCalendars(this, profileId);
         int vis = 0;
         for (ReorderableCalendarList.CalendarRow r : all) {
-            if (r.synced && !hidden.contains(r.key)) vis++;
+            if (r.synced && !r.isHiddenIn(hidden)) vis++;
         }
         return vis;
     }
@@ -1573,12 +1573,13 @@ public class WidgetConfigActivity extends Activity {
                 .show();
     }
 
-    private void showSourceColorPicker(NotionManager.NotionSource source) {
+    private void showSourceColorPicker(ReorderableCalendarList.CalendarRow row) {
         CharSequence[] items = buildColorMenuItems();
         new AlertDialog.Builder(this)
-                .setTitle("自訂「" + source.displayName + "」代表色")
+                .setTitle("自訂「" + row.title + "」代表色")
                 .setItems(items, (dialog, which) -> {
-                    NotionManager.setSourceColor(this, source.sourceKey, NotionManager.NOTION_PALETTE[which]);
+                    NotionManager.setDatabaseGroupColor(
+                            this, row.key, row.notionSources, NotionManager.NOTION_PALETTE[which]);
                     CalendarWidgetProvider.updateAll(this);
                     rebuildActiveTabBody();
                 })

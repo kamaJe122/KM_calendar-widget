@@ -102,6 +102,18 @@ public final class AppPrefs {
         sp(context).edit().putStringSet(KEY_APP_HIDDEN_CALS, set).apply();
     }
 
+    public static void setAppCalendarKeysHidden(
+            Context context, java.util.Collection<String> keys, boolean hidden) {
+        if (keys == null || keys.isEmpty()) return;
+        Set<String> set = getAppHiddenCalendars(context);
+        if (hidden) {
+            set.addAll(keys);
+        } else {
+            set.removeAll(keys);
+        }
+        sp(context).edit().putStringSet(KEY_APP_HIDDEN_CALS, set).apply();
+    }
+
     /** Returns <= 0f when in full 00:00–24:00 fit mode (default), or explicit zoomed dp (..140f). */
     public static float getHourHeightDp(Context context) {
         float v = sp(context).getFloat(KEY_HOUR_HEIGHT_DP, -1f);

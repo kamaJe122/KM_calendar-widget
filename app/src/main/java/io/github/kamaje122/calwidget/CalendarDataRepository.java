@@ -625,6 +625,7 @@ public final class CalendarDataRepository {
                         CalendarEvent ev = new CalendarEvent();
                         ev.eventId = c.getLong(0);
                         ev.sourceKey = calKey;
+                        ev.orderKey = calKey;
                         String rawTitle = c.getString(1);
                         ev.title = TextUtils.isEmpty(rawTitle)
                                 ? context.getString(R.string.untitled) : rawTitle;
@@ -649,11 +650,14 @@ public final class CalendarDataRepository {
         // Merge Notion events
         all.addAll(NotionManager.loadAppEventsInRange(context, startDate, endDate, hiddenCalendars));
 
-        // Stamp custom calendar drag-sort rank onto each event
+        // Stamp custom calendar drag-sort rank onto each event (Notion events group by database orderKey)
         Map<String, Integer> rankMap = AppPrefs.getCalendarOrderRankMap(context);
         if (!rankMap.isEmpty()) {
             for (CalendarEvent ev : all) {
-                Integer r = ev.sourceKey != null ? rankMap.get(ev.sourceKey) : null;
+                Integer r = !TextUtils.isEmpty(ev.orderKey) ? rankMap.get(ev.orderKey) : null;
+                if (r == null && ev.sourceKey != null) {
+                    r = rankMap.get(ev.sourceKey);
+                }
                 ev.calendarSortRank = (r != null) ? r : Integer.MAX_VALUE;
             }
         }

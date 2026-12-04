@@ -37,6 +37,7 @@ public final class CalendarEvent {
     public long eventId = -1L;
     public String notionPageId = "";
     public String sourceKey = "";
+    public String orderKey = "";
     public String title = "";
     public String location = "";
     public String description = "";

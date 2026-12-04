@@ -153,6 +153,19 @@ public final class NotionManager {
             this.dateProps = dateProps;
             this.views = views;
         }
+
+        public String databaseGroupKey() {
+            String raw = !TextUtils.isEmpty(databaseId) ? databaseId : dataSourceId;
+            String norm = normalizeUuid(raw);
+            return !norm.isEmpty() ? ("notion:db:" + norm) : ("notion:db:" + title);
+        }
+
+        public String fullTitleWithIcon() {
+            if (!TextUtils.isEmpty(iconEmoji) && !title.startsWith(iconEmoji)) {
+                return iconEmoji + " " + title;
+            }
+            return title;
+        }
     }
 
     public static final class NotionSource {
@@ -199,6 +212,13 @@ public final class NotionManager {
                 return iconEmoji + " " + displayName;
             }
             return displayName;
+        }
+
+        /** Canonical database-level key uniting all date columns / views of the same Notion database. */
+        public String databaseGroupKey() {
+            String raw = !TextUtils.isEmpty(databaseId) ? databaseId : dataSourceId;
+            String norm = normalizeUuid(raw);
+            return !norm.isEmpty() ? ("notion:db:" + norm) : sourceKey;
         }
     }
 
@@ -256,6 +276,19 @@ public final class NotionManager {
             }
             return count;
         }
+
+        public int countEventsForSources(List<NotionSource> groupSources) {
+            if (groupSources == null || groupSources.isEmpty()) return 0;
+            Set<String> keys = new HashSet<>(groupSources.size() * 2);
+            for (NotionSource s : groupSources) {
+                keys.add(s.sourceKey);
+            }
+            int count = 0;
+            for (NotionCachedEvent ev : events) {
+                if (keys.contains(ev.sourceKey)) count++;
+            }
+            return count;
+        }
     }
 
     public interface SyncCallback {
@@ -299,11 +332,31 @@ public final class NotionManager {
 
     public static int getSourceColor(Context context, NotionSource source) {
         int fallback = NOTION_PALETTE[Math.floorMod(source.defaultColorIndex, NOTION_PALETTE.length)];
-        return prefs(context).getInt(KEY_COLOR_PREFIX + source.sourceKey, fallback) | 0xFF000000;
+        SharedPreferences sp = prefs(context);
+        String groupKey = source.databaseGroupKey();
+        if (sp.contains(KEY_COLOR_PREFIX + groupKey)) {
+            return sp.getInt(KEY_COLOR_PREFIX + groupKey, fallback) | 0xFF000000;
+        }
+        return sp.getInt(KEY_COLOR_PREFIX + source.sourceKey, fallback) | 0xFF000000;
     }
 
     public static void setSourceColor(Context context, String sourceKey, int color) {
         prefs(context).edit().putInt(KEY_COLOR_PREFIX + sourceKey, color | 0xFF000000).apply();
+    }
+
+    public static void setDatabaseGroupColor(
+            Context context, String groupKey, List<NotionSource> groupSources, int color) {
+        int opaque = color | 0xFF000000;
+        SharedPreferences.Editor ed = prefs(context).edit();
+        if (!TextUtils.isEmpty(groupKey)) {
+            ed.putInt(KEY_COLOR_PREFIX + groupKey, opaque);
+        }
+        if (groupSources != null) {
+            for (NotionSource s : groupSources) {
+                ed.putInt(KEY_COLOR_PREFIX + s.sourceKey, opaque);
+            }
+        }
+        ed.apply();
     }
 
     public static int getSourceColorByKey(Context context, String sourceKey, int fallbackColor) {
@@ -666,6 +719,7 @@ public final class NotionManager {
         NotionDatabaseMeta meta = new NotionDatabaseMeta(
                 dsId, dbId, dsTitle, iconEmoji, allDateCapableProps, allViews);
         List<NotionSource> sources = new ArrayList<>();
+        int dbColorIndex = colorCounter++;
 
         if (!calOrTimelineViews.isEmpty()) {
             boolean multipleCalViews = calOrTimelineViews.size() > 1;
@@ -709,7 +763,7 @@ public final class NotionManager {
                         resolvedStart.type,
                         resolvedEnd != null ? resolvedEnd.name : "",
                         v.filterJson,
-                        colorCounter++,
+                        dbColorIndex,
                         false
                 ));
             }
@@ -731,7 +785,7 @@ public final class NotionManager {
                         dp.type,
                         "",
                         "",
-                        colorCounter++,
+                        dbColorIndex,
                         false
                 ));
             }
@@ -939,19 +993,32 @@ public final class NotionManager {
     }
 
     public static void removeCustomSource(Context context, String sourceKey) {
+        if (TextUtils.isEmpty(sourceKey)) return;
+        removeCustomSources(context, Collections.singleton(sourceKey));
+    }
+
+    public static void removeCustomSources(Context context, java.util.Collection<String> sourceKeys) {
+        if (sourceKeys == null || sourceKeys.isEmpty()) return;
         CachedWorkspace ws = loadCache(context);
         if (ws == null) return;
+        Set<String> targetSet = new HashSet<>(sourceKeys);
         List<NotionSource> keptSources = new ArrayList<>();
         for (NotionSource s : ws.sources) {
-            if (!s.sourceKey.equals(sourceKey)) keptSources.add(s);
+            if (!targetSet.contains(s.sourceKey)) keptSources.add(s);
         }
         List<NotionCachedEvent> keptEvents = new ArrayList<>();
         for (NotionCachedEvent ev : ws.events) {
-            if (!ev.sourceKey.equals(sourceKey)) keptEvents.add(ev);
+            if (!targetSet.contains(ev.sourceKey)) keptEvents.add(ev);
         }
         saveCache(context, new CachedWorkspace(
                 ws.workspaceName, keptSources, ws.databases, keptEvents, ws.diagnosticNote));
         CalendarWidgetProvider.updateAll(context);
+    }
+
+    public static boolean isSourceHidden(Set<String> hiddenCalendars, NotionSource s) {
+        if (hiddenCalendars == null || hiddenCalendars.isEmpty() || s == null) return false;
+        return hiddenCalendars.contains(s.databaseGroupKey())
+                || hiddenCalendars.contains(s.sourceKey);
     }
 
     public static void refreshEventsOnlyAsync(Context context, long minIntervalMs, SyncCallback callback) {
@@ -1010,7 +1077,7 @@ public final class NotionManager {
         Map<String, NotionSource> activeSources = new HashMap<>();
         Map<String, Integer> sourceColors = new HashMap<>();
         for (NotionSource s : ws.sources) {
-            if (!hiddenCalendars.contains(s.sourceKey)) {
+            if (!isSourceHidden(hiddenCalendars, s)) {
                 activeSources.put(s.sourceKey, s);
                 sourceColors.put(s.sourceKey, getSourceColor(context, s));
             }
@@ -1045,6 +1112,7 @@ public final class NotionManager {
             ev.eventId = -1L;
             ev.notionPageId = nev.pageId == null ? "" : nev.pageId;
             ev.sourceKey = nev.sourceKey;
+            ev.orderKey = src.databaseGroupKey();
             ev.notionUrl = nev.notionUrl;
             ev.allDay = nev.allDay;
             ev.startEpochDay = nev.startEpochDay;
@@ -1095,7 +1163,7 @@ public final class NotionManager {
         Map<String, NotionSource> activeSources = new HashMap<>();
         Map<String, Integer> sourceColors = new HashMap<>();
         for (NotionSource s : ws.sources) {
-            if (hiddenCalendars == null || !hiddenCalendars.contains(s.sourceKey)) {
+            if (!isSourceHidden(hiddenCalendars, s)) {
                 activeSources.put(s.sourceKey, s);
                 sourceColors.put(s.sourceKey, getSourceColor(context, s));
             }
@@ -1116,6 +1184,7 @@ public final class NotionManager {
             ce.eventId = -1L;
             ce.notionPageId = nev.pageId == null ? "" : nev.pageId;
             ce.sourceKey = nev.sourceKey;
+            ce.orderKey = src.databaseGroupKey();
             ce.title = TextUtils.isEmpty(nev.title) ? context.getString(R.string.untitled) : nev.title;
             ce.calendarName = src.fullTitleWithIcon();
             ce.accountName = accountLabel;
@@ -1425,7 +1494,8 @@ public final class NotionManager {
         String windowEnd = maxDay.toString();
 
         for (NotionSource src : sources) {
-            if (CalendarWidgetProvider.isHiddenInAllProfiles(context, src.sourceKey)) {
+            if (CalendarWidgetProvider.isHiddenInAllProfiles(context, src.databaseGroupKey())
+                    || CalendarWidgetProvider.isHiddenInAllProfiles(context, src.sourceKey)) {
                 continue;
             }
             try {
@@ -1963,7 +2033,7 @@ public final class NotionManager {
         }
     }
 
-    private static String normalizeUuid(String id) {
+    static String normalizeUuid(String id) {
         return id == null ? "" : id.replace("-", "").toLowerCase();
     }
 

@@ -23,17 +23,24 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * Unified, long-press drag-and-drop reorderable calendar list shared by:
+ * Unified, crash-free long-press drag-and-drop reorderable calendar list shared by:
  * 1) MainActivity's Left Navigation Drawer
- * 2) WidgetConfigActivity's 「日曆與排序」 Tab
+ * 2) WidgetConfigActivity's 「📅 日曆排序」 Tab
  *
- * Dragging rows up/down saves the global calendar sort order (`AppPrefs.setCalendarOrder`),
- * which directly determines the vertical stacking order of all-day events in Month View
- * (`MonthCalendarView`, `MonthGridWidgetProvider`, and `MultiDayTimelineView`).
+ * Key behaviors:
+ * - Groups all date properties / views belonging to the same Notion database into ONE unified
+ *   database row (`notion:db:<uuid>`), so Notion databases never split into multiple date rows.
+ * - Uses pure translationY animation during active touch (`ACTION_MOVE`) and NEVER calls
+ *   `ViewGroup.removeViewAt` while a child owns the touch target (preventing Android ViewGroup
+ *   synchronous `ACTION_CANCEL` null-child crashes).
  */
 public final class ReorderableCalendarList {
 
@@ -42,6 +49,9 @@ public final class ReorderableCalendarList {
         public final boolean isNotion;
         public final CalendarDataRepository.SystemCalendarItem sysCal;
         public final NotionManager.NotionSource notionSrc;
+        public final List<NotionManager.NotionSource> notionSources;
+        public final List<String> allKeys;
+        public final List<String> customSourceKeys;
         public final String title;
         public final String subtitle;
         public final int rawColor;
@@ -52,6 +62,9 @@ public final class ReorderableCalendarList {
             this.isNotion = false;
             this.sysCal = sysCal;
             this.notionSrc = null;
+            this.notionSources = Collections.emptyList();
+            this.allKeys = Collections.singletonList(this.key);
+            this.customSourceKeys = Collections.emptyList();
             this.title = sysCal.displayName;
             String acc = TextUtils.isEmpty(sysCal.accountName) ? "手機本機日曆" : sysCal.accountName;
             this.subtitle = sysCal.synced ? acc : (acc + " · 尚未同步");
@@ -59,16 +72,76 @@ public final class ReorderableCalendarList {
             this.synced = sysCal.synced;
         }
 
-        CalendarRow(Context ctx, NotionManager.NotionSource src, String wsName, int evCount) {
-            this.key = src.sourceKey;
+        CalendarRow(
+                Context ctx,
+                String groupKey,
+                List<NotionManager.NotionSource> groupSources,
+                NotionManager.NotionDatabaseMeta meta,
+                String wsName,
+                int evCount) {
+            this.key = groupKey;
             this.isNotion = true;
             this.sysCal = null;
-            this.notionSrc = src;
-            this.title = src.fullTitleWithIcon();
+            this.notionSources = Collections.unmodifiableList(new ArrayList<>(groupSources));
+            NotionManager.NotionSource primary = groupSources.get(0);
+            this.notionSrc = primary;
+
+            List<String> keys = new ArrayList<>(groupSources.size() + 1);
+            keys.add(groupKey);
+            boolean allCustom = true;
+            List<String> customKeys = new ArrayList<>();
+            for (NotionManager.NotionSource s : groupSources) {
+                if (!keys.contains(s.sourceKey)) {
+                    keys.add(s.sourceKey);
+                }
+                if (s.customAdded) {
+                    customKeys.add(s.sourceKey);
+                } else {
+                    allCustom = false;
+                }
+            }
+            this.allKeys = Collections.unmodifiableList(keys);
+            this.customSourceKeys = allCustom
+                    ? Collections.unmodifiableList(customKeys)
+                    : Collections.emptyList();
+
+            if (meta != null && !TextUtils.isEmpty(meta.title)) {
+                this.title = meta.fullTitleWithIcon();
+            } else {
+                String base = !TextUtils.isEmpty(primary.shortLabel) ? primary.shortLabel : primary.displayName;
+                int parenIdx = base.indexOf(" (");
+                if (parenIdx > 0 && groupSources.size() > 1) {
+                    base = base.substring(0, parenIdx).trim();
+                }
+                if (!TextUtils.isEmpty(primary.iconEmoji) && !base.startsWith(primary.iconEmoji)) {
+                    this.title = primary.iconEmoji + " " + base;
+                } else {
+                    this.title = base;
+                }
+            }
+
             String ws = TextUtils.isEmpty(wsName) ? "Notion" : ("Notion · " + wsName);
-            this.subtitle = ws + " · " + evCount + " 筆";
-            this.rawColor = NotionManager.getSourceColor(ctx, src);
+            if (groupSources.size() > 1) {
+                this.subtitle = ws + " · 合併 " + groupSources.size() + " 個日期檢視 · " + evCount + " 筆";
+            } else {
+                this.subtitle = ws + " · " + evCount + " 筆";
+            }
+            this.rawColor = NotionManager.getSourceColor(ctx, primary);
             this.synced = true;
+        }
+
+        public boolean isHiddenIn(Set<String> hiddenSet) {
+            if (hiddenSet == null || hiddenSet.isEmpty()) return false;
+            if (hiddenSet.contains(key)) return true;
+            if (isNotion && !notionSources.isEmpty()) {
+                for (NotionManager.NotionSource s : notionSources) {
+                    if (!hiddenSet.contains(s.sourceKey)) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            return false;
         }
     }
 
@@ -76,14 +149,33 @@ public final class ReorderableCalendarList {
         boolean isRowChecked(CalendarRow row);
         void onRowCheckedChanged(CalendarRow row, boolean checked);
         void onOrderChanged();
-        void onNotionColorClick(NotionManager.NotionSource src);
-        void onNotionRemoveClick(NotionManager.NotionSource src);
+        void onNotionColorClick(CalendarRow row);
+        void onNotionRemoveClick(CalendarRow row);
     }
 
     private ReorderableCalendarList() {
     }
 
-    /** Loads all System/Google + Notion calendars sorted by the user's saved custom order. */
+    private static Integer resolveSavedRank(CalendarRow row, Map<String, Integer> rankMap) {
+        Integer direct = rankMap.get(row.key);
+        if (direct != null) return direct;
+        if (row.isNotion && !row.notionSources.isEmpty()) {
+            Integer best = null;
+            for (NotionManager.NotionSource s : row.notionSources) {
+                Integer r = rankMap.get(s.sourceKey);
+                if (r != null && (best == null || r < best)) {
+                    best = r;
+                }
+            }
+            return best;
+        }
+        return null;
+    }
+
+    /**
+     * Loads all System/Google calendars + Notion databases (grouped 1-row-per-database)
+     * sorted by the user's saved custom order.
+     */
     public static List<CalendarRow> loadOrderedCalendars(Context context) {
         List<CalendarRow> all = new ArrayList<>();
 
@@ -96,30 +188,56 @@ public final class ReorderableCalendarList {
         if (NotionManager.hasToken(context)) {
             NotionManager.CachedWorkspace ws = NotionManager.loadCache(context);
             if (ws != null && !ws.sources.isEmpty()) {
+                Map<String, NotionManager.NotionDatabaseMeta> metaByGroup = new HashMap<>();
+                for (NotionManager.NotionDatabaseMeta db : ws.databases) {
+                    metaByGroup.put(db.databaseGroupKey(), db);
+                    String normDs = NotionManager.normalizeUuid(db.dataSourceId);
+                    if (!normDs.isEmpty()) {
+                        metaByGroup.putIfAbsent("notion:db:" + normDs, db);
+                    }
+                }
+
+                LinkedHashMap<String, List<NotionManager.NotionSource>> grouped = new LinkedHashMap<>();
                 for (NotionManager.NotionSource src : ws.sources) {
-                    all.add(new CalendarRow(
-                            context, src, ws.workspaceName, ws.countEventsForSource(src.sourceKey)));
+                    grouped.computeIfAbsent(src.databaseGroupKey(), k -> new ArrayList<>()).add(src);
+                }
+
+                for (Map.Entry<String, List<NotionManager.NotionSource>> entry : grouped.entrySet()) {
+                    String groupKey = entry.getKey();
+                    List<NotionManager.NotionSource> groupSources = entry.getValue();
+                    NotionManager.NotionDatabaseMeta meta = metaByGroup.get(groupKey);
+                    int evCount = ws.countEventsForSources(groupSources);
+                    all.add(new CalendarRow(context, groupKey, groupSources, meta, ws.workspaceName, evCount));
                 }
             }
         }
 
         Map<String, Integer> rankMap = AppPrefs.getCalendarOrderRankMap(context);
+        boolean needsNormalizedSave = false;
         if (!rankMap.isEmpty()) {
-            // Stable sort: ranked items in saved order, newly added calendars appended at bottom
             List<CalendarRow> copy = new ArrayList<>(all);
+            for (CalendarRow r : all) {
+                if (!rankMap.containsKey(r.key)) {
+                    needsNormalizedSave = true;
+                    break;
+                }
+            }
             all.sort((a, b) -> {
-                Integer ra = rankMap.get(a.key);
-                Integer rb = rankMap.get(b.key);
+                Integer ra = resolveSavedRank(a, rankMap);
+                Integer rb = resolveSavedRank(b, rankMap);
                 int ia = ra != null ? ra : (100_000 + copy.indexOf(a));
                 int ib = rb != null ? rb : (100_000 + copy.indexOf(b));
                 return Integer.compare(ia, ib);
             });
+        } else if (!all.isEmpty()) {
+            needsNormalizedSave = true;
         }
 
-        // Persist complete order list if new calendars appeared
-        if (!all.isEmpty() && rankMap.size() < all.size()) {
+        if (!all.isEmpty() && (needsNormalizedSave || rankMap.size() != all.size())) {
             List<String> keys = new ArrayList<>(all.size());
-            for (CalendarRow r : all) keys.add(r.key);
+            for (CalendarRow r : all) {
+                keys.add(r.key);
+            }
             AppPrefs.setCalendarOrder(context, keys);
         }
 
@@ -142,10 +260,7 @@ public final class ReorderableCalendarList {
 
         DragController controller = new DragController(
                 activity, container, optionalParentScroll, palette, rows, callbacks);
-        for (int i = 0; i < rows.size(); i++) {
-            View itemView = controller.buildRowView(rows.get(i));
-            container.addView(itemView);
-        }
+        controller.buildAndAttachAllRows();
         return rows.size();
     }
 
@@ -155,15 +270,18 @@ public final class ReorderableCalendarList {
         private final ScrollView parentScroll;
         private final AppTheme.Palette palette;
         private final List<CalendarRow> rows;
+        private final List<View> itemViews;
         private final Callbacks callbacks;
         private final Handler handler = new Handler(Looper.getMainLooper());
         private final float touchSlop;
 
         private View draggingView = null;
-        private int draggingIndex = -1;
-        private float dragAnchorRawY = 0f;
+        private int draggingSlot = -1;
+        private float dragStartRawY = 0f;
         private float lastRawY = 0f;
+        private int scrollAccumPx = 0;
         private boolean orderMutated = false;
+        private Runnable pendingSettleCommit = null;
 
         private final Runnable autoScrollTick = new Runnable() {
             @Override
@@ -185,7 +303,7 @@ public final class ReorderableCalendarList {
                     parentScroll.scrollBy(0, delta);
                     int actual = parentScroll.getScrollY() - before;
                     if (actual != 0) {
-                        dragAnchorRawY -= actual;
+                        scrollAccumPx += actual;
                         updateDragPosition(lastRawY);
                     }
                     handler.postDelayed(this, 16L);
@@ -205,11 +323,29 @@ public final class ReorderableCalendarList {
             this.parentScroll = parentScroll;
             this.palette = palette;
             this.rows = rows;
+            this.itemViews = new ArrayList<>(rows.size());
             this.callbacks = callbacks;
             this.touchSlop = ViewConfiguration.get(activity).getScaledTouchSlop();
         }
 
-        View buildRowView(final CalendarRow row) {
+        void buildAndAttachAllRows() {
+            itemViews.clear();
+            for (int i = 0; i < rows.size(); i++) {
+                View v = buildRowView(rows.get(i));
+                itemViews.add(v);
+                container.addView(v);
+            }
+        }
+
+        private void flushPendingSettleIfNeeded() {
+            if (pendingSettleCommit != null) {
+                Runnable r = pendingSettleCommit;
+                pendingSettleCommit = null;
+                r.run();
+            }
+        }
+
+        private View buildRowView(final CalendarRow row) {
             final LinearLayout item = new LinearLayout(activity);
             item.setOrientation(LinearLayout.HORIZONTAL);
             item.setGravity(Gravity.CENTER_VERTICAL);
@@ -227,7 +363,7 @@ public final class ReorderableCalendarList {
             grip.setContentDescription("長按拖曳更改日曆排序");
             item.addView(grip, new LinearLayout.LayoutParams(dp(28), dp(36)));
 
-            // 2. Color / Monochrome Dot (tappable on Notion sources to pick color)
+            // 2. Color / Monochrome Dot (tappable on Notion databases to pick unified database color)
             View colorChip = new View(activity);
             GradientDrawable chipBg = new GradientDrawable();
             chipBg.setCornerRadius(dp(5));
@@ -241,7 +377,7 @@ public final class ReorderableCalendarList {
             chipLp.setMarginEnd(dp(8));
             colorChip.setLayoutParams(chipLp);
             if (row.isNotion && callbacks != null) {
-                colorChip.setOnClickListener(v -> callbacks.onNotionColorClick(row.notionSrc));
+                colorChip.setOnClickListener(v -> callbacks.onNotionColorClick(row));
             }
             item.addView(colorChip);
 
@@ -267,19 +403,21 @@ public final class ReorderableCalendarList {
             item.addView(textCol, new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-            // 4. Optional Remove Custom Notion Source Button
-            if (row.isNotion && row.notionSrc != null && row.notionSrc.customAdded && callbacks != null) {
+            // 4. Optional Remove Custom Notion Database/View Button
+            if (row.isNotion && !row.customSourceKeys.isEmpty() && callbacks != null) {
                 TextView delBtn = new TextView(activity);
                 delBtn.setText("✕");
                 delBtn.setTextSize(13.5f);
                 delBtn.setTextColor(palette.textSecondary);
                 delBtn.setPadding(dp(8), dp(4), dp(4), dp(4));
-                delBtn.setOnClickListener(v -> callbacks.onNotionRemoveClick(row.notionSrc));
+                delBtn.setOnClickListener(v -> callbacks.onNotionRemoveClick(row));
                 item.addView(delBtn);
             }
 
-            // 5. Visibility CheckBox
+            // 5. Visibility CheckBox (non-clickable directly so entire row supports both tap & long-press drag!)
             final CheckBox cb = new CheckBox(activity);
+            cb.setClickable(false);
+            cb.setFocusable(false);
             boolean checked = callbacks != null && callbacks.isRowChecked(row);
             cb.setChecked(checked);
             cb.setButtonTintList(ColorStateList.valueOf(
@@ -291,7 +429,6 @@ public final class ReorderableCalendarList {
             });
             item.addView(cb);
 
-            // Wire tap (toggles checkbox) + long-press anywhere OR immediate drag on grip handle!
             attachRowTouchGestures(item, grip, cb);
             return item;
         }
@@ -315,6 +452,9 @@ public final class ReorderableCalendarList {
 
             item.setOnTouchListener((v, ev) -> {
                 int action = ev.getActionMasked();
+                if (draggingView != null && draggingView != item) {
+                    return false;
+                }
                 if (draggingView == item) {
                     switch (action) {
                         case MotionEvent.ACTION_MOVE:
@@ -334,24 +474,25 @@ public final class ReorderableCalendarList {
 
                 switch (action) {
                     case MotionEvent.ACTION_DOWN: {
+                        flushPendingSettleIfNeeded();
                         downX[0] = ev.getX();
                         downY[0] = ev.getY();
                         downRawY[0] = ev.getRawY();
                         lastRawY = downRawY[0];
-                        touchedOnGrip[0] = ev.getX() <= grip.getRight() + dp(8);
+                        touchedOnGrip[0] = ev.getX() <= grip.getRight() + dp(10);
                         pendingLongPress[0] = true;
                         if (touchedOnGrip[0]) {
                             requestParentsDisallowIntercept(true);
-                            handler.postDelayed(triggerDrag, 90L);
+                            handler.postDelayed(triggerDrag, 75L);
                         } else {
-                            handler.postDelayed(triggerDrag, 320L);
+                            handler.postDelayed(triggerDrag, 300L);
                         }
                         return true;
                     }
                     case MotionEvent.ACTION_MOVE: {
                         float dx = Math.abs(ev.getX() - downX[0]);
                         float dy = Math.abs(ev.getY() - downY[0]);
-                        if (touchedOnGrip[0] && dy > dp(4) && pendingLongPress[0]) {
+                        if (touchedOnGrip[0] && dy > dp(3) && pendingLongPress[0]) {
                             handler.removeCallbacks(triggerDrag);
                             pendingLongPress[0] = false;
                             beginDrag(item, ev.getRawY());
@@ -367,6 +508,7 @@ public final class ReorderableCalendarList {
                         boolean wasTap = pendingLongPress[0];
                         pendingLongPress[0] = false;
                         handler.removeCallbacks(triggerDrag);
+                        requestParentsDisallowIntercept(false);
                         if (wasTap && !touchedOnGrip[0]) {
                             cb.setChecked(!cb.isChecked());
                         }
@@ -375,6 +517,7 @@ public final class ReorderableCalendarList {
                     case MotionEvent.ACTION_CANCEL: {
                         pendingLongPress[0] = false;
                         handler.removeCallbacks(triggerDrag);
+                        requestParentsDisallowIntercept(false);
                         return false;
                     }
                 }
@@ -382,86 +525,116 @@ public final class ReorderableCalendarList {
             });
         }
 
-        private void beginDrag(View item, float rawY) {
-            int idx = container.indexOfChild(item);
+        private void beginDrag(View item, float startRawY) {
+            flushPendingSettleIfNeeded();
+            int idx = itemViews.indexOf(item);
             if (idx < 0) return;
+
             draggingView = item;
-            draggingIndex = idx;
-            dragAnchorRawY = rawY;
-            lastRawY = rawY;
+            draggingSlot = idx;
+            dragStartRawY = startRawY;
+            lastRawY = startRawY;
+            scrollAccumPx = 0;
             orderMutated = false;
 
             requestParentsDisallowIntercept(true);
             item.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
             applyDraggingRowBackground(item);
+            item.setTranslationZ(dp(14));
             item.setElevation(dp(8));
             item.setScaleX(1.02f);
             item.setScaleY(1.02f);
         }
 
-        private void updateDragPosition(float currentRawY) {
-            if (draggingView == null || draggingIndex < 0) return;
-            float dy = currentRawY - dragAnchorRawY;
-            draggingView.setTranslationY(dy);
-
-            float draggedCenterY = draggingView.getTop() + draggingView.getHeight() * 0.5f + dy;
-
-            // Swap upward if crossed previous neighbor's midpoint
-            if (draggingIndex > 0) {
-                View prev = container.getChildAt(draggingIndex - 1);
-                float prevMid = prev.getTop() + prev.getHeight() * 0.5f;
-                if (draggedCenterY < prevMid) {
-                    int shift = prev.getHeight() + dp(3);
-                    swapItems(draggingIndex, draggingIndex - 1, -shift, currentRawY);
-                    return;
-                }
+        private int[] computeSlotTops() {
+            int n = itemViews.size();
+            int[] tops = new int[n];
+            int y = container.getPaddingTop();
+            int gap = dp(3);
+            for (int i = 0; i < n; i++) {
+                tops[i] = y;
+                y += itemViews.get(i).getHeight() + gap;
             }
-
-            // Swap downward if crossed next neighbor's midpoint
-            if (draggingIndex < container.getChildCount() - 1) {
-                View next = container.getChildAt(draggingIndex + 1);
-                float nextMid = next.getTop() + next.getHeight() * 0.5f;
-                if (draggedCenterY > nextMid) {
-                    int shift = next.getHeight() + dp(3);
-                    swapItems(draggingIndex, draggingIndex + 1, shift, currentRawY);
-                }
-            }
+            return tops;
         }
 
-        private void swapItems(int fromIdx, int toIdx, int anchorShiftPx, float currentRawY) {
-            CalendarRow moved = rows.remove(fromIdx);
-            rows.add(toIdx, moved);
+        private void updateDragPosition(float currentRawY) {
+            final View dragged = draggingView;
+            if (dragged == null || draggingSlot < 0 || draggingSlot >= itemViews.size()) return;
 
-            container.removeViewAt(fromIdx);
-            container.addView(draggingView, toIdx);
+            float rawDelta = (currentRawY - dragStartRawY) + scrollAccumPx;
+            float minTop = container.getPaddingTop() - dp(8);
+            float maxTop = Math.max(
+                    minTop,
+                    container.getHeight() - container.getPaddingBottom() - dragged.getHeight() + dp(8));
+            float visualTop = Math.max(minTop, Math.min(maxTop, dragged.getTop() + rawDelta));
+            dragged.setTranslationY(visualTop - dragged.getTop());
 
-            draggingIndex = toIdx;
-            dragAnchorRawY += anchorShiftPx;
-            draggingView.setTranslationY(currentRawY - dragAnchorRawY);
-            draggingView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-            orderMutated = true;
+            if (itemViews.size() <= 1) return;
+
+            float draggedCenterY = visualTop + dragged.getHeight() * 0.5f;
+            int[] slotTops = computeSlotTops();
+            boolean swapped = false;
+
+            while (draggingSlot > 0) {
+                View prev = itemViews.get(draggingSlot - 1);
+                float prevMid = slotTops[draggingSlot - 1] + prev.getHeight() * 0.5f;
+                if (draggedCenterY < prevMid) {
+                    Collections.swap(rows, draggingSlot, draggingSlot - 1);
+                    Collections.swap(itemViews, draggingSlot, draggingSlot - 1);
+                    draggingSlot--;
+                    slotTops = computeSlotTops();
+                    swapped = true;
+                } else {
+                    break;
+                }
+            }
+
+            while (!swapped && draggingSlot < itemViews.size() - 1) {
+                View next = itemViews.get(draggingSlot + 1);
+                float nextMid = slotTops[draggingSlot + 1] + next.getHeight() * 0.5f;
+                if (draggedCenterY > nextMid) {
+                    Collections.swap(rows, draggingSlot, draggingSlot + 1);
+                    Collections.swap(itemViews, draggingSlot, draggingSlot + 1);
+                    draggingSlot++;
+                    slotTops = computeSlotTops();
+                    swapped = true;
+                } else {
+                    break;
+                }
+            }
+
+            if (swapped) {
+                orderMutated = true;
+                dragged.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                for (int i = 0; i < itemViews.size(); i++) {
+                    View other = itemViews.get(i);
+                    if (other == dragged) continue;
+                    float targetTransY = slotTops[i] - other.getTop();
+                    other.animate()
+                            .translationY(targetTransY)
+                            .setDuration(140L)
+                            .start();
+                }
+            }
         }
 
         private void endDrag() {
             handler.removeCallbacks(autoScrollTick);
-            if (draggingView != null) {
-                final View v = draggingView;
-                draggingView = null;
-                draggingIndex = -1;
-                v.animate()
-                        .translationY(0f)
-                        .scaleX(1f)
-                        .scaleY(1f)
-                        .setDuration(140L)
-                        .withEndAction(() -> {
-                            v.setElevation(0f);
-                            applyIdleRowBackground(v);
-                        })
-                        .start();
+            final View released = draggingView;
+            final int finalSlot = draggingSlot;
+            if (released == null) {
+                requestParentsDisallowIntercept(false);
+                return;
             }
+            draggingView = null;
+            draggingSlot = -1;
             requestParentsDisallowIntercept(false);
 
-            if (orderMutated) {
+            final boolean didMutate = orderMutated;
+            orderMutated = false;
+
+            if (didMutate) {
                 List<String> newOrder = new ArrayList<>(rows.size());
                 for (CalendarRow r : rows) {
                     newOrder.add(r.key);
@@ -472,6 +645,41 @@ public final class ReorderableCalendarList {
                     callbacks.onOrderChanged();
                 }
             }
+
+            int[] slotTops = computeSlotTops();
+            float settleTransY = (finalSlot >= 0 && finalSlot < slotTops.length)
+                    ? (slotTops[finalSlot] - released.getTop())
+                    : 0f;
+
+            pendingSettleCommit = () -> {
+                pendingSettleCommit = null;
+                for (View v : itemViews) {
+                    v.animate().cancel();
+                    v.setTranslationY(0f);
+                    v.setScaleX(1f);
+                    v.setScaleY(1f);
+                    v.setElevation(0f);
+                    v.setTranslationZ(0f);
+                }
+                applyIdleRowBackground(released);
+                if (didMutate && container.isAttachedToWindow()) {
+                    container.removeAllViews();
+                    for (View v : itemViews) {
+                        if (v.getParent() instanceof ViewGroup) {
+                            ((ViewGroup) v.getParent()).removeView(v);
+                        }
+                        container.addView(v);
+                    }
+                }
+            };
+
+            released.animate()
+                    .translationY(settleTransY)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(120L)
+                    .withEndAction(() -> handler.post(pendingSettleCommit))
+                    .start();
         }
 
         private void requestParentsDisallowIntercept(boolean disallow) {
