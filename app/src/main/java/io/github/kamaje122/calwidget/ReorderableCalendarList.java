@@ -1,6 +1,7 @@
 package io.github.kamaje122.calwidget;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
@@ -64,6 +65,7 @@ public final class ReorderableCalendarList {
         public final String inGroupTitle;
         public final String standaloneSubtitle;
         public final String inGroupSubtitle;
+        public final int eventCount;
         public final int rawColor;
         public final boolean synced;
 
@@ -81,6 +83,7 @@ public final class ReorderableCalendarList {
             String acc = TextUtils.isEmpty(sysCal.accountName) ? "手機本機日曆" : sysCal.accountName;
             this.standaloneSubtitle = sysCal.synced ? acc : (acc + " · 尚未同步");
             this.inGroupSubtitle = this.standaloneSubtitle;
+            this.eventCount = 0;
             this.rawColor = sysCal.color;
             this.synced = sysCal.synced;
         }
@@ -102,33 +105,45 @@ public final class ReorderableCalendarList {
             this.groupTitle = resolvedGroupTitle;
             this.totalSiblingsInDb = totalSiblingsInDb;
             this.detached = detached;
+            this.eventCount = evCount;
             this.title = src.fullTitleWithIcon();
 
-            // Concise inner label + view badge when displayed inside its parent Notion Database Group card
-            String concise = src.displayName == null ? "" : src.displayName.trim();
-            if (!TextUtils.isEmpty(pureDbTitle) && concise.startsWith(pureDbTitle)) {
-                String rem = concise.substring(pureDbTitle.length()).trim();
-                if (rem.startsWith("·")) rem = rem.substring(1).trim();
-                if (!rem.isEmpty()) {
-                    concise = rem;
-                }
-            }
-            if (concise.equals(pureDbTitle) && !TextUtils.isEmpty(src.datePropName)) {
-                concise = src.datePropName;
-            }
-            String vBadge = NotionManager.viewTypeBadge(src.viewType);
-            String baseInGroup = concise.isEmpty() ? this.title : concise;
-            this.inGroupTitle = baseInGroup.startsWith(vBadge) ? baseInGroup : (vBadge + " " + baseInGroup);
-
+            String propName = TextUtils.isEmpty(src.datePropName) ? "日期" : src.datePropName;
             String ws = TextUtils.isEmpty(wsName) ? "Notion" : ("Notion · " + wsName);
-            String propInfo = !TextUtils.isEmpty(src.datePropName) ? ("日期：" + src.datePropName) : "Notion 檢視";
-            String filterSummary = NotionManager.summarizeFilter(src.filterJson);
-            if (!TextUtils.isEmpty(filterSummary)) {
-                this.standaloneSubtitle = filterSummary + " · " + propInfo + " · " + evCount + " 筆";
-                this.inGroupSubtitle = filterSummary + " · " + propInfo + " · " + evCount + " 筆";
+
+            if (src.isDateColumnSource()) {
+                this.inGroupTitle = "🗓️ [日期欄位] " + propName;
+                this.inGroupSubtitle = "無篩選（全部項目）· " + evCount + " 筆";
+                this.standaloneSubtitle = ws + " · 日期欄位：" + propName + "（全部項目）· " + evCount + " 筆";
             } else {
-                this.standaloneSubtitle = ws + " · " + propInfo + " · " + evCount + " 筆";
-                this.inGroupSubtitle = propInfo + " · " + evCount + " 筆";
+                String concise = src.displayName == null ? "" : src.displayName.trim();
+                if (!TextUtils.isEmpty(pureDbTitle) && concise.startsWith(pureDbTitle)) {
+                    String rem = concise.substring(pureDbTitle.length()).trim();
+                    if (rem.startsWith("·")) rem = rem.substring(1).trim();
+                    if (!rem.isEmpty()) {
+                        concise = rem;
+                    }
+                }
+                String vBadge = src.resolvedBadge();
+                String baseInGroup = concise.isEmpty() ? this.title : concise;
+                this.inGroupTitle = baseInGroup.startsWith(vBadge) ? baseInGroup : (vBadge + " " + baseInGroup);
+
+                String filterSummary = src.resolvedFilterSummary();
+                String modeName = NotionManager.viewTypeLabelTw(src.viewType);
+                String modeWithHint = !TextUtils.isEmpty(src.layoutHint)
+                        ? (modeName + " · " + src.layoutHint)
+                        : modeName;
+
+                if (!TextUtils.isEmpty(filterSummary)) {
+                    String extraHint = !TextUtils.isEmpty(src.layoutHint)
+                            && src.layoutHint.contains("分組：")
+                            ? (" · " + src.layoutHint) : "";
+                    this.inGroupSubtitle = filterSummary + extraHint + " · 日期：" + propName + " · " + evCount + " 筆";
+                    this.standaloneSubtitle = filterSummary + extraHint + " · 日期：" + propName + " · " + evCount + " 筆";
+                } else {
+                    this.inGroupSubtitle = modeWithHint + " · 無篩選（" + propName + "）· " + evCount + " 筆";
+                    this.standaloneSubtitle = modeWithHint + " · 無篩選（" + propName + "）· " + evCount + " 筆";
+                }
             }
             this.rawColor = NotionManager.getSourceColor(ctx, src);
             this.synced = true;
@@ -547,6 +562,12 @@ public final class ReorderableCalendarList {
             item.addView(textCol, new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+            if (row.isNotion && row.notionSrc != null) {
+                TextView infoBtn = makeMiniActionBadge("ⓘ", "查看此清單的篩選條件與設定詳情");
+                infoBtn.setOnClickListener(v -> showNotionSourceDetailDialog(row));
+                item.addView(infoBtn);
+            }
+
             // If this Notion date view was pulled out of a multi-view Notion Database Group, show 1-tap 「↩ 歸組」!
             if (row.isNotion && row.totalSiblingsInDb >= 2 && row.detached) {
                 TextView regroupBtn = makeMiniActionBadge("↩ 歸組", "放回「" + row.groupTitle + "」群組");
@@ -705,6 +726,12 @@ public final class ReorderableCalendarList {
             item.addView(textCol, new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+            if (row.notionSrc != null) {
+                TextView infoBtn = makeMiniActionBadge("ⓘ", "查看此清單的篩選條件與設定詳情");
+                infoBtn.setOnClickListener(v -> showNotionSourceDetailDialog(row));
+                item.addView(infoBtn);
+            }
+
             // 1-tap detach button ("↗ 獨立") in addition to continuous drag-out-of-group!
             TextView detachBtn = makeMiniActionBadge("↗ 獨立", "移出群組獨立排序");
             detachBtn.setOnClickListener(v -> handleDetachClicked(group, member));
@@ -732,6 +759,17 @@ public final class ReorderableCalendarList {
                     () -> cb.setChecked(!cb.isChecked()),
                     startRawY -> beginGroupMemberDrag(group, member, startRawY));
             return item;
+        }
+
+        private void showNotionSourceDetailDialog(CalendarRow row) {
+            if (row == null || row.notionSrc == null) return;
+            String detailText = NotionManager.buildFullSourceDetailText(
+                    row.notionSrc, row.groupTitle, row.eventCount);
+            new AlertDialog.Builder(activity)
+                    .setTitle(row.inGroupTitle)
+                    .setMessage(detailText)
+                    .setPositiveButton("知道了", null)
+                    .show();
         }
 
         private View buildColorChip(int rawColor) {
@@ -816,9 +854,27 @@ public final class ReorderableCalendarList {
 
         private void updateGroupHeaderSubtitle(TopBlock group) {
             if (group.headerSubtitleTv == null) return;
-            int cnt = group.members.size();
-            String state = group.collapsed ? "已收合 · 點此展開" : "組內可排序 · 拖出或點「↗獨立」可單獨排";
-            group.headerSubtitleTv.setText("Notion 群組（" + cnt + " 個檢視）· " + state);
+            int dateCols = 0;
+            int viewModes = 0;
+            for (MemberEntry m : group.members) {
+                if (m.row.notionSrc != null && m.row.notionSrc.isDateColumnSource()) {
+                    dateCols++;
+                } else {
+                    viewModes++;
+                }
+            }
+            String counts;
+            if (dateCols > 0 && viewModes > 0) {
+                counts = dateCols + " 個日期欄位 ＋ " + viewModes + " 個瀏覽模式";
+            } else if (dateCols > 0) {
+                counts = dateCols + " 個日期欄位";
+            } else {
+                counts = viewModes + " 個瀏覽模式";
+            }
+            String state = group.collapsed
+                    ? "已收合 · 點此展開"
+                    : "點「ⓘ」看篩選條件 · 拖出或點「↗獨立」可單獨排";
+            group.headerSubtitleTv.setText(counts + " · " + state);
         }
 
         // ======================== 1-TAP GROUP ACTIONS ========================

@@ -152,14 +152,20 @@ public class WidgetConfigActivity extends Activity {
         CalendarWidgetProvider.updateAll(this);
         rebuildAll();
         if (NotionManager.hasToken(this)) {
+            if (NotionManager.needsDiscoverySchemaUpgrade(this)) {
+                transientNotionMessage = "⏳ 正在清理子頁面內嵌檢視，重新同步資料庫本體瀏覽模式…";
+                rebuildAll();
+            }
             NotionManager.ensureFilterViewsUpgradedAsync(this, new NotionManager.SyncCallback() {
                 @Override
                 public void onSuccess(String workspaceName, int sourceCount, int eventCount) {
+                    transientNotionMessage = "";
                     rebuildAll();
                 }
 
                 @Override
                 public void onError(String errorMessage) {
+                    transientNotionMessage = "";
                 }
             });
         }
@@ -1568,10 +1574,12 @@ public class WidgetConfigActivity extends Activity {
         for (int i = 0; i < viewCount; i++) {
             NotionManager.ViewOption v = db.views.get(i);
             String vName = TextUtils.isEmpty(v.name) ? ("檢視 " + (i + 1)) : v.name;
-            String badge = NotionManager.viewTypeBadge(v.type);
-            String fSum = NotionManager.summarizeFilter(v.filterJson);
+            String badge = !TextUtils.isEmpty(v.iconEmoji) ? v.iconEmoji : NotionManager.viewTypeBadge(v.type);
+            String fSum = !TextUtils.isEmpty(v.filterSummary)
+                    ? v.filterSummary
+                    : NotionManager.summarizeFilter(v.filterJson);
             viewLabels[i + 1] = badge + " " + vName
-                    + (TextUtils.isEmpty(fSum) ? "（全部項目）" : ("（" + fSum + "）"));
+                    + (TextUtils.isEmpty(fSum) ? "（無篩選 · 全部項目）" : ("（" + fSum + "）"));
         }
         new AlertDialog.Builder(this)
                 .setTitle("選擇要套用的檢視篩選清單")
