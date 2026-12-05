@@ -104,7 +104,7 @@ public final class ReorderableCalendarList {
             this.detached = detached;
             this.title = src.fullTitleWithIcon();
 
-            // Concise inner label when displayed inside its parent Notion Database Group card
+            // Concise inner label + view badge when displayed inside its parent Notion Database Group card
             String concise = src.displayName == null ? "" : src.displayName.trim();
             if (!TextUtils.isEmpty(pureDbTitle) && concise.startsWith(pureDbTitle)) {
                 String rem = concise.substring(pureDbTitle.length()).trim();
@@ -116,12 +116,20 @@ public final class ReorderableCalendarList {
             if (concise.equals(pureDbTitle) && !TextUtils.isEmpty(src.datePropName)) {
                 concise = src.datePropName;
             }
-            this.inGroupTitle = concise.isEmpty() ? this.title : concise;
+            String vBadge = NotionManager.viewTypeBadge(src.viewType);
+            String baseInGroup = concise.isEmpty() ? this.title : concise;
+            this.inGroupTitle = baseInGroup.startsWith(vBadge) ? baseInGroup : (vBadge + " " + baseInGroup);
 
             String ws = TextUtils.isEmpty(wsName) ? "Notion" : ("Notion · " + wsName);
             String propInfo = !TextUtils.isEmpty(src.datePropName) ? ("日期：" + src.datePropName) : "Notion 檢視";
-            this.standaloneSubtitle = ws + " · " + propInfo + " · " + evCount + " 筆";
-            this.inGroupSubtitle = propInfo + " · " + evCount + " 筆";
+            String filterSummary = NotionManager.summarizeFilter(src.filterJson);
+            if (!TextUtils.isEmpty(filterSummary)) {
+                this.standaloneSubtitle = filterSummary + " · " + propInfo + " · " + evCount + " 筆";
+                this.inGroupSubtitle = filterSummary + " · " + propInfo + " · " + evCount + " 筆";
+            } else {
+                this.standaloneSubtitle = ws + " · " + propInfo + " · " + evCount + " 筆";
+                this.inGroupSubtitle = propInfo + " · " + evCount + " 筆";
+            }
             this.rawColor = NotionManager.getSourceColor(ctx, src);
             this.synced = true;
         }

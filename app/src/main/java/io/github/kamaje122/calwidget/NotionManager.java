@@ -70,6 +70,8 @@ public final class NotionManager {
     private static final String KEY_OWNER_USER_ID = "owner_user_id";
     private static final String KEY_LAST_SYNC_MS = "last_sync_ms";
     private static final String KEY_COLOR_PREFIX = "color_";
+    private static final String KEY_DISCOVERY_SCHEMA_VER = "discovery_schema_ver";
+    private static final int CURRENT_DISCOVERY_SCHEMA_VER = 2;
 
     private static final String CACHE_FILE_NAME = "notion_cache_v2.json";
     private static final String API_BASE = "https://api.notion.com/v1";
@@ -376,6 +378,164 @@ public final class NotionManager {
     }
 
     /**
+     * Automatically triggers a one-time full Notion workspace & view discovery upgrade
+     * when upgrading to v3.8.4+, so existing Notion connections immediately populate
+     * all filtered Table/Board/List/Gallery/Calendar views without manual re-sync.
+     */
+    public static void ensureFilterViewsUpgradedAsync(Context context, SyncCallback optionalCallback) {
+        if (!hasToken(context)) return;
+        int curVer = prefs(context).getInt(KEY_DISCOVERY_SCHEMA_VER, 0);
+        if (curVer >= CURRENT_DISCOVERY_SCHEMA_VER) return;
+        scanWorkspaceAndSyncAsync(context, optionalCallback);
+    }
+
+    public static String viewTypeBadge(String viewType) {
+        if (viewType == null) return "📋";
+        switch (viewType) {
+            case "calendar":
+                return "🗓️";
+            case "timeline":
+                return "📊";
+            case "board":
+                return "📌";
+            case "list":
+                return "📝";
+            case "gallery":
+                return "🖼️";
+            case "table":
+                return "📋";
+            case "custom":
+                return "✨";
+            default:
+                return "📅";
+        }
+    }
+
+    /** Produces a concise human-readable Traditional Chinese summary of a Notion view's filter JSON. */
+    public static String summarizeFilter(String filterJson) {
+        if (TextUtils.isEmpty(filterJson)) return "";
+        try {
+            JSONObject root = new JSONObject(filterJson);
+            List<String> parts = new ArrayList<>(4);
+            collectFilterSummaries(root, parts);
+            if (parts.isEmpty()) return "🔍 已套用檢視篩選";
+            int show = Math.min(2, parts.size());
+            StringBuilder sb = new StringBuilder("🔍 ");
+            for (int i = 0; i < show; i++) {
+                if (i > 0) sb.append(" · ");
+                sb.append(parts.get(i));
+            }
+            if (parts.size() > show) {
+                sb.append(" +").append(parts.size() - show);
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return "🔍 已套用檢視篩選";
+        }
+    }
+
+    private static void collectFilterSummaries(JSONObject node, List<String> out) {
+        if (node == null || out.size() >= 6) return;
+        if (node.has("and")) {
+            JSONArray arr = node.optJSONArray("and");
+            if (arr != null) {
+                for (int i = 0; i < arr.length() && out.size() < 6; i++) {
+                    collectFilterSummaries(arr.optJSONObject(i), out);
+                }
+            }
+            return;
+        }
+        if (node.has("or")) {
+            JSONArray arr = node.optJSONArray("or");
+            if (arr != null) {
+                List<String> orParts = new ArrayList<>();
+                for (int i = 0; i < arr.length() && orParts.size() < 3; i++) {
+                    collectFilterSummaries(arr.optJSONObject(i), orParts);
+                }
+                if (!orParts.isEmpty()) {
+                    out.add(TextUtils.join(" 或 ", orParts));
+                }
+            }
+            return;
+        }
+
+        String prop = optCleanString(node, "property");
+        if (prop.isEmpty()) prop = optCleanString(node, "timestamp");
+        if (prop.isEmpty()) return;
+
+        Iterator<String> keys = node.keys();
+        while (keys.hasNext()) {
+            String k = keys.next();
+            if ("property".equals(k) || "timestamp".equals(k) || "type".equals(k)) continue;
+            JSONObject cond = node.optJSONObject(k);
+            if (cond != null && cond.length() > 0) {
+                String desc = describeConditionObject(prop, cond);
+                if (!desc.isEmpty()) {
+                    out.add(desc);
+                    return;
+                }
+            }
+        }
+    }
+
+    private static String describeConditionObject(String prop, JSONObject cond) {
+        Iterator<String> ops = cond.keys();
+        while (ops.hasNext()) {
+            String op = ops.next();
+            Object rawVal = cond.opt(op);
+            String valStr = formatFilterValue(rawVal);
+            switch (op) {
+                case "equals":
+                case "group_equals":
+                    return prop + "=" + valStr;
+                case "does_not_equal":
+                case "group_does_not_equal":
+                    return prop + "≠" + valStr;
+                case "contains":
+                    return prop + "含" + valStr;
+                case "does_not_contain":
+                    return prop + "不含" + valStr;
+                case "is_empty":
+                    return prop + "(空)";
+                case "is_not_empty":
+                    return prop + "(非空)";
+                case "past_week":
+                    return prop + ":過去一週";
+                case "next_week":
+                    return prop + ":未來一週";
+                case "this_week":
+                    return prop + ":本週";
+                case "this_month":
+                    return prop + ":本月";
+                default:
+                    if (!valStr.isEmpty() && !"{}".equals(valStr)) {
+                        return prop + ":" + valStr;
+                    }
+                    return prop;
+            }
+        }
+        return "";
+    }
+
+    private static String formatFilterValue(Object rawVal) {
+        if (rawVal == null) return "";
+        if (rawVal instanceof Boolean) {
+            return ((Boolean) rawVal) ? "已勾選" : "未勾選";
+        }
+        if (rawVal instanceof JSONArray) {
+            JSONArray a = (JSONArray) rawVal;
+            List<String> items = new ArrayList<>();
+            for (int i = 0; i < Math.min(2, a.length()); i++) {
+                items.add(formatFilterValue(a.opt(i)));
+            }
+            return TextUtils.join("/", items) + (a.length() > 2 ? "…" : "");
+        }
+        String s = String.valueOf(rawVal);
+        if ("me".equalsIgnoreCase(s)) return "我";
+        return s;
+    }
+
+    /**
      * Full workspace discovery + event sync.
      */
     public static void scanWorkspaceAndSyncAsync(Context context, SyncCallback callback) {
@@ -475,6 +635,7 @@ public final class NotionManager {
                 prefs(appContext).edit()
                         .putString(KEY_WORKSPACE_NAME, workspaceName)
                         .putString(KEY_OWNER_USER_ID, ownerUserId)
+                        .putInt(KEY_DISCOVERY_SCHEMA_VER, CURRENT_DISCOVERY_SCHEMA_VER)
                         .putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis())
                         .apply();
 
@@ -681,6 +842,7 @@ public final class NotionManager {
         List<DatePropOption> formulaOrRollupProps = new ArrayList<>();
         List<DatePropOption> allDateCapableProps = new ArrayList<>();
         Map<String, DatePropOption> propLookup = new HashMap<>();
+        Map<String, String> allPropIdToName = new HashMap<>();
 
         Iterator<String> keys = propsObj.keys();
         while (keys.hasNext()) {
@@ -689,6 +851,10 @@ public final class NotionManager {
             if (p == null) continue;
             String pType = p.optString("type", "");
             String pId = p.optString("id", propName);
+            allPropIdToName.put(pId, propName);
+            allPropIdToName.put(decodePropId(pId), propName);
+            allPropIdToName.put(propName, propName);
+
             if ("date".equals(pType) || "formula".equals(pType) || "rollup".equals(pType)
                     || "created_time".equals(pType) || "last_edited_time".equals(pType)) {
                 DatePropOption opt = new DatePropOption(pId, propName, pType);
@@ -706,95 +872,139 @@ public final class NotionManager {
 
         if (allDateCapableProps.isEmpty()) return null;
 
-        List<ViewOption> allViews = fetchViewsForDataSource(token, dsId, dbId);
-        List<ViewOption> calOrTimelineViews = new ArrayList<>();
+        List<ViewOption> allViews = fetchViewsForDataSource(token, dsId, dbId, allPropIdToName);
+
+        // Include ALL calendar/timeline views AND ALL views of ANY layout (table, board, list, gallery, map)
+        // that have a filter / quick_filter condition — matching Notion Calendar's filtered-view lists!
+        List<ViewOption> actionableViews = new ArrayList<>();
         for (ViewOption v : allViews) {
-            if ("calendar".equals(v.type) || "timeline".equals(v.type)) {
-                calOrTimelineViews.add(v);
+            boolean isCalOrTimeline = "calendar".equals(v.type) || "timeline".equals(v.type);
+            boolean hasFilter = !TextUtils.isEmpty(v.filterJson);
+            if (isCalOrTimeline || hasFilter) {
+                actionableViews.add(v);
             }
         }
 
-        // Accept if database has at least one `date` property OR an explicit calendar/timeline view
-        if (primaryDateProps.isEmpty() && calOrTimelineViews.isEmpty()) {
+        // Accept if database has at least one `date` property OR an actionable view
+        if (primaryDateProps.isEmpty() && actionableViews.isEmpty()) {
             return null;
         }
 
         NotionDatabaseMeta meta = new NotionDatabaseMeta(
                 dsId, dbId, dsTitle, iconEmoji, allDateCapableProps, allViews);
         List<NotionSource> sources = new ArrayList<>();
-        int dbColorIndex = colorCounter++;
+        Set<String> coveredUnfilteredDatePropIds = new HashSet<>();
 
-        if (!calOrTimelineViews.isEmpty()) {
-            boolean multipleCalViews = calOrTimelineViews.size() > 1;
-            for (int idx = 0; idx < calOrTimelineViews.size(); idx++) {
-                ViewOption v = calOrTimelineViews.get(idx);
-                DatePropOption resolvedStart = resolveDateProp(
+        for (int idx = 0; idx < actionableViews.size(); idx++) {
+            ViewOption v = actionableViews.get(idx);
+            DatePropOption resolvedStart = null;
+            if (!TextUtils.isEmpty(v.datePropId)) {
+                resolvedStart = resolveDateProp(
                         v.datePropId, propLookup, primaryDateProps, formulaOrRollupProps, allDateCapableProps);
-                if (resolvedStart == null) continue;
-                DatePropOption resolvedEnd = !TextUtils.isEmpty(v.endDatePropId)
-                        ? propLookup.get(v.endDatePropId) : null;
-                if (resolvedEnd == null && !TextUtils.isEmpty(v.endDatePropId)) {
-                    resolvedEnd = propLookup.get(decodePropId(v.endDatePropId));
-                }
-
-                String viewLabel = v.name == null ? "" : v.name.trim();
-                String displayName;
-                String shortLabel;
-                if (multipleCalViews) {
-                    String suffix = !viewLabel.isEmpty() ? viewLabel : ("檢視 " + (idx + 1));
-                    displayName = dsTitle + " · " + suffix;
-                    shortLabel = dsTitle + " (" + suffix + ")";
-                } else if (!TextUtils.isEmpty(v.filterJson) && !isGenericViewName(viewLabel, dsTitle)) {
-                    displayName = dsTitle + " · " + viewLabel;
-                    shortLabel = dsTitle;
-                } else {
-                    displayName = dsTitle;
-                    shortLabel = dsTitle;
-                }
-
-                sources.add(new NotionSource(
-                        "notion:view:" + v.id,
-                        dsId,
-                        dbId,
-                        v.id,
-                        v.type,
-                        displayName,
-                        shortLabel,
-                        iconEmoji,
-                        resolvedStart.id,
-                        resolvedStart.name,
-                        resolvedStart.type,
-                        resolvedEnd != null ? resolvedEnd.name : "",
-                        v.filterJson,
-                        dbColorIndex,
-                        false
-                ));
+            } else if (!TextUtils.isEmpty(v.filterJson)) {
+                resolvedStart = inferDatePropFromFilter(v.filterJson, primaryDateProps, allDateCapableProps);
             }
-        } else {
-            boolean multiDate = primaryDateProps.size() > 1;
-            for (DatePropOption dp : primaryDateProps) {
-                String displayName = multiDate ? (dsTitle + " · " + dp.name) : dsTitle;
-                sources.add(new NotionSource(
-                        "notion:ds:" + dsId + ":" + dp.id,
-                        dsId,
-                        dbId,
-                        "",
-                        "database",
-                        displayName,
-                        dsTitle,
-                        iconEmoji,
-                        dp.id,
-                        dp.name,
-                        dp.type,
-                        "",
-                        "",
-                        dbColorIndex,
-                        false
-                ));
+            if (resolvedStart == null) {
+                resolvedStart = resolveDateProp(
+                        "", propLookup, primaryDateProps, formulaOrRollupProps, allDateCapableProps);
             }
+            if (resolvedStart == null) continue;
+
+            DatePropOption resolvedEnd = !TextUtils.isEmpty(v.endDatePropId)
+                    ? propLookup.get(v.endDatePropId) : null;
+            if (resolvedEnd == null && !TextUtils.isEmpty(v.endDatePropId)) {
+                resolvedEnd = propLookup.get(decodePropId(v.endDatePropId));
+            }
+
+            boolean hasFilter = !TextUtils.isEmpty(v.filterJson);
+            if (!hasFilter && resolvedEnd == null) {
+                coveredUnfilteredDatePropIds.add(resolvedStart.id);
+            }
+
+            String viewLabel = v.name == null ? "" : v.name.trim();
+            if (viewLabel.isEmpty()) {
+                viewLabel = hasFilter ? ("篩選清單 " + (idx + 1)) : ("檢視 " + (idx + 1));
+            }
+
+            boolean singleUnfilteredGeneric = actionableViews.size() == 1
+                    && primaryDateProps.size() <= 1
+                    && !hasFilter
+                    && isGenericViewName(viewLabel, dsTitle);
+
+            String displayName = singleUnfilteredGeneric ? dsTitle : (dsTitle + " · " + viewLabel);
+            String shortLabel = hasFilter || actionableViews.size() > 1
+                    ? (dsTitle + " (" + viewLabel + ")")
+                    : dsTitle;
+
+            sources.add(new NotionSource(
+                    "notion:view:" + v.id,
+                    dsId,
+                    dbId,
+                    v.id,
+                    v.type,
+                    displayName,
+                    shortLabel,
+                    iconEmoji,
+                    resolvedStart.id,
+                    resolvedStart.name,
+                    resolvedStart.type,
+                    resolvedEnd != null ? resolvedEnd.name : "",
+                    v.filterJson,
+                    colorCounter++,
+                    false
+            ));
+        }
+
+        // Also ensure every primary `date` property has an unfiltered full-database list available
+        boolean multiSourcesWillExist = !actionableViews.isEmpty() || primaryDateProps.size() > 1;
+        for (DatePropOption dp : primaryDateProps) {
+            if (coveredUnfilteredDatePropIds.contains(dp.id)) continue;
+            String displayName;
+            if (!multiSourcesWillExist) {
+                displayName = dsTitle;
+            } else if (!actionableViews.isEmpty() && primaryDateProps.size() == 1) {
+                displayName = dsTitle + " · 全部（" + dp.name + "）";
+            } else {
+                displayName = dsTitle + " · " + dp.name;
+            }
+            sources.add(new NotionSource(
+                    "notion:ds:" + dsId + ":" + dp.id,
+                    dsId,
+                    dbId,
+                    "",
+                    "database",
+                    displayName,
+                    dsTitle,
+                    iconEmoji,
+                    dp.id,
+                    dp.name,
+                    dp.type,
+                    "",
+                    "",
+                    colorCounter++,
+                    false
+            ));
         }
 
         return new BuildDbResult(meta, sources, colorCounter);
+    }
+
+    private static DatePropOption inferDatePropFromFilter(
+            String filterJson,
+            List<DatePropOption> primaryDateProps,
+            List<DatePropOption> allDateProps) {
+        if (TextUtils.isEmpty(filterJson)) return null;
+        for (DatePropOption dp : primaryDateProps) {
+            if (!TextUtils.isEmpty(dp.name) && filterJson.contains("\"" + dp.name + "\"")) {
+                return dp;
+            }
+        }
+        for (DatePropOption dp : allDateProps) {
+            if (!TextUtils.isEmpty(dp.name) && filterJson.contains("\"" + dp.name + "\"")) {
+                return dp;
+            }
+        }
+        return null;
     }
 
     /**
@@ -1064,6 +1274,45 @@ public final class NotionManager {
         });
     }
 
+    private static List<NotionCachedEvent> sortCachedEventsBySourcePriority(
+            Context context, List<NotionCachedEvent> rawEvents, Map<String, NotionSource> activeSources) {
+        Map<String, Integer> rankMap = AppPrefs.getCalendarOrderRankMap(context);
+        List<NotionCachedEvent> ordered = new ArrayList<>(rawEvents.size());
+        for (NotionCachedEvent nev : rawEvents) {
+            if (activeSources.containsKey(nev.sourceKey)) {
+                ordered.add(nev);
+            }
+        }
+        ordered.sort((a, b) -> {
+            NotionSource sa = activeSources.get(a.sourceKey);
+            NotionSource sb = activeSources.get(b.sourceKey);
+            int ra = resolveSourcePriorityRank(sa, rankMap);
+            int rb = resolveSourcePriorityRank(sb, rankMap);
+            if (ra != rb) return Integer.compare(ra, rb);
+            // When unranked/tied, prefer specific filtered views over unfiltered "全部" views
+            boolean fa = sa != null && !TextUtils.isEmpty(sa.filterJson);
+            boolean fb = sb != null && !TextUtils.isEmpty(sb.filterJson);
+            if (fa != fb) return fa ? -1 : 1;
+            return 0;
+        });
+        return ordered;
+    }
+
+    private static int resolveSourcePriorityRank(NotionSource s, Map<String, Integer> rankMap) {
+        if (s == null || rankMap.isEmpty()) return Integer.MAX_VALUE;
+        Integer r = rankMap.get(s.sourceKey);
+        if (r != null) return r;
+        Integer gr = rankMap.get(s.databaseGroupKey());
+        return gr != null ? gr : Integer.MAX_VALUE;
+    }
+
+    private static String buildPageOccurrenceDedupKey(NotionCachedEvent nev) {
+        String pid = normalizeUuid(nev.pageId);
+        if (pid.isEmpty()) return "";
+        return pid + "|" + nev.allDay + "|" + nev.startEpochDay + "|" + nev.endEpochDay
+                + "|" + (nev.allDay ? 0L : nev.beginMillis);
+    }
+
     public static List<CalendarWidgetProvider.Event> loadEventsForDay(
             Context context,
             LocalDate day,
@@ -1091,8 +1340,11 @@ public final class NotionManager {
         long dayEndMillis = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli();
         long nowMillis = System.currentTimeMillis();
 
+        List<NotionCachedEvent> prioritized = sortCachedEventsBySourcePriority(context, ws.events, activeSources);
+        Set<String> seenOccurrences = new HashSet<>();
         List<CalendarWidgetProvider.Event> out = new ArrayList<>();
-        for (NotionCachedEvent nev : ws.events) {
+
+        for (NotionCachedEvent nev : prioritized) {
             NotionSource src = activeSources.get(nev.sourceKey);
             if (src == null) continue;
 
@@ -1108,6 +1360,11 @@ public final class NotionManager {
                 if (filterEndedToday && nev.endMillis <= nowMillis && nev.endMillis > nev.beginMillis) {
                     continue;
                 }
+            }
+
+            String dedupKey = buildPageOccurrenceDedupKey(nev);
+            if (!dedupKey.isEmpty() && !seenOccurrences.add(dedupKey)) {
+                continue;
             }
 
             CalendarWidgetProvider.Event ev = new CalendarWidgetProvider.Event();
@@ -1175,12 +1432,19 @@ public final class NotionManager {
         long minEpoch = startDay.toEpochDay();
         long maxEpoch = endDay.toEpochDay();
         String accountLabel = "Notion · " + ws.workspaceName;
+        List<NotionCachedEvent> prioritized = sortCachedEventsBySourcePriority(context, ws.events, activeSources);
+        Set<String> seenOccurrences = new HashSet<>();
         List<CalendarEvent> out = new ArrayList<>();
 
-        for (NotionCachedEvent nev : ws.events) {
+        for (NotionCachedEvent nev : prioritized) {
             NotionSource src = activeSources.get(nev.sourceKey);
             if (src == null) continue;
             if (nev.endEpochDay < minEpoch || nev.startEpochDay > maxEpoch) continue;
+
+            String dedupKey = buildPageOccurrenceDedupKey(nev);
+            if (!dedupKey.isEmpty() && !seenOccurrences.add(dedupKey)) {
+                continue;
+            }
 
             CalendarEvent ce = new CalendarEvent();
             ce.eventId = -1L;
@@ -1421,7 +1685,8 @@ public final class NotionManager {
         }
     }
 
-    private static List<ViewOption> fetchViewsForDataSource(String token, String dsId, String dbId) {
+    private static List<ViewOption> fetchViewsForDataSource(
+            String token, String dsId, String dbId, Map<String, String> propIdToName) {
         List<ViewOption> out = new ArrayList<>();
         try {
             HttpResult listRes = requestNotion(token, "GET",
@@ -1437,7 +1702,7 @@ public final class NotionManager {
             if (stubs == null) return out;
 
             Map<String, ViewOption> dedup = new LinkedHashMap<>();
-            int limit = Math.min(stubs.length(), 20);
+            int limit = Math.min(stubs.length(), 50);
             for (int i = 0; i < limit; i++) {
                 JSONObject stub = stubs.optJSONObject(i);
                 if (stub == null) continue;
@@ -1465,7 +1730,8 @@ public final class NotionManager {
                     endDatePropId = optCleanString(cfg, "end_date_property_id");
                 }
                 JSONObject filterObj = vObj.optJSONObject("filter");
-                String filterStr = (filterObj != null && filterObj.length() > 0) ? filterObj.toString() : "";
+                JSONObject quickFiltersObj = vObj.optJSONObject("quick_filters");
+                String filterStr = combineViewFilterAndQuickFilters(filterObj, quickFiltersObj, propIdToName);
 
                 dedup.put(viewId, new ViewOption(viewId, vName, vType, datePropId, endDatePropId, filterStr));
             }
@@ -1473,6 +1739,129 @@ public final class NotionManager {
         } catch (Exception ignored) {
         }
         return out;
+    }
+
+    private static String resolvePropNameFromLookup(String rawIdOrName, Map<String, String> propIdToName) {
+        if (TextUtils.isEmpty(rawIdOrName)) return "";
+        if (propIdToName == null || propIdToName.isEmpty()) return rawIdOrName;
+        String direct = propIdToName.get(rawIdOrName);
+        if (!TextUtils.isEmpty(direct)) return direct;
+        String decoded = propIdToName.get(decodePropId(rawIdOrName));
+        return !TextUtils.isEmpty(decoded) ? decoded : rawIdOrName;
+    }
+
+    private static JSONObject resolvePropertyIdsInFilter(JSONObject filter, Map<String, String> propIdToName) {
+        if (filter == null || filter.length() == 0) return null;
+        try {
+            JSONObject copy = new JSONObject(filter.toString());
+            if (copy.has("and")) {
+                JSONArray arr = copy.optJSONArray("and");
+                if (arr != null) {
+                    JSONArray out = new JSONArray();
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject sub = resolvePropertyIdsInFilter(arr.optJSONObject(i), propIdToName);
+                        if (sub != null && sub.length() > 0) out.put(sub);
+                    }
+                    return out.length() == 0 ? null : new JSONObject().put("and", out);
+                }
+            }
+            if (copy.has("or")) {
+                JSONArray arr = copy.optJSONArray("or");
+                if (arr != null) {
+                    JSONArray out = new JSONArray();
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject sub = resolvePropertyIdsInFilter(arr.optJSONObject(i), propIdToName);
+                        if (sub != null && sub.length() > 0) out.put(sub);
+                    }
+                    return out.length() == 0 ? null : new JSONObject().put("or", out);
+                }
+            }
+            if (copy.has("property")) {
+                String rawProp = optCleanString(copy, "property");
+                copy.put("property", resolvePropNameFromLookup(rawProp, propIdToName));
+            }
+            return copy;
+        } catch (Exception e) {
+            return filter;
+        }
+    }
+
+    /**
+     * Merges both Notion's advanced `filter` object AND filter-bar `quick_filters` map
+     * (skipping empty `{}` quick-filter pills that have no active criteria).
+     */
+    private static String combineViewFilterAndQuickFilters(
+            JSONObject filterObj, JSONObject quickFiltersObj, Map<String, String> propIdToName) {
+        try {
+            List<JSONObject> clauses = new ArrayList<>();
+            if (filterObj != null && filterObj.length() > 0) {
+                JSONObject resolved = resolvePropertyIdsInFilter(filterObj, propIdToName);
+                if (resolved != null && resolved.length() > 0) {
+                    if (resolved.has("and") && resolved.length() == 1) {
+                        JSONArray arr = resolved.optJSONArray("and");
+                        if (arr != null) {
+                            for (int i = 0; i < arr.length(); i++) {
+                                JSONObject sub = arr.optJSONObject(i);
+                                if (sub != null && sub.length() > 0) clauses.add(sub);
+                            }
+                        }
+                    } else {
+                        clauses.add(resolved);
+                    }
+                }
+            }
+
+            if (quickFiltersObj != null && quickFiltersObj.length() > 0) {
+                Iterator<String> qKeys = quickFiltersObj.keys();
+                while (qKeys.hasNext()) {
+                    String qPropKey = qKeys.next();
+                    JSONObject qCond = quickFiltersObj.optJSONObject(qPropKey);
+                    // Empty `{}` means a quick-filter pill in the bar with no criteria selected yet
+                    if (qCond == null || qCond.length() == 0) continue;
+
+                    String propName = resolvePropNameFromLookup(qPropKey, propIdToName);
+                    if (propName.isEmpty()) continue;
+
+                    JSONObject qClause = attachPropToQuickFilterCondition(propName, qCond);
+                    if (qClause != null && qClause.length() > 0) {
+                        clauses.add(qClause);
+                    }
+                }
+            }
+
+            if (clauses.isEmpty()) return "";
+            if (clauses.size() == 1) return clauses.get(0).toString();
+            JSONArray andArr = new JSONArray();
+            for (JSONObject c : clauses) andArr.put(c);
+            return new JSONObject().put("and", andArr).toString();
+        } catch (Exception e) {
+            return (filterObj != null && filterObj.length() > 0) ? filterObj.toString() : "";
+        }
+    }
+
+    private static JSONObject attachPropToQuickFilterCondition(String propName, JSONObject qCond) throws Exception {
+        JSONObject copy = new JSONObject(qCond.toString());
+        if (copy.has("and") || copy.has("or")) {
+            String key = copy.has("and") ? "and" : "or";
+            JSONArray arr = copy.optJSONArray(key);
+            if (arr == null || arr.length() == 0) return null;
+            JSONArray out = new JSONArray();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject sub = arr.optJSONObject(i);
+                if (sub != null && sub.length() > 0) {
+                    JSONObject attached = attachPropToQuickFilterCondition(propName, sub);
+                    if (attached != null) out.put(attached);
+                }
+            }
+            if (out.length() == 0) return null;
+            return out.length() == 1 ? out.getJSONObject(0) : new JSONObject().put(key, out);
+        }
+        if ("created_time".equals(propName) || "last_edited_time".equals(propName)) {
+            if (!copy.has("timestamp")) copy.put("timestamp", propName);
+        } else if (!copy.has("property") && !copy.has("timestamp")) {
+            copy.put("property", propName);
+        }
+        return copy;
     }
 
     private static final class QueryBatchResult {
@@ -1517,7 +1906,7 @@ public final class NotionManager {
 
                     NotionCachedEvent parsed = parsePageToEvent(page, src, zone);
                     if (parsed == null) continue;
-                    // Client-side window guard (especially for Tier 3/4 unfiltered fallback)
+                    // Client-side window guard (especially for Tier 1b / Tier 3 / Tier 4)
                     if (parsed.endEpochDay < minDay.toEpochDay() || parsed.startEpochDay > maxDay.toEpochDay()) {
                         continue;
                     }
@@ -1553,23 +1942,55 @@ public final class NotionManager {
 
         JSONArray dateBounds = canServerFilterDate ? buildDateBoundArray(src, windowStart, windowEnd) : null;
 
-        // Tier 1: Sanitized View Filter + Date Window Filter (flat <= 2-level compound filter)
+        // Filtered View Path: NEVER leak unfiltered pages when a view has an active filter!
         if (!TextUtils.isEmpty(src.filterJson)) {
             JSONObject sanitizedVf = sanitizeViewFilter(new JSONObject(src.filterJson), ownerUserId);
             if (sanitizedVf != null && sanitizedVf.length() > 0) {
-                JSONObject tier1Filter = mergeFiltersFlat(sanitizedVf, dateBounds);
-                QueryAttempt t1 = executeDataSourceQuery(token, src.dataSourceId, tier1Filter, BETA_STATUS_GROUP);
-                if (t1.ok) {
-                    return new SingleQueryOutcome(t1.pages, "");
+                // Tier 1a: Combined View Filter + Date Window Filter (single fast server query)
+                JSONObject tier1aFilter = mergeFiltersFlat(sanitizedVf, dateBounds);
+                QueryAttempt t1a = executeDataSourceQuery(token, src.dataSourceId, tier1aFilter, BETA_STATUS_GROUP);
+                if (t1a.ok) {
+                    return new SingleQueryOutcome(t1a.pages, "");
                 }
-                if (t1.httpCode == 403) {
+                if (t1a.httpCode == 403) {
                     return new SingleQueryOutcome(Collections.emptyList(),
                             "權限不足 (HTTP 403)：請確認 Notion Integration 已勾選「Read content（讀取內容）」！");
                 }
+
+                // Tier 1b: View Filter alone (avoids exceeding Notion's 2-level compound filter depth
+                // when the user's View filter already contains 2-level nested AND/OR groups;
+                // client-side date guard in queryEventsForSources enforces [minDay, maxDay]!)
+                QueryAttempt t1b = executeDataSourceQuery(token, src.dataSourceId, sanitizedVf, BETA_STATUS_GROUP);
+                if (t1b.ok) {
+                    return new SingleQueryOutcome(t1b.pages, "");
+                }
+
+                // Tier 1c: Official Notion View Query (`POST /views/{view_id}/queries`) to let Notion's
+                // server evaluate complex view filters natively, intersected with date-window pages!
+                if (!TextUtils.isEmpty(src.viewId)) {
+                    Set<String> matchedIds = executeViewQueryMatchingPageIds(token, src.viewId);
+                    if (matchedIds != null) {
+                        if (matchedIds.isEmpty()) {
+                            return new SingleQueryOutcome(Collections.emptyList(), "");
+                        }
+                        List<JSONObject> pool = fetchDateWindowOrRecentPages(token, src, dateBounds);
+                        List<JSONObject> filtered = new ArrayList<>();
+                        for (JSONObject p : pool) {
+                            String pid = normalizeUuid(optCleanString(p, "id"));
+                            if (!pid.isEmpty() && matchedIds.contains(pid)) {
+                                filtered.add(p);
+                            }
+                        }
+                        return new SingleQueryOutcome(filtered, "");
+                    }
+                }
+
+                return new SingleQueryOutcome(Collections.emptyList(),
+                        "檢視篩選查詢失敗 (" + src.shortLabel + ")：" + t1b.errMsg);
             }
         }
 
-        // Tier 2: Date Window Filter only
+        // Unfiltered Path — Tier 2: Date Window Filter
         if (dateBounds != null) {
             JSONObject tier2Filter = new JSONObject().put("and", dateBounds);
             QueryAttempt t2 = executeDataSourceQuery(token, src.dataSourceId, tier2Filter, null);
@@ -1600,6 +2021,61 @@ public final class NotionManager {
 
         return new SingleQueryOutcome(Collections.emptyList(),
                 "查詢「" + src.shortLabel + "」失敗 (HTTP " + t3.httpCode + ")：" + t3.errMsg);
+    }
+
+    private static List<JSONObject> fetchDateWindowOrRecentPages(
+            String token, NotionSource src, JSONArray dateBounds) throws Exception {
+        if (dateBounds != null) {
+            QueryAttempt t2 = executeDataSourceQuery(
+                    token, src.dataSourceId, new JSONObject().put("and", dateBounds), null);
+            if (t2.ok) return t2.pages;
+        }
+        QueryAttempt t3 = executeDataSourceQuery(token, src.dataSourceId, null, null);
+        return t3.ok ? t3.pages : Collections.emptyList();
+    }
+
+    /** Executes Notion's native View Query (`POST /views/{viewId}/queries`) and returns matched page UUIDs. */
+    private static Set<String> executeViewQueryMatchingPageIds(String token, String viewId) {
+        try {
+            JSONObject body = new JSONObject().put("page_size", 100);
+            HttpResult res = requestNotion(
+                    token, "POST", "/views/" + viewId + "/queries", body.toString(), BETA_STATUS_GROUP);
+            if (res.code != 200) return null;
+            JSONObject json = new JSONObject(res.body);
+            Set<String> ids = new HashSet<>();
+            collectPageIdsFromResults(json.optJSONArray("results"), ids);
+
+            String qId = optCleanString(json, "id");
+            String nextCursor = optCleanString(json, "next_cursor");
+            boolean hasMore = json.optBoolean("has_more", false);
+            int extraPages = 0;
+            while (hasMore && !qId.isEmpty() && !nextCursor.isEmpty() && extraPages < 2) {
+                HttpResult pageRes = requestNotion(
+                        token, "GET",
+                        "/views/" + viewId + "/queries/" + qId + "?page_size=100&start_cursor=" + nextCursor,
+                        null, BETA_STATUS_GROUP);
+                if (pageRes.code != 200) break;
+                JSONObject pJson = new JSONObject(pageRes.body);
+                collectPageIdsFromResults(pJson.optJSONArray("results"), ids);
+                hasMore = pJson.optBoolean("has_more", false);
+                nextCursor = optCleanString(pJson, "next_cursor");
+                extraPages++;
+            }
+            return ids;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static void collectPageIdsFromResults(JSONArray results, Set<String> outIds) {
+        if (results == null) return;
+        for (int i = 0; i < results.length(); i++) {
+            JSONObject item = results.optJSONObject(i);
+            if (item != null) {
+                String pid = normalizeUuid(optCleanString(item, "id"));
+                if (!pid.isEmpty()) outIds.add(pid);
+            }
+        }
     }
 
     private static JSONArray buildDateBoundArray(NotionSource src, String windowStart, String windowEnd)
@@ -1651,8 +2127,9 @@ public final class NotionManager {
 
     /**
      * Cleans Notion View filters for Internal Integrations:
-     * - Replaces "me" in people filters with ownerUserId (or drops "contains: me" if unknown,
-     *   because Notion returns 0 results for "me" on Internal Integrations).
+     * - Replaces "me" in people filters with ownerUserId (or drops "contains: me" if unknown).
+     * - Expands Views API multi-value array operators (`equals: ["A","B"]` -> `or`,
+     *   `does_not_equal: ["A","B"]` -> `and`) for 100% Data Source Query compatibility.
      * - Strips empty {} filter nodes.
      */
     private static JSONObject sanitizeViewFilter(JSONObject filter, String ownerUserId) {
@@ -1699,6 +2176,37 @@ public final class NotionManager {
                     }
                 }
             }
+
+            // Expand Views API array operators (e.g. status/select/multi_select equals: ["A", "B"])
+            String propName = optCleanString(filter, "property");
+            if (!propName.isEmpty()) {
+                String[] multiTypes = {"status", "select", "multi_select"};
+                for (String tKey : multiTypes) {
+                    JSONObject cond = filter.optJSONObject(tKey);
+                    if (cond == null) continue;
+                    String[] multiOps = {"equals", "does_not_equal", "contains", "does_not_contain",
+                            "group_equals", "group_does_not_equal"};
+                    for (String op : multiOps) {
+                        JSONArray valArr = cond.optJSONArray(op);
+                        if (valArr != null) {
+                            if (valArr.length() == 0) return null;
+                            boolean isNegated = op.contains("not");
+                            JSONArray expanded = new JSONArray();
+                            for (int i = 0; i < valArr.length(); i++) {
+                                String singleVal = valArr.optString(i, "");
+                                if (singleVal.isEmpty()) continue;
+                                expanded.put(new JSONObject()
+                                        .put("property", propName)
+                                        .put(tKey, new JSONObject().put(op, singleVal)));
+                            }
+                            if (expanded.length() == 0) return null;
+                            if (expanded.length() == 1) return expanded.getJSONObject(0);
+                            return new JSONObject().put(isNegated ? "and" : "or", expanded);
+                        }
+                    }
+                }
+            }
+
             return filter;
         } catch (Exception e) {
             return null;

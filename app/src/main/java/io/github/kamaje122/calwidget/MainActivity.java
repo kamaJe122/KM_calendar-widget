@@ -280,7 +280,7 @@ public class MainActivity extends Activity {
         CalendarSyncEngine.syncOnForegroundResume(this);
         // Pull fresh Notion updates within <1s when returning to the app
         if (NotionManager.hasToken(this)) {
-            NotionManager.refreshEventsOnlyAsync(this, 3_000L, new NotionManager.SyncCallback() {
+            NotionManager.SyncCallback refreshUiCb = new NotionManager.SyncCallback() {
                 @Override
                 public void onSuccess(String workspaceName, int sourceCount, int eventCount) {
                     reloadCalendarData();
@@ -290,7 +290,9 @@ public class MainActivity extends Activity {
                 @Override
                 public void onError(String errorMessage) {
                 }
-            });
+            };
+            NotionManager.ensureFilterViewsUpgradedAsync(this, refreshUiCb);
+            NotionManager.refreshEventsOnlyAsync(this, 3_000L, refreshUiCb);
         }
     }
 

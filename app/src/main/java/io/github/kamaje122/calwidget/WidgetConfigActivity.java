@@ -151,6 +151,18 @@ public class WidgetConfigActivity extends Activity {
         CalendarWidgetProvider.requestSync(this, CalendarWidgetProvider.SYNC_ON_TOUCH_MS);
         CalendarWidgetProvider.updateAll(this);
         rebuildAll();
+        if (NotionManager.hasToken(this)) {
+            NotionManager.ensureFilterViewsUpgradedAsync(this, new NotionManager.SyncCallback() {
+                @Override
+                public void onSuccess(String workspaceName, int sourceCount, int eventCount) {
+                    rebuildAll();
+                }
+
+                @Override
+                public void onError(String errorMessage) {
+                }
+            });
+        }
     }
 
     @Override
@@ -1552,14 +1564,17 @@ public class WidgetConfigActivity extends Activity {
     private void promptViewForCustomNotion(NotionManager.NotionDatabaseMeta db) {
         int viewCount = db.views.size();
         String[] viewLabels = new String[viewCount + 1];
-        viewLabels[0] = "全部項目（不套用檢視表篩選）";
+        viewLabels[0] = "📋 全部項目（不套用檢視表篩選）";
         for (int i = 0; i < viewCount; i++) {
             NotionManager.ViewOption v = db.views.get(i);
             String vName = TextUtils.isEmpty(v.name) ? ("檢視 " + (i + 1)) : v.name;
-            viewLabels[i + 1] = vName + " [" + v.type + "]";
+            String badge = NotionManager.viewTypeBadge(v.type);
+            String fSum = NotionManager.summarizeFilter(v.filterJson);
+            viewLabels[i + 1] = badge + " " + vName
+                    + (TextUtils.isEmpty(fSum) ? "（全部項目）" : ("（" + fSum + "）"));
         }
         new AlertDialog.Builder(this)
-                .setTitle("選擇要套用的檢視篩選")
+                .setTitle("選擇要套用的檢視篩選清單")
                 .setItems(viewLabels, (d2, viewChoice) -> {
                     NotionManager.ViewOption chosenView = viewChoice == 0 ? null : db.views.get(viewChoice - 1);
                     promptDatePropForCustomNotion(db, chosenView);
