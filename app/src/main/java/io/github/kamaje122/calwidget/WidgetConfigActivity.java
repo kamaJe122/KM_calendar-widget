@@ -43,6 +43,7 @@ import java.io.File;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -684,7 +685,8 @@ public class WidgetConfigActivity extends Activity {
         listCard.addView(wrapHScroll(targetRow));
 
         listCard.addView(makeSubtleNote(
-                "✋ 按住左側「≡」或長按任一日曆列即可上下拖曳排序 —— 順序越靠上，在月視曆＆桌面全月曆中的「全天行程」就會排在越上方！"));
+                "✋ 按住左側「≡」即可拖曳排序（影響月視曆全天行程順序）！\n"
+                        + "• 同一個 Notion 資料庫預設收納為「📁 群組」：拖曳群組標題可整組與 Google 日曆混排；展開後可在組內排序，或將單一日期檢視直接拖出群組外（或點「↗ 獨立」）單獨排序！"));
 
         final int targetId = calendarTargetProfileId;
         final Set<String> hiddenSet = (targetId == PROFILE_APP_MAIN)
@@ -703,7 +705,7 @@ public class WidgetConfigActivity extends Activity {
                 new ReorderableCalendarList.Callbacks() {
                     @Override
                     public boolean isRowChecked(ReorderableCalendarList.CalendarRow row) {
-                        return row.synced && !row.isHiddenIn(hiddenSet);
+                        return row.synced && !hiddenSet.contains(row.key);
                     }
 
                     @Override
@@ -714,15 +716,49 @@ public class WidgetConfigActivity extends Activity {
                                     getString(ok ? R.string.sync_requested : R.string.sync_failed, row.title),
                                     Toast.LENGTH_LONG).show();
                         }
-                        if (checked) hiddenSet.removeAll(row.allKeys);
-                        else hiddenSet.addAll(row.allKeys);
+                        if (checked) {
+                            hiddenSet.remove(row.key);
+                            if (!TextUtils.isEmpty(row.groupKey)) hiddenSet.remove(row.groupKey);
+                        } else {
+                            hiddenSet.add(row.key);
+                        }
 
                         if (targetId == PROFILE_APP_MAIN) {
-                            AppPrefs.setAppCalendarKeysHidden(WidgetConfigActivity.this, row.allKeys, !checked);
+                            AppPrefs.setAppCalendarHidden(WidgetConfigActivity.this, row.key, !checked);
+                            if (checked && !TextUtils.isEmpty(row.groupKey)) {
+                                AppPrefs.setAppCalendarHidden(WidgetConfigActivity.this, row.groupKey, false);
+                            }
+                            CalendarWidgetProvider.updateAll(WidgetConfigActivity.this);
+                        } else {
+                            CalendarWidgetProvider.setCalendarKeyHidden(
+                                    WidgetConfigActivity.this, targetId, row.key, !checked);
+                            if (checked && !TextUtils.isEmpty(row.groupKey)) {
+                                CalendarWidgetProvider.setCalendarKeyHidden(
+                                        WidgetConfigActivity.this, targetId, row.groupKey, false);
+                            }
+                            CalendarWidgetProvider.updateWidget(WidgetConfigActivity.this, targetId);
+                        }
+                    }
+
+                    @Override
+                    public void onGroupCheckedChanged(
+                            List<ReorderableCalendarList.CalendarRow> groupRows, boolean checked) {
+                        List<String> keys = new ArrayList<>(groupRows.size() + 1);
+                        for (ReorderableCalendarList.CalendarRow r : groupRows) {
+                            keys.add(r.key);
+                            if (checked && !TextUtils.isEmpty(r.groupKey)) {
+                                hiddenSet.remove(r.groupKey);
+                            }
+                        }
+                        if (checked) hiddenSet.removeAll(keys);
+                        else hiddenSet.addAll(keys);
+
+                        if (targetId == PROFILE_APP_MAIN) {
+                            AppPrefs.setAppCalendarKeysHidden(WidgetConfigActivity.this, keys, !checked);
                             CalendarWidgetProvider.updateAll(WidgetConfigActivity.this);
                         } else {
                             CalendarWidgetProvider.setCalendarKeysHidden(
-                                    WidgetConfigActivity.this, targetId, row.allKeys, !checked);
+                                    WidgetConfigActivity.this, targetId, keys, !checked);
                             CalendarWidgetProvider.updateWidget(WidgetConfigActivity.this, targetId);
                         }
                     }
@@ -740,8 +776,15 @@ public class WidgetConfigActivity extends Activity {
                     }
 
                     @Override
+                    public void onNotionGroupColorClick(
+                            String groupKey, String groupTitle,
+                            List<ReorderableCalendarList.CalendarRow> groupRows) {
+                        showGroupColorPicker(groupKey, groupTitle, groupRows);
+                    }
+
+                    @Override
                     public void onNotionRemoveClick(ReorderableCalendarList.CalendarRow row) {
-                        NotionManager.removeCustomSources(WidgetConfigActivity.this, row.customSourceKeys);
+                        NotionManager.removeCustomSource(WidgetConfigActivity.this, row.key);
                         rebuildActiveTabBody();
                     }
                 });
@@ -1233,7 +1276,7 @@ public class WidgetConfigActivity extends Activity {
         Set<String> hidden = CalendarWidgetProvider.hiddenCalendars(this, profileId);
         int vis = 0;
         for (ReorderableCalendarList.CalendarRow r : all) {
-            if (r.synced && !r.isHiddenIn(hidden)) vis++;
+            if (r.synced && !hidden.contains(r.key)) vis++;
         }
         return vis;
     }
@@ -1578,8 +1621,25 @@ public class WidgetConfigActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle("自訂「" + row.title + "」代表色")
                 .setItems(items, (dialog, which) -> {
+                    NotionManager.setSourceColor(this, row.key, NotionManager.NOTION_PALETTE[which]);
+                    CalendarWidgetProvider.updateAll(this);
+                    rebuildActiveTabBody();
+                })
+                .show();
+    }
+
+    private void showGroupColorPicker(
+            String groupKey, String groupTitle, List<ReorderableCalendarList.CalendarRow> groupRows) {
+        CharSequence[] items = buildColorMenuItems();
+        new AlertDialog.Builder(this)
+                .setTitle("套用整組「" + groupTitle + "」代表色")
+                .setItems(items, (dialog, which) -> {
+                    List<NotionManager.NotionSource> srcs = new ArrayList<>(groupRows.size());
+                    for (ReorderableCalendarList.CalendarRow r : groupRows) {
+                        if (r.notionSrc != null) srcs.add(r.notionSrc);
+                    }
                     NotionManager.setDatabaseGroupColor(
-                            this, row.key, row.notionSources, NotionManager.NOTION_PALETTE[which]);
+                            this, groupKey, srcs, NotionManager.NOTION_PALETTE[which]);
                     CalendarWidgetProvider.updateAll(this);
                     rebuildActiveTabBody();
                 })

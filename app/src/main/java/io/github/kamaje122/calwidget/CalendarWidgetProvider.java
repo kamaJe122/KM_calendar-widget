@@ -790,10 +790,10 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                 return a.allDay ? -1 : 1;
             }
             if (a.allDay && !rankMap.isEmpty()) {
-                Integer raObj = !TextUtils.isEmpty(a.orderKey) ? rankMap.get(a.orderKey) : null;
-                if (raObj == null && a.sourceKey != null) raObj = rankMap.get(a.sourceKey);
-                Integer rbObj = !TextUtils.isEmpty(b.orderKey) ? rankMap.get(b.orderKey) : null;
-                if (rbObj == null && b.sourceKey != null) rbObj = rankMap.get(b.sourceKey);
+                Integer raObj = a.sourceKey != null ? rankMap.get(a.sourceKey) : null;
+                if (raObj == null && !TextUtils.isEmpty(a.orderKey)) raObj = rankMap.get(a.orderKey);
+                Integer rbObj = b.sourceKey != null ? rankMap.get(b.sourceKey) : null;
+                if (rbObj == null && !TextUtils.isEmpty(b.orderKey)) rbObj = rankMap.get(b.orderKey);
                 int ra = raObj != null ? raObj : Integer.MAX_VALUE;
                 int rb = rbObj != null ? rbObj : Integer.MAX_VALUE;
                 if (ra != rb) return Integer.compare(ra, rb);

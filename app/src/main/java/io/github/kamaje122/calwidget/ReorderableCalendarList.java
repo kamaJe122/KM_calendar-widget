@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -21,26 +22,32 @@ import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 /**
- * Unified, crash-free long-press drag-and-drop reorderable calendar list shared by:
+ * Crash-free, group-aware drag-and-drop calendar reorder list shared by:
  * 1) MainActivity's Left Navigation Drawer
  * 2) WidgetConfigActivity's 「📅 日曆排序」 Tab
  *
- * Key behaviors:
- * - Groups all date properties / views belonging to the same Notion database into ONE unified
- *   database row (`notion:db:<uuid>`), so Notion databases never split into multiple date rows.
- * - Uses pure translationY animation during active touch (`ACTION_MOVE`) and NEVER calls
- *   `ViewGroup.removeViewAt` while a child owns the touch target (preventing Android ViewGroup
- *   synchronous `ACTION_CANCEL` null-child crashes).
+ * Capabilities:
+ * - Same-database Notion date columns/views are NOT merged; by default they are organized together
+ *   inside a Notion Database Group Card (`📁 資料庫名稱`), with individual checkboxes, colors, and sort ranks.
+ * - Dragging a Notion Group Header (`≡`) reorders the ENTIRE Notion group among Google/system calendars.
+ * - Dragging an item INSIDE a Notion group reorders items within that database group.
+ * - Dragging an item PAST the top/bottom of its Notion group (or tapping `↗`) pulls that single Notion
+ *   date view OUT of the group so it can be sorted independently anywhere among Google calendars
+ *   (and tapping `↩ 歸組` puts a pulled-out Notion view right back into its database group).
+ * - Uses pure `translationY` during active touch (`ACTION_MOVE`) and NEVER calls `removeView` inside
+ *   touch dispatch, eliminating Android `ViewGroup` touch-target cancellation crashes.
  */
 public final class ReorderableCalendarList {
 
@@ -49,11 +56,14 @@ public final class ReorderableCalendarList {
         public final boolean isNotion;
         public final CalendarDataRepository.SystemCalendarItem sysCal;
         public final NotionManager.NotionSource notionSrc;
-        public final List<NotionManager.NotionSource> notionSources;
-        public final List<String> allKeys;
-        public final List<String> customSourceKeys;
+        public final String groupKey;
+        public final String groupTitle;
+        public final int totalSiblingsInDb;
+        public boolean detached;
         public final String title;
-        public final String subtitle;
+        public final String inGroupTitle;
+        public final String standaloneSubtitle;
+        public final String inGroupSubtitle;
         public final int rawColor;
         public final boolean synced;
 
@@ -62,119 +72,77 @@ public final class ReorderableCalendarList {
             this.isNotion = false;
             this.sysCal = sysCal;
             this.notionSrc = null;
-            this.notionSources = Collections.emptyList();
-            this.allKeys = Collections.singletonList(this.key);
-            this.customSourceKeys = Collections.emptyList();
+            this.groupKey = "";
+            this.groupTitle = "";
+            this.totalSiblingsInDb = 1;
+            this.detached = false;
             this.title = sysCal.displayName;
+            this.inGroupTitle = sysCal.displayName;
             String acc = TextUtils.isEmpty(sysCal.accountName) ? "手機本機日曆" : sysCal.accountName;
-            this.subtitle = sysCal.synced ? acc : (acc + " · 尚未同步");
+            this.standaloneSubtitle = sysCal.synced ? acc : (acc + " · 尚未同步");
+            this.inGroupSubtitle = this.standaloneSubtitle;
             this.rawColor = sysCal.color;
             this.synced = sysCal.synced;
         }
 
         CalendarRow(
                 Context ctx,
-                String groupKey,
-                List<NotionManager.NotionSource> groupSources,
-                NotionManager.NotionDatabaseMeta meta,
+                NotionManager.NotionSource src,
+                String resolvedGroupTitle,
+                String pureDbTitle,
+                int totalSiblingsInDb,
+                boolean detached,
                 String wsName,
                 int evCount) {
-            this.key = groupKey;
+            this.key = src.sourceKey;
             this.isNotion = true;
             this.sysCal = null;
-            this.notionSources = Collections.unmodifiableList(new ArrayList<>(groupSources));
-            NotionManager.NotionSource primary = groupSources.get(0);
-            this.notionSrc = primary;
+            this.notionSrc = src;
+            this.groupKey = src.databaseGroupKey();
+            this.groupTitle = resolvedGroupTitle;
+            this.totalSiblingsInDb = totalSiblingsInDb;
+            this.detached = detached;
+            this.title = src.fullTitleWithIcon();
 
-            List<String> keys = new ArrayList<>(groupSources.size() + 1);
-            keys.add(groupKey);
-            boolean allCustom = true;
-            List<String> customKeys = new ArrayList<>();
-            for (NotionManager.NotionSource s : groupSources) {
-                if (!keys.contains(s.sourceKey)) {
-                    keys.add(s.sourceKey);
-                }
-                if (s.customAdded) {
-                    customKeys.add(s.sourceKey);
-                } else {
-                    allCustom = false;
+            // Concise inner label when displayed inside its parent Notion Database Group card
+            String concise = src.displayName == null ? "" : src.displayName.trim();
+            if (!TextUtils.isEmpty(pureDbTitle) && concise.startsWith(pureDbTitle)) {
+                String rem = concise.substring(pureDbTitle.length()).trim();
+                if (rem.startsWith("·")) rem = rem.substring(1).trim();
+                if (!rem.isEmpty()) {
+                    concise = rem;
                 }
             }
-            this.allKeys = Collections.unmodifiableList(keys);
-            this.customSourceKeys = allCustom
-                    ? Collections.unmodifiableList(customKeys)
-                    : Collections.emptyList();
-
-            if (meta != null && !TextUtils.isEmpty(meta.title)) {
-                this.title = meta.fullTitleWithIcon();
-            } else {
-                String base = !TextUtils.isEmpty(primary.shortLabel) ? primary.shortLabel : primary.displayName;
-                int parenIdx = base.indexOf(" (");
-                if (parenIdx > 0 && groupSources.size() > 1) {
-                    base = base.substring(0, parenIdx).trim();
-                }
-                if (!TextUtils.isEmpty(primary.iconEmoji) && !base.startsWith(primary.iconEmoji)) {
-                    this.title = primary.iconEmoji + " " + base;
-                } else {
-                    this.title = base;
-                }
+            if (concise.equals(pureDbTitle) && !TextUtils.isEmpty(src.datePropName)) {
+                concise = src.datePropName;
             }
+            this.inGroupTitle = concise.isEmpty() ? this.title : concise;
 
             String ws = TextUtils.isEmpty(wsName) ? "Notion" : ("Notion · " + wsName);
-            if (groupSources.size() > 1) {
-                this.subtitle = ws + " · 合併 " + groupSources.size() + " 個日期檢視 · " + evCount + " 筆";
-            } else {
-                this.subtitle = ws + " · " + evCount + " 筆";
-            }
-            this.rawColor = NotionManager.getSourceColor(ctx, primary);
+            String propInfo = !TextUtils.isEmpty(src.datePropName) ? ("日期：" + src.datePropName) : "Notion 檢視";
+            this.standaloneSubtitle = ws + " · " + propInfo + " · " + evCount + " 筆";
+            this.inGroupSubtitle = propInfo + " · " + evCount + " 筆";
+            this.rawColor = NotionManager.getSourceColor(ctx, src);
             this.synced = true;
-        }
-
-        public boolean isHiddenIn(Set<String> hiddenSet) {
-            if (hiddenSet == null || hiddenSet.isEmpty()) return false;
-            if (hiddenSet.contains(key)) return true;
-            if (isNotion && !notionSources.isEmpty()) {
-                for (NotionManager.NotionSource s : notionSources) {
-                    if (!hiddenSet.contains(s.sourceKey)) {
-                        return false;
-                    }
-                }
-                return true;
-            }
-            return false;
         }
     }
 
     public interface Callbacks {
         boolean isRowChecked(CalendarRow row);
         void onRowCheckedChanged(CalendarRow row, boolean checked);
+        void onGroupCheckedChanged(List<CalendarRow> groupRows, boolean checked);
         void onOrderChanged();
         void onNotionColorClick(CalendarRow row);
+        void onNotionGroupColorClick(String groupKey, String groupTitle, List<CalendarRow> groupRows);
         void onNotionRemoveClick(CalendarRow row);
     }
 
     private ReorderableCalendarList() {
     }
 
-    private static Integer resolveSavedRank(CalendarRow row, Map<String, Integer> rankMap) {
-        Integer direct = rankMap.get(row.key);
-        if (direct != null) return direct;
-        if (row.isNotion && !row.notionSources.isEmpty()) {
-            Integer best = null;
-            for (NotionManager.NotionSource s : row.notionSources) {
-                Integer r = rankMap.get(s.sourceKey);
-                if (r != null && (best == null || r < best)) {
-                    best = r;
-                }
-            }
-            return best;
-        }
-        return null;
-    }
-
     /**
-     * Loads all System/Google calendars + Notion databases (grouped 1-row-per-database)
-     * sorted by the user's saved custom order.
+     * Loads all individual leaf System/Google calendars + individual Notion date views/sources,
+     * sorted by the user's saved custom order (with seamless fallback to v3.8.2 groupKey ranks).
      */
     public static List<CalendarRow> loadOrderedCalendars(Context context) {
         List<CalendarRow> all = new ArrayList<>();
@@ -197,54 +165,67 @@ public final class ReorderableCalendarList {
                     }
                 }
 
-                LinkedHashMap<String, List<NotionManager.NotionSource>> grouped = new LinkedHashMap<>();
+                Map<String, Integer> siblingCounts = new HashMap<>();
                 for (NotionManager.NotionSource src : ws.sources) {
-                    grouped.computeIfAbsent(src.databaseGroupKey(), k -> new ArrayList<>()).add(src);
+                    String gk = src.databaseGroupKey();
+                    siblingCounts.put(gk, siblingCounts.getOrDefault(gk, 0) + 1);
                 }
 
-                for (Map.Entry<String, List<NotionManager.NotionSource>> entry : grouped.entrySet()) {
-                    String groupKey = entry.getKey();
-                    List<NotionManager.NotionSource> groupSources = entry.getValue();
-                    NotionManager.NotionDatabaseMeta meta = metaByGroup.get(groupKey);
-                    int evCount = ws.countEventsForSources(groupSources);
-                    all.add(new CalendarRow(context, groupKey, groupSources, meta, ws.workspaceName, evCount));
+                Set<String> detachedSet = AppPrefs.getDetachedNotionSources(context);
+                for (NotionManager.NotionSource src : ws.sources) {
+                    String gk = src.databaseGroupKey();
+                    int totalSibs = siblingCounts.getOrDefault(gk, 1);
+                    NotionManager.NotionDatabaseMeta meta = metaByGroup.get(gk);
+
+                    String pureTitle;
+                    String groupTitleWithIcon;
+                    if (meta != null && !TextUtils.isEmpty(meta.title)) {
+                        pureTitle = meta.title;
+                        groupTitleWithIcon = meta.fullTitleWithIcon();
+                    } else {
+                        String base = !TextUtils.isEmpty(src.shortLabel) ? src.shortLabel : src.displayName;
+                        int parenIdx = base != null ? base.indexOf(" (") : -1;
+                        if (parenIdx > 0 && totalSibs > 1) {
+                            base = base.substring(0, parenIdx).trim();
+                        }
+                        pureTitle = base == null ? "Notion 資料庫" : base;
+                        groupTitleWithIcon = (!TextUtils.isEmpty(src.iconEmoji) && !pureTitle.startsWith(src.iconEmoji))
+                                ? (src.iconEmoji + " " + pureTitle)
+                                : pureTitle;
+                    }
+
+                    boolean isDetached = totalSibs >= 2 && detachedSet.contains(src.sourceKey);
+                    int evCount = ws.countEventsForSource(src.sourceKey);
+                    all.add(new CalendarRow(
+                            context, src, groupTitleWithIcon, pureTitle,
+                            totalSibs, isDetached, ws.workspaceName, evCount));
                 }
             }
         }
 
         Map<String, Integer> rankMap = AppPrefs.getCalendarOrderRankMap(context);
-        boolean needsNormalizedSave = false;
         if (!rankMap.isEmpty()) {
             List<CalendarRow> copy = new ArrayList<>(all);
-            for (CalendarRow r : all) {
-                if (!rankMap.containsKey(r.key)) {
-                    needsNormalizedSave = true;
-                    break;
-                }
-            }
             all.sort((a, b) -> {
-                Integer ra = resolveSavedRank(a, rankMap);
-                Integer rb = resolveSavedRank(b, rankMap);
+                Integer ra = rankMap.get(a.key);
+                if (ra == null && a.isNotion && !TextUtils.isEmpty(a.groupKey)) {
+                    ra = rankMap.get(a.groupKey);
+                }
+                Integer rb = rankMap.get(b.key);
+                if (rb == null && b.isNotion && !TextUtils.isEmpty(b.groupKey)) {
+                    rb = rankMap.get(b.groupKey);
+                }
                 int ia = ra != null ? ra : (100_000 + copy.indexOf(a));
                 int ib = rb != null ? rb : (100_000 + copy.indexOf(b));
-                return Integer.compare(ia, ib);
+                if (ia != ib) return Integer.compare(ia, ib);
+                return Integer.compare(copy.indexOf(a), copy.indexOf(b));
             });
-        } else if (!all.isEmpty()) {
-            needsNormalizedSave = true;
-        }
-
-        if (!all.isEmpty() && (needsNormalizedSave || rankMap.size() != all.size())) {
-            List<String> keys = new ArrayList<>(all.size());
-            for (CalendarRow r : all) {
-                keys.add(r.key);
-            }
-            AppPrefs.setCalendarOrder(context, keys);
         }
 
         return all;
     }
 
-    /** Populates `container` with compact, long-press / grip-handle draggable calendar rows. */
+    /** Populates `container` with grouped Notion database cards + standalone calendars. */
     public static int populate(
             Activity activity,
             LinearLayout container,
@@ -253,40 +234,175 @@ public final class ReorderableCalendarList {
             Callbacks callbacks) {
 
         container.removeAllViews();
-        List<CalendarRow> rows = loadOrderedCalendars(activity);
-        if (rows.isEmpty()) {
+        container.setClipChildren(false);
+        container.setClipToPadding(false);
+
+        List<CalendarRow> orderedLeaves = loadOrderedCalendars(activity);
+        if (orderedLeaves.isEmpty()) {
             return 0;
         }
 
+        List<TopBlock> blocks = buildTopBlocksFromLeaves(activity, orderedLeaves);
+
+        // Normalize saved leaf order so grouped non-detached siblings stay contiguous in rankMap
+        List<String> normalizedOrder = flattenOrderKeys(blocks);
+        List<String> prevOrder = AppPrefs.getCalendarOrder(activity);
+        if (!normalizedOrder.equals(prevOrder)) {
+            AppPrefs.setCalendarOrder(activity, normalizedOrder);
+        }
+
         DragController controller = new DragController(
-                activity, container, optionalParentScroll, palette, rows, callbacks);
-        controller.buildAndAttachAllRows();
-        return rows.size();
+                activity, container, optionalParentScroll, palette, blocks, callbacks);
+        controller.renderAllBlocksIntoContainer();
+        return orderedLeaves.size();
+    }
+
+    private static List<TopBlock> buildTopBlocksFromLeaves(Context context, List<CalendarRow> leaves) {
+        Set<String> collapsedSet = AppPrefs.getCollapsedNotionGroups(context);
+        List<TopBlock> blocks = new ArrayList<>();
+        Map<String, TopBlock> activeGroups = new HashMap<>();
+
+        for (CalendarRow row : leaves) {
+            if (!row.isNotion || row.totalSiblingsInDb < 2 || row.detached) {
+                blocks.add(TopBlock.single(row));
+            } else {
+                TopBlock grp = activeGroups.get(row.groupKey);
+                if (grp == null) {
+                    grp = TopBlock.group(
+                            row.groupKey,
+                            row.groupTitle,
+                            row.rawColor,
+                            collapsedSet.contains(row.groupKey));
+                    activeGroups.put(row.groupKey, grp);
+                    blocks.add(grp);
+                }
+                grp.members.add(new MemberEntry(row));
+            }
+        }
+        return blocks;
+    }
+
+    private static List<String> flattenOrderKeys(List<TopBlock> blocks) {
+        List<String> keys = new ArrayList<>();
+        for (TopBlock b : blocks) {
+            if (b.isGroup) {
+                for (MemberEntry m : b.members) {
+                    keys.add(m.row.key);
+                }
+            } else if (b.singleRow != null) {
+                keys.add(b.singleRow.key);
+            }
+        }
+        return keys;
+    }
+
+    private static Set<String> collectDetachedKeys(List<TopBlock> blocks) {
+        Set<String> out = new HashSet<>();
+        for (TopBlock b : blocks) {
+            if (!b.isGroup && b.singleRow != null && b.singleRow.isNotion
+                    && b.singleRow.totalSiblingsInDb >= 2 && b.singleRow.detached) {
+                out.add(b.singleRow.key);
+            }
+        }
+        return out;
+    }
+
+    private static final class MemberEntry {
+        final CalendarRow row;
+        View view;
+        TextView titleTv;
+        TextView subTv;
+
+        MemberEntry(CalendarRow row) {
+            this.row = row;
+        }
+    }
+
+    private static final class TopBlock {
+        final boolean isGroup;
+        // Single-row fields
+        final CalendarRow singleRow;
+        View singleView;
+        // Group fields
+        final String groupKey;
+        final String groupTitle;
+        final int groupAccentColor;
+        boolean collapsed;
+        View headerView;
+        TextView headerSubtitleTv;
+        CheckBox headerCheckBox;
+        boolean suppressHeaderCbCallback = false;
+        final List<MemberEntry> members = new ArrayList<>();
+
+        private TopBlock(
+                boolean isGroup,
+                CalendarRow singleRow,
+                String groupKey,
+                String groupTitle,
+                int groupAccentColor,
+                boolean collapsed) {
+            this.isGroup = isGroup;
+            this.singleRow = singleRow;
+            this.groupKey = groupKey;
+            this.groupTitle = groupTitle;
+            this.groupAccentColor = groupAccentColor;
+            this.collapsed = collapsed;
+        }
+
+        static TopBlock single(CalendarRow row) {
+            return new TopBlock(false, row, "", "", row.rawColor, false);
+        }
+
+        static TopBlock singleWithView(CalendarRow row, View existingView) {
+            TopBlock b = new TopBlock(false, row, "", "", row.rawColor, false);
+            b.singleView = existingView;
+            return b;
+        }
+
+        static TopBlock group(String groupKey, String groupTitle, int accentColor, boolean collapsed) {
+            return new TopBlock(true, null, groupKey, groupTitle, accentColor, collapsed);
+        }
+
+        List<CalendarRow> memberRows() {
+            List<CalendarRow> list = new ArrayList<>(members.size());
+            for (MemberEntry m : members) list.add(m.row);
+            return list;
+        }
     }
 
     private static final class DragController {
+        private static final int DRAG_NONE = 0;
+        private static final int DRAG_SINGLE_BLOCK = 1;
+        private static final int DRAG_GROUP_BLOCK = 2;
+        private static final int DRAG_GROUP_MEMBER = 3;
+
         private final Activity activity;
         private final LinearLayout container;
         private final ScrollView parentScroll;
         private final AppTheme.Palette palette;
-        private final List<CalendarRow> rows;
-        private final List<View> itemViews;
+        private final List<TopBlock> topBlocks;
         private final Callbacks callbacks;
         private final Handler handler = new Handler(Looper.getMainLooper());
         private final float touchSlop;
 
-        private View draggingView = null;
-        private int draggingSlot = -1;
+        private int dragKind = DRAG_NONE;
+        private View primaryTouchOwner = null;
+        private final List<View> activeDraggedViews = new ArrayList<>();
+        private int dragBlockIdx = -1;
+        private TopBlock dragGroupBlock = null;
+        private int dragMemberIdx = -1;
+
         private float dragStartRawY = 0f;
         private float lastRawY = 0f;
         private int scrollAccumPx = 0;
         private boolean orderMutated = false;
+        private boolean detachMutated = false;
         private Runnable pendingSettleCommit = null;
 
         private final Runnable autoScrollTick = new Runnable() {
             @Override
             public void run() {
-                if (draggingView == null || parentScroll == null) return;
+                if (dragKind == DRAG_NONE || parentScroll == null) return;
                 int[] loc = new int[2];
                 parentScroll.getLocationOnScreen(loc);
                 float relY = lastRawY - loc[1];
@@ -316,24 +432,60 @@ public final class ReorderableCalendarList {
                 LinearLayout container,
                 ScrollView parentScroll,
                 AppTheme.Palette palette,
-                List<CalendarRow> rows,
+                List<TopBlock> topBlocks,
                 Callbacks callbacks) {
             this.activity = activity;
             this.container = container;
             this.parentScroll = parentScroll;
             this.palette = palette;
-            this.rows = rows;
-            this.itemViews = new ArrayList<>(rows.size());
+            this.topBlocks = topBlocks;
             this.callbacks = callbacks;
             this.touchSlop = ViewConfiguration.get(activity).getScaledTouchSlop();
         }
 
-        void buildAndAttachAllRows() {
-            itemViews.clear();
-            for (int i = 0; i < rows.size(); i++) {
-                View v = buildRowView(rows.get(i));
-                itemViews.add(v);
-                container.addView(v);
+        void renderAllBlocksIntoContainer() {
+            container.removeAllViews();
+            int outerGap = dp(5);
+
+            for (int i = 0; i < topBlocks.size(); i++) {
+                TopBlock block = topBlocks.get(i);
+                if (!block.isGroup) {
+                    View v = buildStandaloneRowView(block);
+                    block.singleView = v;
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    lp.bottomMargin = outerGap;
+                    v.setLayoutParams(lp);
+                    container.addView(v);
+                } else {
+                    if (block.members.isEmpty()) continue;
+                    View hdr = buildGroupHeaderView(block);
+                    block.headerView = hdr;
+                    LinearLayout.LayoutParams hdrLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    hdrLp.bottomMargin = block.collapsed ? outerGap : 0;
+                    hdr.setLayoutParams(hdrLp);
+                    container.addView(hdr);
+
+                    if (!block.collapsed) {
+                        int mCount = block.members.size();
+                        for (int j = 0; j < mCount; j++) {
+                            MemberEntry member = block.members.get(j);
+                            boolean isLast = (j == mCount - 1);
+                            View mv = buildGroupMemberRowView(block, member, isLast);
+                            member.view = mv;
+                            LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                            mLp.bottomMargin = isLast ? outerGap : 0;
+                            mv.setLayoutParams(mLp);
+                            container.addView(mv);
+                        }
+                    } else {
+                        for (MemberEntry member : block.members) {
+                            member.view = null;
+                        }
+                    }
+                }
             }
         }
 
@@ -345,48 +497,32 @@ public final class ReorderableCalendarList {
             }
         }
 
-        private View buildRowView(final CalendarRow row) {
+        // ======================== ROW VIEW BUILDERS ========================
+
+        private View buildStandaloneRowView(final TopBlock block) {
+            final CalendarRow row = block.singleRow;
             final LinearLayout item = new LinearLayout(activity);
             item.setOrientation(LinearLayout.HORIZONTAL);
             item.setGravity(Gravity.CENTER_VERTICAL);
             item.setPadding(dp(6), dp(5), dp(6), dp(5));
             item.setMinimumHeight(dp(44));
-            applyIdleRowBackground(item);
+            applyStandaloneIdleBackground(item);
 
-            LinearLayout.LayoutParams itemLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            itemLp.bottomMargin = dp(3);
-            item.setLayoutParams(itemLp);
-
-            // 1. Grip Handle ("≡") — quick-starts drag!
             GripIconView grip = new GripIconView(activity, palette);
             grip.setContentDescription("長按拖曳更改日曆排序");
             item.addView(grip, new LinearLayout.LayoutParams(dp(28), dp(36)));
 
-            // 2. Color / Monochrome Dot (tappable on Notion databases to pick unified database color)
-            View colorChip = new View(activity);
-            GradientDrawable chipBg = new GradientDrawable();
-            chipBg.setCornerRadius(dp(5));
-            int dispColor = AppTheme.displayEventColor(row.rawColor, palette);
-            chipBg.setColor(dispColor);
-            if (palette.isMonochrome) {
-                chipBg.setStroke(dp(1), palette.divider);
-            }
-            colorChip.setBackground(chipBg);
-            LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(dp(16), dp(16));
-            chipLp.setMarginEnd(dp(8));
-            colorChip.setLayoutParams(chipLp);
+            View colorChip = buildColorChip(row.rawColor);
             if (row.isNotion && callbacks != null) {
                 colorChip.setOnClickListener(v -> callbacks.onNotionColorClick(row));
             }
             item.addView(colorChip);
 
-            // 3. Title + Compact Source Subtitle Column
             LinearLayout textCol = new LinearLayout(activity);
             textCol.setOrientation(LinearLayout.VERTICAL);
             TextView titleTv = new TextView(activity);
             titleTv.setText(row.title);
-            titleTv.setTextSize(14f);
+            titleTv.setTextSize(13.8f);
             titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
             titleTv.setTextColor(palette.textPrimary);
             titleTv.setMaxLines(1);
@@ -394,7 +530,7 @@ public final class ReorderableCalendarList {
             textCol.addView(titleTv);
 
             TextView subTv = new TextView(activity);
-            subTv.setText(row.subtitle);
+            subTv.setText(row.standaloneSubtitle);
             subTv.setTextSize(11f);
             subTv.setTextColor(palette.textSecondary);
             subTv.setMaxLines(1);
@@ -403,40 +539,368 @@ public final class ReorderableCalendarList {
             item.addView(textCol, new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-            // 4. Optional Remove Custom Notion Database/View Button
-            if (row.isNotion && !row.customSourceKeys.isEmpty() && callbacks != null) {
-                TextView delBtn = new TextView(activity);
-                delBtn.setText("✕");
-                delBtn.setTextSize(13.5f);
-                delBtn.setTextColor(palette.textSecondary);
-                delBtn.setPadding(dp(8), dp(4), dp(4), dp(4));
-                delBtn.setOnClickListener(v -> callbacks.onNotionRemoveClick(row));
+            // If this Notion date view was pulled out of a multi-view Notion Database Group, show 1-tap 「↩ 歸組」!
+            if (row.isNotion && row.totalSiblingsInDb >= 2 && row.detached) {
+                TextView regroupBtn = makeMiniActionBadge("↩ 歸組", "放回「" + row.groupTitle + "」群組");
+                regroupBtn.setOnClickListener(v -> handleRegroupClicked(block));
+                item.addView(regroupBtn);
+            }
+
+            if (row.isNotion && row.notionSrc != null && row.notionSrc.customAdded && callbacks != null) {
+                TextView delBtn = makeDeleteButton(() -> callbacks.onNotionRemoveClick(row));
                 item.addView(delBtn);
             }
 
-            // 5. Visibility CheckBox (non-clickable directly so entire row supports both tap & long-press drag!)
-            final CheckBox cb = new CheckBox(activity);
-            cb.setClickable(false);
-            cb.setFocusable(false);
-            boolean checked = callbacks != null && callbacks.isRowChecked(row);
-            cb.setChecked(checked);
-            cb.setButtonTintList(ColorStateList.valueOf(
-                    palette.isMonochrome ? palette.textPrimary : row.rawColor));
-            cb.setOnCheckedChangeListener((btn, isChecked) -> {
-                if (callbacks != null) {
-                    callbacks.onRowCheckedChanged(row, isChecked);
-                }
-            });
+            final CheckBox cb = buildPassiveCheckBox(
+                    callbacks != null && callbacks.isRowChecked(row),
+                    row.rawColor,
+                    isChecked -> {
+                        if (callbacks != null) callbacks.onRowCheckedChanged(row, isChecked);
+                    });
             item.addView(cb);
 
-            attachRowTouchGestures(item, grip, cb);
+            attachTouchHandler(
+                    item,
+                    grip,
+                    () -> cb.setChecked(!cb.isChecked()),
+                    startRawY -> beginSingleBlockDrag(block, startRawY));
             return item;
         }
 
-        private void attachRowTouchGestures(
-                final LinearLayout item,
-                final View grip,
-                final CheckBox cb) {
+        private View buildGroupHeaderView(final TopBlock group) {
+            final LinearLayout hdr = new LinearLayout(activity);
+            hdr.setOrientation(LinearLayout.HORIZONTAL);
+            hdr.setGravity(Gravity.CENTER_VERTICAL);
+            hdr.setPadding(dp(6), dp(6), dp(6), dp(6));
+            hdr.setMinimumHeight(dp(44));
+            applyGroupHeaderBackground(hdr, group.collapsed, false);
+
+            GripIconView grip = new GripIconView(activity, palette);
+            grip.setContentDescription("拖曳整個 Notion 資料庫群組");
+            hdr.addView(grip, new LinearLayout.LayoutParams(dp(28), dp(36)));
+
+            int repColor = !group.members.isEmpty() ? group.members.get(0).row.rawColor : group.groupAccentColor;
+            View colorChip = buildColorChip(repColor);
+            if (callbacks != null) {
+                colorChip.setOnClickListener(v -> callbacks.onNotionGroupColorClick(
+                        group.groupKey, group.groupTitle, group.memberRows()));
+            }
+            hdr.addView(colorChip);
+
+            LinearLayout textCol = new LinearLayout(activity);
+            textCol.setOrientation(LinearLayout.VERTICAL);
+
+            TextView titleTv = new TextView(activity);
+            String titlePrefix = group.groupTitle.startsWith("📁") ? "" : "📁 ";
+            titleTv.setText(titlePrefix + group.groupTitle);
+            titleTv.setTextSize(13.8f);
+            titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            titleTv.setTextColor(palette.textPrimary);
+            titleTv.setMaxLines(1);
+            titleTv.setEllipsize(TextUtils.TruncateAt.END);
+            textCol.addView(titleTv);
+
+            TextView subTv = new TextView(activity);
+            group.headerSubtitleTv = subTv;
+            updateGroupHeaderSubtitle(group);
+            subTv.setTextSize(10.8f);
+            subTv.setTextColor(palette.textSecondary);
+            subTv.setMaxLines(1);
+            subTv.setEllipsize(TextUtils.TruncateAt.END);
+            textCol.addView(subTv);
+            hdr.addView(textCol, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView foldBtn = makeMiniActionBadge(
+                    group.collapsed ? "▸ 展開" : "▾ 收合",
+                    group.collapsed ? "展開群組內檢視" : "收合群組內檢視");
+            foldBtn.setOnClickListener(v -> toggleGroupCollapsed(group));
+            hdr.addView(foldBtn);
+
+            boolean anyChecked = isAnyMemberChecked(group);
+            final CheckBox masterCb = new CheckBox(activity);
+            group.headerCheckBox = masterCb;
+            masterCb.setChecked(anyChecked);
+            masterCb.setButtonTintList(ColorStateList.valueOf(
+                    palette.isMonochrome ? palette.textPrimary : repColor));
+            masterCb.setOnCheckedChangeListener((btn, isChecked) -> {
+                if (group.suppressHeaderCbCallback) return;
+                if (callbacks != null) {
+                    callbacks.onGroupCheckedChanged(group.memberRows(), isChecked);
+                }
+                renderAllBlocksIntoContainer();
+            });
+            hdr.addView(masterCb);
+
+            // Tap on group title/body toggles expand/collapse; grip or long-press drags the WHOLE group!
+            attachTouchHandler(
+                    hdr,
+                    grip,
+                    () -> toggleGroupCollapsed(group),
+                    startRawY -> beginGroupBlockDrag(group, startRawY));
+            return hdr;
+        }
+
+        private View buildGroupMemberRowView(
+                final TopBlock group,
+                final MemberEntry member,
+                final boolean isLastMember) {
+            final CalendarRow row = member.row;
+            final LinearLayout item = new LinearLayout(activity);
+            item.setOrientation(LinearLayout.HORIZONTAL);
+            item.setGravity(Gravity.CENTER_VERTICAL);
+            item.setPadding(dp(14), dp(4), dp(6), dp(4));
+            item.setMinimumHeight(dp(42));
+            applyGroupMemberIdleBackground(item, isLastMember);
+
+            // Subtle vertical tree connector bar showing group membership
+            View branchBar = new View(activity);
+            int barColor = palette.isMonochrome
+                    ? palette.divider
+                    : Color.argb(130, Color.red(row.rawColor), Color.green(row.rawColor), Color.blue(row.rawColor));
+            branchBar.setBackgroundColor(barColor);
+            LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(dp(2), dp(26));
+            barLp.setMarginEnd(dp(4));
+            item.addView(branchBar, barLp);
+
+            GripIconView grip = new GripIconView(activity, palette);
+            grip.setContentDescription("組內拖曳排序，或拖出群組外獨立排列");
+            item.addView(grip, new LinearLayout.LayoutParams(dp(26), dp(34)));
+
+            View colorChip = buildColorChip(row.rawColor);
+            if (callbacks != null) {
+                colorChip.setOnClickListener(v -> callbacks.onNotionColorClick(row));
+            }
+            item.addView(colorChip);
+
+            LinearLayout textCol = new LinearLayout(activity);
+            textCol.setOrientation(LinearLayout.VERTICAL);
+
+            TextView titleTv = new TextView(activity);
+            member.titleTv = titleTv;
+            titleTv.setText(row.inGroupTitle);
+            titleTv.setTextSize(13.3f);
+            titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            titleTv.setTextColor(palette.textPrimary);
+            titleTv.setMaxLines(1);
+            titleTv.setEllipsize(TextUtils.TruncateAt.END);
+            textCol.addView(titleTv);
+
+            TextView subTv = new TextView(activity);
+            member.subTv = subTv;
+            subTv.setText(row.inGroupSubtitle);
+            subTv.setTextSize(10.8f);
+            subTv.setTextColor(palette.textSecondary);
+            subTv.setMaxLines(1);
+            subTv.setEllipsize(TextUtils.TruncateAt.END);
+            textCol.addView(subTv);
+            item.addView(textCol, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            // 1-tap detach button ("↗ 獨立") in addition to continuous drag-out-of-group!
+            TextView detachBtn = makeMiniActionBadge("↗ 獨立", "移出群組獨立排序");
+            detachBtn.setOnClickListener(v -> handleDetachClicked(group, member));
+            item.addView(detachBtn);
+
+            if (row.notionSrc != null && row.notionSrc.customAdded && callbacks != null) {
+                TextView delBtn = makeDeleteButton(() -> callbacks.onNotionRemoveClick(row));
+                item.addView(delBtn);
+            }
+
+            final CheckBox cb = buildPassiveCheckBox(
+                    callbacks != null && callbacks.isRowChecked(row),
+                    row.rawColor,
+                    isChecked -> {
+                        if (callbacks != null) {
+                            callbacks.onRowCheckedChanged(row, isChecked);
+                        }
+                        syncGroupHeaderMasterCheckbox(group);
+                    });
+            item.addView(cb);
+
+            attachTouchHandler(
+                    item,
+                    grip,
+                    () -> cb.setChecked(!cb.isChecked()),
+                    startRawY -> beginGroupMemberDrag(group, member, startRawY));
+            return item;
+        }
+
+        private View buildColorChip(int rawColor) {
+            View colorChip = new View(activity);
+            GradientDrawable chipBg = new GradientDrawable();
+            chipBg.setCornerRadius(dp(5));
+            int dispColor = AppTheme.displayEventColor(rawColor, palette);
+            chipBg.setColor(dispColor);
+            if (palette.isMonochrome) {
+                chipBg.setStroke(dp(1), palette.divider);
+            }
+            colorChip.setBackground(chipBg);
+            LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(dp(15), dp(15));
+            chipLp.setMarginEnd(dp(8));
+            colorChip.setLayoutParams(chipLp);
+            return colorChip;
+        }
+
+        private TextView makeMiniActionBadge(String text, String contentDesc) {
+            TextView tv = new TextView(activity);
+            tv.setText(text);
+            tv.setContentDescription(contentDesc);
+            tv.setTextSize(10.5f);
+            tv.setTypeface(Typeface.DEFAULT_BOLD);
+            tv.setTextColor(palette.textSecondary);
+            tv.setPadding(dp(7), dp(4), dp(7), dp(4));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(dp(8));
+            bg.setColor(palette.chipBg);
+            bg.setStroke(Math.max(1, dp(1)), palette.divider);
+            tv.setBackground(bg);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.setMarginStart(dp(4));
+            lp.setMarginEnd(dp(2));
+            tv.setLayoutParams(lp);
+            return tv;
+        }
+
+        private TextView makeDeleteButton(Runnable onClick) {
+            TextView delBtn = new TextView(activity);
+            delBtn.setText("✕");
+            delBtn.setTextSize(13f);
+            delBtn.setTextColor(palette.textSecondary);
+            delBtn.setPadding(dp(6), dp(4), dp(4), dp(4));
+            delBtn.setOnClickListener(v -> onClick.run());
+            return delBtn;
+        }
+
+        private interface CheckedAction {
+            void onChanged(boolean checked);
+        }
+
+        private CheckBox buildPassiveCheckBox(boolean checked, int rawColor, CheckedAction onChanged) {
+            CheckBox cb = new CheckBox(activity);
+            cb.setClickable(false);
+            cb.setFocusable(false);
+            cb.setChecked(checked);
+            cb.setButtonTintList(ColorStateList.valueOf(
+                    palette.isMonochrome ? palette.textPrimary : rawColor));
+            cb.setOnCheckedChangeListener((btn, isChecked) -> onChanged.onChanged(isChecked));
+            return cb;
+        }
+
+        private boolean isAnyMemberChecked(TopBlock group) {
+            if (callbacks == null) return true;
+            for (MemberEntry m : group.members) {
+                if (callbacks.isRowChecked(m.row)) return true;
+            }
+            return false;
+        }
+
+        private void syncGroupHeaderMasterCheckbox(TopBlock group) {
+            if (group.headerCheckBox == null) return;
+            boolean any = isAnyMemberChecked(group);
+            if (group.headerCheckBox.isChecked() != any) {
+                group.suppressHeaderCbCallback = true;
+                group.headerCheckBox.setChecked(any);
+                group.suppressHeaderCbCallback = false;
+            }
+        }
+
+        private void updateGroupHeaderSubtitle(TopBlock group) {
+            if (group.headerSubtitleTv == null) return;
+            int cnt = group.members.size();
+            String state = group.collapsed ? "已收合 · 點此展開" : "組內可排序 · 拖出或點「↗獨立」可單獨排";
+            group.headerSubtitleTv.setText("Notion 群組（" + cnt + " 個檢視）· " + state);
+        }
+
+        // ======================== 1-TAP GROUP ACTIONS ========================
+
+        private void toggleGroupCollapsed(TopBlock group) {
+            flushPendingSettleIfNeeded();
+            group.collapsed = !group.collapsed;
+            AppPrefs.setNotionGroupCollapsed(activity, group.groupKey, group.collapsed);
+            renderAllBlocksIntoContainer();
+        }
+
+        private void handleDetachClicked(TopBlock group, MemberEntry member) {
+            flushPendingSettleIfNeeded();
+            int gIdx = topBlocks.indexOf(group);
+            if (gIdx < 0) return;
+
+            group.members.remove(member);
+            member.row.detached = true;
+
+            // Place the newly detached Notion view immediately above its group
+            topBlocks.add(gIdx, TopBlock.single(member.row));
+            if (group.members.isEmpty()) {
+                topBlocks.remove(group);
+            }
+
+            persistModelAndNotify();
+            renderAllBlocksIntoContainer();
+            Toast.makeText(activity,
+                    "↗ 已將「" + member.row.title + "」拉出群組，可自由與其他日曆混排",
+                    Toast.LENGTH_SHORT).show();
+        }
+
+        private void handleRegroupClicked(TopBlock standaloneBlock) {
+            flushPendingSettleIfNeeded();
+            CalendarRow row = standaloneBlock.singleRow;
+            if (row == null || !row.isNotion) return;
+
+            int sIdx = topBlocks.indexOf(standaloneBlock);
+            if (sIdx < 0) return;
+
+            row.detached = false;
+
+            // Find existing NotionGroupItem for this database, or recreate it right here!
+            TopBlock targetGroup = null;
+            for (TopBlock b : topBlocks) {
+                if (b.isGroup && row.groupKey.equals(b.groupKey)) {
+                    targetGroup = b;
+                    break;
+                }
+            }
+
+            if (targetGroup != null) {
+                topBlocks.remove(sIdx);
+                targetGroup.collapsed = false;
+                AppPrefs.setNotionGroupCollapsed(activity, targetGroup.groupKey, false);
+                targetGroup.members.add(new MemberEntry(row));
+            } else {
+                TopBlock recreated = TopBlock.group(row.groupKey, row.groupTitle, row.rawColor, false);
+                AppPrefs.setNotionGroupCollapsed(activity, row.groupKey, false);
+                recreated.members.add(new MemberEntry(row));
+                topBlocks.set(sIdx, recreated);
+            }
+
+            persistModelAndNotify();
+            renderAllBlocksIntoContainer();
+            Toast.makeText(activity,
+                    "↩ 已將「" + row.inGroupTitle + "」歸回「" + row.groupTitle + "」群組",
+                    Toast.LENGTH_SHORT).show();
+        }
+
+        private void persistModelAndNotify() {
+            AppPrefs.setCalendarOrder(activity, flattenOrderKeys(topBlocks));
+            AppPrefs.setDetachedNotionSources(activity, collectDetachedKeys(topBlocks));
+            CalendarWidgetProvider.updateAll(activity);
+            if (callbacks != null) {
+                callbacks.onOrderChanged();
+            }
+        }
+
+        // ======================== ZERO-CRASH TRANSLATION DRAG ENGINE ========================
+
+        private interface DragStarter {
+            void start(float startRawY);
+        }
+
+        private void attachTouchHandler(
+                final View rowView,
+                final View gripView,
+                final Runnable onQuickTap,
+                final DragStarter dragStarter) {
 
             final float[] downX = new float[1];
             final float[] downY = new float[1];
@@ -447,15 +911,15 @@ public final class ReorderableCalendarList {
             final Runnable triggerDrag = () -> {
                 if (!pendingLongPress[0]) return;
                 pendingLongPress[0] = false;
-                beginDrag(item, downRawY[0]);
+                dragStarter.start(downRawY[0]);
             };
 
-            item.setOnTouchListener((v, ev) -> {
+            rowView.setOnTouchListener((v, ev) -> {
                 int action = ev.getActionMasked();
-                if (draggingView != null && draggingView != item) {
+                if (dragKind != DRAG_NONE && primaryTouchOwner != rowView) {
                     return false;
                 }
-                if (draggingView == item) {
+                if (dragKind != DRAG_NONE && primaryTouchOwner == rowView) {
                     switch (action) {
                         case MotionEvent.ACTION_MOVE:
                             lastRawY = ev.getRawY();
@@ -479,11 +943,11 @@ public final class ReorderableCalendarList {
                         downY[0] = ev.getY();
                         downRawY[0] = ev.getRawY();
                         lastRawY = downRawY[0];
-                        touchedOnGrip[0] = ev.getX() <= grip.getRight() + dp(10);
+                        touchedOnGrip[0] = ev.getX() <= gripView.getRight() + dp(10);
                         pendingLongPress[0] = true;
                         if (touchedOnGrip[0]) {
                             requestParentsDisallowIntercept(true);
-                            handler.postDelayed(triggerDrag, 75L);
+                            handler.postDelayed(triggerDrag, 70L);
                         } else {
                             handler.postDelayed(triggerDrag, 300L);
                         }
@@ -495,7 +959,7 @@ public final class ReorderableCalendarList {
                         if (touchedOnGrip[0] && dy > dp(3) && pendingLongPress[0]) {
                             handler.removeCallbacks(triggerDrag);
                             pendingLongPress[0] = false;
-                            beginDrag(item, ev.getRawY());
+                            dragStarter.start(ev.getRawY());
                             return true;
                         }
                         if (dx > touchSlop || dy > touchSlop) {
@@ -509,8 +973,8 @@ public final class ReorderableCalendarList {
                         pendingLongPress[0] = false;
                         handler.removeCallbacks(triggerDrag);
                         requestParentsDisallowIntercept(false);
-                        if (wasTap && !touchedOnGrip[0]) {
-                            cb.setChecked(!cb.isChecked());
+                        if (wasTap && !touchedOnGrip[0] && onQuickTap != null) {
+                            onQuickTap.run();
                         }
                         return true;
                     }
@@ -525,79 +989,205 @@ public final class ReorderableCalendarList {
             });
         }
 
-        private void beginDrag(View item, float startRawY) {
+        private void beginSingleBlockDrag(TopBlock block, float startRawY) {
             flushPendingSettleIfNeeded();
-            int idx = itemViews.indexOf(item);
-            if (idx < 0) return;
+            int idx = topBlocks.indexOf(block);
+            if (idx < 0 || block.singleView == null) return;
 
-            draggingView = item;
-            draggingSlot = idx;
+            dragKind = DRAG_SINGLE_BLOCK;
+            primaryTouchOwner = block.singleView;
+            activeDraggedViews.clear();
+            activeDraggedViews.add(block.singleView);
+            dragBlockIdx = idx;
+            dragGroupBlock = null;
+            dragMemberIdx = -1;
+            initCommonDragState(startRawY);
+
+            applyDraggingStandaloneBackground(block.singleView);
+            liftView(block.singleView, 1.02f);
+        }
+
+        private void beginGroupBlockDrag(TopBlock group, float startRawY) {
+            flushPendingSettleIfNeeded();
+            int idx = topBlocks.indexOf(group);
+            if (idx < 0 || group.headerView == null) return;
+
+            dragKind = DRAG_GROUP_BLOCK;
+            primaryTouchOwner = group.headerView;
+            activeDraggedViews.clear();
+            activeDraggedViews.add(group.headerView);
+            if (!group.collapsed) {
+                for (MemberEntry m : group.members) {
+                    if (m.view != null) activeDraggedViews.add(m.view);
+                }
+            }
+            dragBlockIdx = idx;
+            dragGroupBlock = group;
+            dragMemberIdx = -1;
+            initCommonDragState(startRawY);
+
+            applyGroupHeaderBackground(group.headerView, group.collapsed, true);
+            for (View gv : activeDraggedViews) {
+                liftView(gv, 1.01f);
+            }
+        }
+
+        private void beginGroupMemberDrag(TopBlock group, MemberEntry member, float startRawY) {
+            flushPendingSettleIfNeeded();
+            int mIdx = group.members.indexOf(member);
+            if (mIdx < 0 || member.view == null) return;
+
+            dragKind = DRAG_GROUP_MEMBER;
+            primaryTouchOwner = member.view;
+            activeDraggedViews.clear();
+            activeDraggedViews.add(member.view);
+            dragBlockIdx = topBlocks.indexOf(group);
+            dragGroupBlock = group;
+            dragMemberIdx = mIdx;
+            initCommonDragState(startRawY);
+
+            applyDraggingStandaloneBackground(member.view);
+            liftView(member.view, 1.02f);
+        }
+
+        private void initCommonDragState(float startRawY) {
             dragStartRawY = startRawY;
             lastRawY = startRawY;
             scrollAccumPx = 0;
             orderMutated = false;
-
+            detachMutated = false;
             requestParentsDisallowIntercept(true);
-            item.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-            applyDraggingRowBackground(item);
-            item.setTranslationZ(dp(14));
-            item.setElevation(dp(8));
-            item.setScaleX(1.02f);
-            item.setScaleY(1.02f);
+            if (primaryTouchOwner != null) {
+                primaryTouchOwner.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            }
         }
 
-        private int[] computeSlotTops() {
-            int n = itemViews.size();
-            int[] tops = new int[n];
-            int y = container.getPaddingTop();
-            int gap = dp(3);
-            for (int i = 0; i < n; i++) {
-                tops[i] = y;
-                y += itemViews.get(i).getHeight() + gap;
+        private void liftView(View v, float scale) {
+            v.setTranslationZ(dp(14));
+            v.setElevation(dp(8));
+            v.setScaleX(scale);
+            v.setScaleY(scale);
+        }
+
+        private int computeBlockVisualHeight(TopBlock block) {
+            if (!block.isGroup) {
+                return block.singleView != null ? block.singleView.getHeight() : 0;
             }
-            return tops;
+            if (block.members.isEmpty() || block.headerView == null) return 0;
+            int h = block.headerView.getHeight();
+            if (!block.collapsed) {
+                for (MemberEntry m : block.members) {
+                    if (m.view != null) h += m.view.getHeight();
+                }
+            }
+            return h;
+        }
+
+        private Map<View, Integer> computeLayoutTargets(int[] outBlockTops, int[] outBlockHeights) {
+            Map<View, Integer> targets = new IdentityHashMap<>();
+            int y = container.getPaddingTop();
+            int outerGap = dp(5);
+
+            for (int i = 0; i < topBlocks.size(); i++) {
+                TopBlock b = topBlocks.get(i);
+                if (outBlockTops != null && i < outBlockTops.length) {
+                    outBlockTops[i] = y;
+                }
+                int bHeight = 0;
+                if (!b.isGroup) {
+                    if (b.singleView != null) {
+                        targets.put(b.singleView, y);
+                        bHeight = b.singleView.getHeight();
+                        y += bHeight + outerGap;
+                    }
+                } else if (!b.members.isEmpty() && b.headerView != null) {
+                    targets.put(b.headerView, y);
+                    int hdrH = b.headerView.getHeight();
+                    y += hdrH;
+                    bHeight += hdrH;
+                    if (!b.collapsed) {
+                        for (MemberEntry m : b.members) {
+                            if (m.view != null) {
+                                targets.put(m.view, y);
+                                int mh = m.view.getHeight();
+                                y += mh;
+                                bHeight += mh;
+                            }
+                        }
+                    }
+                    y += outerGap;
+                }
+                if (outBlockHeights != null && i < outBlockHeights.length) {
+                    outBlockHeights[i] = bHeight;
+                }
+            }
+            return targets;
+        }
+
+        private void animateAllNonDraggedViews(Map<View, Integer> targets) {
+            for (Map.Entry<View, Integer> e : targets.entrySet()) {
+                View v = e.getKey();
+                if (activeDraggedViews.contains(v)) continue;
+                float targetTransY = e.getValue() - v.getTop();
+                v.animate()
+                        .translationY(targetTransY)
+                        .setDuration(140L)
+                        .start();
+            }
         }
 
         private void updateDragPosition(float currentRawY) {
-            final View dragged = draggingView;
-            if (dragged == null || draggingSlot < 0 || draggingSlot >= itemViews.size()) return;
-
+            if (dragKind == DRAG_NONE || primaryTouchOwner == null) return;
             float rawDelta = (currentRawY - dragStartRawY) + scrollAccumPx;
-            float minTop = container.getPaddingTop() - dp(8);
+
+            if (dragKind == DRAG_GROUP_MEMBER) {
+                updateGroupMemberDrag(rawDelta);
+                return;
+            }
+
+            // DRAG_SINGLE_BLOCK or DRAG_GROUP_BLOCK
+            if (dragBlockIdx < 0 || dragBlockIdx >= topBlocks.size()) return;
+            TopBlock draggedBlock = topBlocks.get(dragBlockIdx);
+            View leadView = activeDraggedViews.get(0);
+            int totalH = Math.max(leadView.getHeight(), computeBlockVisualHeight(draggedBlock));
+
+            float minTop = container.getPaddingTop() - dp(10);
             float maxTop = Math.max(
                     minTop,
-                    container.getHeight() - container.getPaddingBottom() - dragged.getHeight() + dp(8));
-            float visualTop = Math.max(minTop, Math.min(maxTop, dragged.getTop() + rawDelta));
-            dragged.setTranslationY(visualTop - dragged.getTop());
+                    container.getHeight() - container.getPaddingBottom() - totalH + dp(16));
+            float visualTop = Math.max(minTop, Math.min(maxTop, leadView.getTop() + rawDelta));
+            float appliedDelta = visualTop - leadView.getTop();
+            for (View gv : activeDraggedViews) {
+                gv.setTranslationY(appliedDelta);
+            }
 
-            if (itemViews.size() <= 1) return;
+            if (topBlocks.size() <= 1) return;
 
-            float draggedCenterY = visualTop + dragged.getHeight() * 0.5f;
-            int[] slotTops = computeSlotTops();
+            float draggedCenterY = visualTop + totalH * 0.5f;
+            int n = topBlocks.size();
+            int[] blockTops = new int[n];
+            int[] blockHeights = new int[n];
+            Map<View, Integer> targets = computeLayoutTargets(blockTops, blockHeights);
             boolean swapped = false;
 
-            while (draggingSlot > 0) {
-                View prev = itemViews.get(draggingSlot - 1);
-                float prevMid = slotTops[draggingSlot - 1] + prev.getHeight() * 0.5f;
+            while (dragBlockIdx > 0) {
+                float prevMid = blockTops[dragBlockIdx - 1] + blockHeights[dragBlockIdx - 1] * 0.5f;
                 if (draggedCenterY < prevMid) {
-                    Collections.swap(rows, draggingSlot, draggingSlot - 1);
-                    Collections.swap(itemViews, draggingSlot, draggingSlot - 1);
-                    draggingSlot--;
-                    slotTops = computeSlotTops();
+                    Collections.swap(topBlocks, dragBlockIdx, dragBlockIdx - 1);
+                    dragBlockIdx--;
+                    targets = computeLayoutTargets(blockTops, blockHeights);
                     swapped = true;
                 } else {
                     break;
                 }
             }
 
-            while (!swapped && draggingSlot < itemViews.size() - 1) {
-                View next = itemViews.get(draggingSlot + 1);
-                float nextMid = slotTops[draggingSlot + 1] + next.getHeight() * 0.5f;
+            while (!swapped && dragBlockIdx < topBlocks.size() - 1) {
+                float nextMid = blockTops[dragBlockIdx + 1] + blockHeights[dragBlockIdx + 1] * 0.5f;
                 if (draggedCenterY > nextMid) {
-                    Collections.swap(rows, draggingSlot, draggingSlot + 1);
-                    Collections.swap(itemViews, draggingSlot, draggingSlot + 1);
-                    draggingSlot++;
-                    slotTops = computeSlotTops();
+                    Collections.swap(topBlocks, dragBlockIdx, dragBlockIdx + 1);
+                    dragBlockIdx++;
+                    targets = computeLayoutTargets(blockTops, blockHeights);
                     swapped = true;
                 } else {
                     break;
@@ -606,80 +1196,197 @@ public final class ReorderableCalendarList {
 
             if (swapped) {
                 orderMutated = true;
-                dragged.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-                for (int i = 0; i < itemViews.size(); i++) {
-                    View other = itemViews.get(i);
-                    if (other == dragged) continue;
-                    float targetTransY = slotTops[i] - other.getTop();
-                    other.animate()
-                            .translationY(targetTransY)
-                            .setDuration(140L)
-                            .start();
+                primaryTouchOwner.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                animateAllNonDraggedViews(targets);
+            }
+        }
+
+        private void updateGroupMemberDrag(float rawDelta) {
+            if (dragGroupBlock == null || dragMemberIdx < 0
+                    || dragMemberIdx >= dragGroupBlock.members.size()) {
+                return;
+            }
+            MemberEntry member = dragGroupBlock.members.get(dragMemberIdx);
+            View dragged = member.view;
+            if (dragged == null) return;
+
+            float minTop = container.getPaddingTop() - dp(18);
+            float maxTop = Math.max(
+                    minTop,
+                    container.getHeight() - container.getPaddingBottom() - dragged.getHeight() + dp(28));
+            float visualTop = Math.max(minTop, Math.min(maxTop, dragged.getTop() + rawDelta));
+            dragged.setTranslationY(visualTop - dragged.getTop());
+
+            int n = topBlocks.size();
+            int[] blockTops = new int[n];
+            int[] blockHeights = new int[n];
+            Map<View, Integer> targets = computeLayoutTargets(blockTops, blockHeights);
+
+            Integer grpHdrTopObj = targets.get(dragGroupBlock.headerView);
+            int grpHdrTop = grpHdrTopObj != null ? grpHdrTopObj : dragGroupBlock.headerView.getTop();
+            int grpBottom = grpHdrTop + computeBlockVisualHeight(dragGroupBlock);
+
+            // Check if user dragged this Notion date view OUT above or below its parent group!
+            boolean escapeAbove = visualTop <= grpHdrTop - dp(2);
+            boolean escapeBelow = (visualTop + dragged.getHeight()) >= (grpBottom + dp(14));
+
+            if (escapeAbove || escapeBelow) {
+                int gIdx = topBlocks.indexOf(dragGroupBlock);
+                if (gIdx >= 0) {
+                    dragGroupBlock.members.remove(dragMemberIdx);
+                    member.row.detached = true;
+                    if (member.titleTv != null) {
+                        member.titleTv.setText(member.row.title);
+                    }
+                    if (member.subTv != null) {
+                        member.subTv.setText(member.row.standaloneSubtitle);
+                    }
+
+                    TopBlock newStandalone = TopBlock.singleWithView(member.row, dragged);
+                    int insertIdx = escapeAbove ? gIdx : (gIdx + 1);
+                    topBlocks.add(insertIdx, newStandalone);
+
+                    if (dragGroupBlock.members.isEmpty()) {
+                        if (dragGroupBlock.headerView != null) {
+                            dragGroupBlock.headerView.animate().alpha(0f).setDuration(100L).start();
+                        }
+                        int emptyIdx = topBlocks.indexOf(dragGroupBlock);
+                        if (emptyIdx >= 0) {
+                            topBlocks.remove(emptyIdx);
+                        }
+                    } else {
+                        updateGroupHeaderSubtitle(dragGroupBlock);
+                    }
+
+                    dragKind = DRAG_SINGLE_BLOCK;
+                    dragBlockIdx = topBlocks.indexOf(newStandalone);
+                    dragGroupBlock = null;
+                    dragMemberIdx = -1;
+                    orderMutated = true;
+                    detachMutated = true;
+
+                    dragged.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                    Map<View, Integer> updatedTargets = computeLayoutTargets(null, null);
+                    animateAllNonDraggedViews(updatedTargets);
+                    return;
                 }
+            }
+
+            // Otherwise, reorder smoothly INSIDE the Notion Database Group!
+            float draggedCenterY = visualTop + dragged.getHeight() * 0.5f;
+            boolean swappedInGroup = false;
+
+            while (dragMemberIdx > 0) {
+                MemberEntry prev = dragGroupBlock.members.get(dragMemberIdx - 1);
+                Integer prevTop = targets.get(prev.view);
+                if (prevTop == null) break;
+                float prevMid = prevTop + prev.view.getHeight() * 0.5f;
+                if (draggedCenterY < prevMid) {
+                    Collections.swap(dragGroupBlock.members, dragMemberIdx, dragMemberIdx - 1);
+                    dragMemberIdx--;
+                    targets = computeLayoutTargets(blockTops, blockHeights);
+                    swappedInGroup = true;
+                } else {
+                    break;
+                }
+            }
+
+            while (!swappedInGroup && dragMemberIdx < dragGroupBlock.members.size() - 1) {
+                MemberEntry next = dragGroupBlock.members.get(dragMemberIdx + 1);
+                Integer nextTop = targets.get(next.view);
+                if (nextTop == null) break;
+                float nextMid = nextTop + next.view.getHeight() * 0.5f;
+                if (draggedCenterY > nextMid) {
+                    Collections.swap(dragGroupBlock.members, dragMemberIdx, dragMemberIdx + 1);
+                    dragMemberIdx++;
+                    targets = computeLayoutTargets(blockTops, blockHeights);
+                    swappedInGroup = true;
+                } else {
+                    break;
+                }
+            }
+
+            if (swappedInGroup) {
+                orderMutated = true;
+                dragged.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                animateAllNonDraggedViews(targets);
             }
         }
 
         private void endDrag() {
             handler.removeCallbacks(autoScrollTick);
-            final View released = draggingView;
-            final int finalSlot = draggingSlot;
-            if (released == null) {
+            if (dragKind == DRAG_NONE) {
                 requestParentsDisallowIntercept(false);
                 return;
             }
-            draggingView = null;
-            draggingSlot = -1;
+
+            final List<View> releasedViews = new ArrayList<>(activeDraggedViews);
+            final boolean didMutate = orderMutated || detachMutated;
+            final boolean didDetach = detachMutated;
+
+            dragKind = DRAG_NONE;
+            primaryTouchOwner = null;
+            activeDraggedViews.clear();
+            dragBlockIdx = -1;
+            dragGroupBlock = null;
+            dragMemberIdx = -1;
+            orderMutated = false;
+            detachMutated = false;
             requestParentsDisallowIntercept(false);
 
-            final boolean didMutate = orderMutated;
-            orderMutated = false;
-
             if (didMutate) {
-                List<String> newOrder = new ArrayList<>(rows.size());
-                for (CalendarRow r : rows) {
-                    newOrder.add(r.key);
-                }
-                AppPrefs.setCalendarOrder(activity, newOrder);
-                CalendarWidgetProvider.updateAll(activity);
-                if (callbacks != null) {
-                    callbacks.onOrderChanged();
+                persistModelAndNotify();
+                if (didDetach) {
+                    Toast.makeText(activity,
+                            "↗ 已單獨拉出群組並更新排序（可隨時點「↩ 歸組」放回）",
+                            Toast.LENGTH_SHORT).show();
                 }
             }
 
-            int[] slotTops = computeSlotTops();
-            float settleTransY = (finalSlot >= 0 && finalSlot < slotTops.length)
-                    ? (slotTops[finalSlot] - released.getTop())
-                    : 0f;
+            Map<View, Integer> targets = computeLayoutTargets(null, null);
 
             pendingSettleCommit = () -> {
                 pendingSettleCommit = null;
-                for (View v : itemViews) {
-                    v.animate().cancel();
-                    v.setTranslationY(0f);
-                    v.setScaleX(1f);
-                    v.setScaleY(1f);
-                    v.setElevation(0f);
-                    v.setTranslationZ(0f);
+                if (!container.isAttachedToWindow()) return;
+                for (int i = 0; i < container.getChildCount(); i++) {
+                    View c = container.getChildAt(i);
+                    c.animate().cancel();
+                    c.setTranslationY(0f);
+                    c.setScaleX(1f);
+                    c.setScaleY(1f);
+                    c.setElevation(0f);
+                    c.setTranslationZ(0f);
+                    c.setAlpha(1f);
                 }
-                applyIdleRowBackground(released);
-                if (didMutate && container.isAttachedToWindow()) {
-                    container.removeAllViews();
-                    for (View v : itemViews) {
-                        if (v.getParent() instanceof ViewGroup) {
-                            ((ViewGroup) v.getParent()).removeView(v);
-                        }
-                        container.addView(v);
-                    }
-                }
+                renderAllBlocksIntoContainer();
             };
 
-            released.animate()
-                    .translationY(settleTransY)
-                    .scaleX(1f)
-                    .scaleY(1f)
-                    .setDuration(120L)
-                    .withEndAction(() -> handler.post(pendingSettleCommit))
-                    .start();
+            if (releasedViews.isEmpty()) {
+                handler.post(pendingSettleCommit);
+                return;
+            }
+
+            for (int i = 0; i < releasedViews.size(); i++) {
+                View rv = releasedViews.get(i);
+                Integer targetY = targets.get(rv);
+                float settleTransY = (targetY != null) ? (targetY - rv.getTop()) : 0f;
+                if (i == 0) {
+                    rv.animate()
+                            .translationY(settleTransY)
+                            .scaleX(1f)
+                            .scaleY(1f)
+                            .setDuration(120L)
+                            .withEndAction(() -> handler.post(pendingSettleCommit))
+                            .start();
+                } else {
+                    rv.animate()
+                            .translationY(settleTransY)
+                            .scaleX(1f)
+                            .scaleY(1f)
+                            .setDuration(120L)
+                            .start();
+                }
+            }
         }
 
         private void requestParentsDisallowIntercept(boolean disallow) {
@@ -690,7 +1397,9 @@ public final class ReorderableCalendarList {
             }
         }
 
-        private void applyIdleRowBackground(View v) {
+        // ======================== VISUAL CARD STYLING ========================
+
+        private void applyStandaloneIdleBackground(View v) {
             GradientDrawable bg = new GradientDrawable();
             bg.setCornerRadius(dp(10));
             bg.setColor(palette.bgCell);
@@ -698,11 +1407,38 @@ public final class ReorderableCalendarList {
             v.setBackground(bg);
         }
 
-        private void applyDraggingRowBackground(View v) {
+        private void applyDraggingStandaloneBackground(View v) {
             GradientDrawable bg = new GradientDrawable();
             bg.setCornerRadius(dp(10));
             bg.setColor(palette.cardElevated);
             bg.setStroke(dp(2), palette.selectedStroke);
+            v.setBackground(bg);
+        }
+
+        private void applyGroupHeaderBackground(View v, boolean collapsed, boolean dragging) {
+            GradientDrawable bg = new GradientDrawable();
+            float r = dp(11);
+            if (collapsed) {
+                bg.setCornerRadius(r);
+            } else {
+                bg.setCornerRadii(new float[]{r, r, r, r, 0f, 0f, 0f, 0f});
+            }
+            bg.setColor(dragging ? palette.cardElevated : palette.chipBg);
+            bg.setStroke(dragging ? dp(2) : Math.max(1, dp(1)),
+                    dragging ? palette.selectedStroke : palette.divider);
+            v.setBackground(bg);
+        }
+
+        private void applyGroupMemberIdleBackground(View v, boolean isLast) {
+            GradientDrawable bg = new GradientDrawable();
+            float r = dp(11);
+            if (isLast) {
+                bg.setCornerRadii(new float[]{0f, 0f, 0f, 0f, r, r, r, r});
+            } else {
+                bg.setCornerRadius(0f);
+            }
+            bg.setColor(palette.bgCell);
+            bg.setStroke(Math.max(1, dp(1)), palette.divider);
             v.setBackground(bg);
         }
 

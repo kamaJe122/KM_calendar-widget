@@ -337,4 +337,46 @@ public final class AppPrefs {
         }
         return map;
     }
+
+    // ===================== Notion Database Group Detach & Collapse State =====================
+
+    private static final String KEY_NOTION_DETACHED_SOURCES = "notionDetachedSources";
+    private static final String KEY_NOTION_COLLAPSED_GROUPS = "notionCollapsedGroups";
+
+    public static Set<String> getDetachedNotionSources(Context context) {
+        return new HashSet<>(sp(context).getStringSet(
+                KEY_NOTION_DETACHED_SOURCES, Collections.emptySet()));
+    }
+
+    public static void setDetachedNotionSources(Context context, Set<String> sourceKeys) {
+        Set<String> clean = (sourceKeys == null) ? Collections.emptySet() : new HashSet<>(sourceKeys);
+        sp(context).edit().putStringSet(KEY_NOTION_DETACHED_SOURCES, clean).apply();
+    }
+
+    public static void setNotionSourceDetached(Context context, String sourceKey, boolean detached) {
+        if (TextUtils.isEmpty(sourceKey)) return;
+        Set<String> set = getDetachedNotionSources(context);
+        if (detached) {
+            set.add(sourceKey);
+        } else {
+            set.remove(sourceKey);
+        }
+        sp(context).edit().putStringSet(KEY_NOTION_DETACHED_SOURCES, set).apply();
+    }
+
+    public static Set<String> getCollapsedNotionGroups(Context context) {
+        return new HashSet<>(sp(context).getStringSet(
+                KEY_NOTION_COLLAPSED_GROUPS, Collections.emptySet()));
+    }
+
+    public static void setNotionGroupCollapsed(Context context, String groupKey, boolean collapsed) {
+        if (TextUtils.isEmpty(groupKey)) return;
+        Set<String> set = getCollapsedNotionGroups(context);
+        if (collapsed) {
+            set.add(groupKey);
+        } else {
+            set.remove(groupKey);
+        }
+        sp(context).edit().putStringSet(KEY_NOTION_COLLAPSED_GROUPS, set).apply();
+    }
 }

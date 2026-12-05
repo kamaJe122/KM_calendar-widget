@@ -650,13 +650,13 @@ public final class CalendarDataRepository {
         // Merge Notion events
         all.addAll(NotionManager.loadAppEventsInRange(context, startDate, endDate, hiddenCalendars));
 
-        // Stamp custom calendar drag-sort rank onto each event (Notion events group by database orderKey)
+        // Stamp custom calendar drag-sort rank onto each event (individual Notion sourceKey first, DB group fallback)
         Map<String, Integer> rankMap = AppPrefs.getCalendarOrderRankMap(context);
         if (!rankMap.isEmpty()) {
             for (CalendarEvent ev : all) {
-                Integer r = !TextUtils.isEmpty(ev.orderKey) ? rankMap.get(ev.orderKey) : null;
-                if (r == null && ev.sourceKey != null) {
-                    r = rankMap.get(ev.sourceKey);
+                Integer r = ev.sourceKey != null ? rankMap.get(ev.sourceKey) : null;
+                if (r == null && !TextUtils.isEmpty(ev.orderKey)) {
+                    r = rankMap.get(ev.orderKey);
                 }
                 ev.calendarSortRank = (r != null) ? r : Integer.MAX_VALUE;
             }

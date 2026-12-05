@@ -951,17 +951,41 @@ public class MainActivity extends Activity {
                 new ReorderableCalendarList.Callbacks() {
                     @Override
                     public boolean isRowChecked(ReorderableCalendarList.CalendarRow row) {
-                        return row.synced && !row.isHiddenIn(appHidden);
+                        return row.synced && !appHidden.contains(row.key);
                     }
 
                     @Override
                     public void onRowCheckedChanged(ReorderableCalendarList.CalendarRow row, boolean checked) {
                         if (checked) {
-                            appHidden.removeAll(row.allKeys);
+                            appHidden.remove(row.key);
+                            if (!TextUtils.isEmpty(row.groupKey)) appHidden.remove(row.groupKey);
                         } else {
-                            appHidden.addAll(row.allKeys);
+                            appHidden.add(row.key);
                         }
-                        AppPrefs.setAppCalendarKeysHidden(MainActivity.this, row.allKeys, !checked);
+                        AppPrefs.setAppCalendarHidden(MainActivity.this, row.key, !checked);
+                        if (checked && !TextUtils.isEmpty(row.groupKey)) {
+                            AppPrefs.setAppCalendarHidden(MainActivity.this, row.groupKey, false);
+                        }
+                        reloadCalendarData();
+                    }
+
+                    @Override
+                    public void onGroupCheckedChanged(
+                            List<ReorderableCalendarList.CalendarRow> groupRows, boolean checked) {
+                        List<String> keys = new ArrayList<>(groupRows.size() + 1);
+                        for (ReorderableCalendarList.CalendarRow r : groupRows) {
+                            keys.add(r.key);
+                            if (checked && !TextUtils.isEmpty(r.groupKey)) {
+                                appHidden.remove(r.groupKey);
+                                AppPrefs.setAppCalendarHidden(MainActivity.this, r.groupKey, false);
+                            }
+                        }
+                        if (checked) {
+                            appHidden.removeAll(keys);
+                        } else {
+                            appHidden.addAll(keys);
+                        }
+                        AppPrefs.setAppCalendarKeysHidden(MainActivity.this, keys, !checked);
                         reloadCalendarData();
                     }
 
@@ -976,8 +1000,15 @@ public class MainActivity extends Activity {
                     }
 
                     @Override
+                    public void onNotionGroupColorClick(
+                            String groupKey, String groupTitle,
+                            List<ReorderableCalendarList.CalendarRow> groupRows) {
+                        showNotionGroupColorPickerFromDrawer(groupKey, groupTitle, groupRows);
+                    }
+
+                    @Override
                     public void onNotionRemoveClick(ReorderableCalendarList.CalendarRow row) {
-                        NotionManager.removeCustomSources(MainActivity.this, row.customSourceKeys);
+                        NotionManager.removeCustomSource(MainActivity.this, row.key);
                         rebuildDrawerContent();
                         reloadCalendarData();
                     }
@@ -1007,19 +1038,40 @@ public class MainActivity extends Activity {
         reloadCalendarData();
     }
 
-    private void showNotionColorPickerFromDrawer(ReorderableCalendarList.CalendarRow row) {
+    private CharSequence[] buildNotionPaletteMenuItems() {
         CharSequence[] items = new CharSequence[NotionManager.NOTION_PALETTE.length];
         for (int i = 0; i < NotionManager.NOTION_PALETTE.length; i++) {
             SpannableString s = new SpannableString("●  " + NotionManager.NOTION_PALETTE_NAMES[i]);
-            s.setSpan(new ForegroundColorSpan(NotionManager.NOTION_PALETTE[i]),
-                    0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            int c = palette.isMonochrome ? palette.textPrimary : NotionManager.NOTION_PALETTE[i];
+            s.setSpan(new ForegroundColorSpan(c), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             items[i] = s;
         }
+        return items;
+    }
+
+    private void showNotionColorPickerFromDrawer(ReorderableCalendarList.CalendarRow row) {
         new AlertDialog.Builder(this)
                 .setTitle("自訂「" + row.title + "」顏色")
-                .setItems(items, (d, which) -> {
+                .setItems(buildNotionPaletteMenuItems(), (d, which) -> {
+                    NotionManager.setSourceColor(this, row.key, NotionManager.NOTION_PALETTE[which]);
+                    CalendarWidgetProvider.updateAll(this);
+                    rebuildDrawerContent();
+                    reloadCalendarData();
+                })
+                .show();
+    }
+
+    private void showNotionGroupColorPickerFromDrawer(
+            String groupKey, String groupTitle, List<ReorderableCalendarList.CalendarRow> groupRows) {
+        new AlertDialog.Builder(this)
+                .setTitle("套用整組「" + groupTitle + "」顏色")
+                .setItems(buildNotionPaletteMenuItems(), (d, which) -> {
+                    List<NotionManager.NotionSource> srcs = new ArrayList<>(groupRows.size());
+                    for (ReorderableCalendarList.CalendarRow r : groupRows) {
+                        if (r.notionSrc != null) srcs.add(r.notionSrc);
+                    }
                     NotionManager.setDatabaseGroupColor(
-                            this, row.key, row.notionSources, NotionManager.NOTION_PALETTE[which]);
+                            this, groupKey, srcs, NotionManager.NOTION_PALETTE[which]);
                     CalendarWidgetProvider.updateAll(this);
                     rebuildDrawerContent();
                     reloadCalendarData();

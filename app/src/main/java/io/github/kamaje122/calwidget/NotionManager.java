@@ -333,11 +333,14 @@ public final class NotionManager {
     public static int getSourceColor(Context context, NotionSource source) {
         int fallback = NOTION_PALETTE[Math.floorMod(source.defaultColorIndex, NOTION_PALETTE.length)];
         SharedPreferences sp = prefs(context);
+        if (sp.contains(KEY_COLOR_PREFIX + source.sourceKey)) {
+            return sp.getInt(KEY_COLOR_PREFIX + source.sourceKey, fallback) | 0xFF000000;
+        }
         String groupKey = source.databaseGroupKey();
         if (sp.contains(KEY_COLOR_PREFIX + groupKey)) {
             return sp.getInt(KEY_COLOR_PREFIX + groupKey, fallback) | 0xFF000000;
         }
-        return sp.getInt(KEY_COLOR_PREFIX + source.sourceKey, fallback) | 0xFF000000;
+        return fallback | 0xFF000000;
     }
 
     public static void setSourceColor(Context context, String sourceKey, int color) {
@@ -1017,8 +1020,7 @@ public final class NotionManager {
 
     public static boolean isSourceHidden(Set<String> hiddenCalendars, NotionSource s) {
         if (hiddenCalendars == null || hiddenCalendars.isEmpty() || s == null) return false;
-        return hiddenCalendars.contains(s.databaseGroupKey())
-                || hiddenCalendars.contains(s.sourceKey);
+        return hiddenCalendars.contains(s.sourceKey);
     }
 
     public static void refreshEventsOnlyAsync(Context context, long minIntervalMs, SyncCallback callback) {
@@ -1494,8 +1496,7 @@ public final class NotionManager {
         String windowEnd = maxDay.toString();
 
         for (NotionSource src : sources) {
-            if (CalendarWidgetProvider.isHiddenInAllProfiles(context, src.databaseGroupKey())
-                    || CalendarWidgetProvider.isHiddenInAllProfiles(context, src.sourceKey)) {
+            if (CalendarWidgetProvider.isHiddenInAllProfiles(context, src.sourceKey)) {
                 continue;
             }
             try {
