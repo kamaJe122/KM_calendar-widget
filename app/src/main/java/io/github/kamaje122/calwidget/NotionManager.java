@@ -71,7 +71,7 @@ public final class NotionManager {
     private static final String KEY_LAST_SYNC_MS = "last_sync_ms";
     private static final String KEY_COLOR_PREFIX = "color_";
     private static final String KEY_DISCOVERY_SCHEMA_VER = "discovery_schema_ver";
-    private static final int CURRENT_DISCOVERY_SCHEMA_VER = 3;
+    private static final int CURRENT_DISCOVERY_SCHEMA_VER = 4;
 
     private static final String CACHE_FILE_NAME = "notion_cache_v2.json";
     private static final String API_BASE = "https://api.notion.com/v1";
@@ -131,14 +131,24 @@ public final class NotionManager {
         public final String filterSummary;
         public final String filterDetail;
         public final String layoutHint;
+        /** The data source this 瀏覽模式 actually reads from (may differ from the database's primary source). */
+        public final String targetDataSourceId;
 
         ViewOption(String id, String name, String type, String datePropId, String endDatePropId, String filterJson) {
-            this(id, name, type, "", datePropId, endDatePropId, filterJson, "", "", "");
+            this(id, name, type, "", datePropId, endDatePropId, filterJson, "", "", "", "");
         }
 
         ViewOption(String id, String name, String type, String iconEmoji,
                    String datePropId, String endDatePropId, String filterJson,
                    String filterSummary, String filterDetail, String layoutHint) {
+            this(id, name, type, iconEmoji, datePropId, endDatePropId, filterJson,
+                    filterSummary, filterDetail, layoutHint, "");
+        }
+
+        ViewOption(String id, String name, String type, String iconEmoji,
+                   String datePropId, String endDatePropId, String filterJson,
+                   String filterSummary, String filterDetail, String layoutHint,
+                   String targetDataSourceId) {
             this.id = id;
             this.name = name;
             this.type = type;
@@ -149,6 +159,7 @@ public final class NotionManager {
             this.filterSummary = filterSummary == null ? "" : filterSummary;
             this.filterDetail = filterDetail == null ? "" : filterDetail;
             this.layoutHint = layoutHint == null ? "" : layoutHint;
+            this.targetDataSourceId = targetDataSourceId == null ? "" : targetDataSourceId;
         }
     }
 
@@ -251,10 +262,12 @@ public final class NotionManager {
         public String resolvedBadge() {
             if (isDateColumnSource()) return "🗓️";
             if (!TextUtils.isEmpty(viewEmoji)) return viewEmoji;
-            if ("table".equals(viewType) && layoutHint != null && layoutHint.contains("分組：")) {
-                return "🎯";
-            }
             return viewTypeBadge(viewType);
+        }
+
+        /** True when this 瀏覽模式's data source has no usable date column (or isn't shared with the Integration). */
+        public boolean hasNoDateColumn() {
+            return "none".equals(datePropType);
         }
 
         public String resolvedFilterSummary() {
@@ -461,17 +474,17 @@ public final class NotionManager {
             case "timeline":
                 return "📊";
             case "board":
-                return "📌";
+                return "▤";
             case "list":
                 return "☰";
             case "gallery":
-                return "🖼️";
+                return "▦";
             case "map":
-                return "🗺️";
+                return "⌖";
             case "table":
                 return "⊞";
             case "custom":
-                return "✨";
+                return "✎";
             default:
                 return "📅";
         }
@@ -631,6 +644,7 @@ public final class NotionManager {
         if (prop.isEmpty()) return;
         if ("created_time".equals(prop)) prop = "建立時間";
         else if ("last_edited_time".equals(prop)) prop = "最後編輯時間";
+        else prop = humanizeNotionSystemPropName(prop);
 
         Iterator<String> keys = node.keys();
         while (keys.hasNext()) {
@@ -697,34 +711,34 @@ public final class NotionManager {
             switch (op) {
                 case "equals":
                 case "group_equals":
-                    return detailed ? ("「" + prop + "」等於 " + valStr) : (prop + "=" + valStr);
+                    return detailed ? ("「" + prop + "」等於 " + valStr) : (prop + " = " + valStr);
                 case "does_not_equal":
                 case "group_does_not_equal":
-                    return detailed ? ("「" + prop + "」不等於 " + valStr) : (prop + "≠" + valStr);
+                    return detailed ? ("「" + prop + "」不等於 " + valStr) : (prop + " ≠ " + valStr);
                 case "contains":
-                    return detailed ? ("「" + prop + "」包含 " + valStr) : (prop + "含" + valStr);
+                    return detailed ? ("「" + prop + "」包含 " + valStr) : (prop + " 含 " + valStr);
                 case "does_not_contain":
-                    return detailed ? ("「" + prop + "」不包含 " + valStr) : (prop + "不含" + valStr);
+                    return detailed ? ("「" + prop + "」不包含 " + valStr) : (prop + " 不含 " + valStr);
                 case "starts_with":
                     return detailed ? ("「" + prop + "」開頭為 " + valStr) : (prop + "開頭:" + valStr);
                 case "ends_with":
                     return detailed ? ("「" + prop + "」結尾為 " + valStr) : (prop + "結尾:" + valStr);
                 case "greater_than":
-                    return detailed ? ("「" + prop + "」> " + valStr) : (prop + ">" + valStr);
+                    return detailed ? ("「" + prop + "」> " + valStr) : (prop + " > " + valStr);
                 case "less_than":
-                    return detailed ? ("「" + prop + "」< " + valStr) : (prop + "<" + valStr);
+                    return detailed ? ("「" + prop + "」< " + valStr) : (prop + " < " + valStr);
                 case "greater_than_or_equal_to":
-                    return detailed ? ("「" + prop + "」≥ " + valStr) : (prop + "≥" + valStr);
+                    return detailed ? ("「" + prop + "」≥ " + valStr) : (prop + " ≥ " + valStr);
                 case "less_than_or_equal_to":
-                    return detailed ? ("「" + prop + "」≤ " + valStr) : (prop + "≤" + valStr);
+                    return detailed ? ("「" + prop + "」≤ " + valStr) : (prop + " ≤ " + valStr);
                 case "before":
-                    return detailed ? ("「" + prop + "」早於 " + valStr) : (prop + "早於" + valStr);
+                    return detailed ? ("「" + prop + "」早於 " + valStr) : (prop + " 早於 " + valStr);
                 case "after":
-                    return detailed ? ("「" + prop + "」晚於 " + valStr) : (prop + "晚於" + valStr);
+                    return detailed ? ("「" + prop + "」晚於 " + valStr) : (prop + " 晚於 " + valStr);
                 case "on_or_before":
-                    return detailed ? ("「" + prop + "」不晚於 " + valStr) : (prop + "≤" + valStr);
+                    return detailed ? ("「" + prop + "」不晚於 " + valStr) : (prop + " ≤ " + valStr);
                 case "on_or_after":
-                    return detailed ? ("「" + prop + "」不早於 " + valStr) : (prop + "≥" + valStr);
+                    return detailed ? ("「" + prop + "」不早於 " + valStr) : (prop + " ≥ " + valStr);
                 default:
                     if (!valStr.isEmpty() && !"{}".equals(valStr)) {
                         return detailed ? ("「" + prop + "」：" + valStr) : (prop + ":" + valStr);
@@ -733,6 +747,27 @@ public final class NotionManager {
             }
         }
         return "";
+    }
+
+    /** Translates Notion relative-date filter tokens (e.g. `today`, `one_week_ago`) into 中文. */
+    private static String translateRelativeDateToken(String raw) {
+        if (raw == null) return "";
+        switch (raw.trim().toLowerCase(Locale.ROOT)) {
+            case "today": return "今天";
+            case "tomorrow": return "明天";
+            case "yesterday": return "昨天";
+            case "one_week_ago": return "一週前";
+            case "one_week_from_now": return "一週後";
+            case "one_month_ago": return "一個月前";
+            case "one_month_from_now": return "一個月後";
+            case "this_week": return "本週";
+            case "next_week": return "下週";
+            case "last_week": return "上週";
+            case "this_month": return "本月";
+            case "next_month": return "下個月";
+            case "last_month": return "上個月";
+            default: return "";
+        }
     }
 
     private static String formatFilterValue(Object rawVal, Map<String, String> entityCache, boolean detailed) {
@@ -755,6 +790,8 @@ public final class NotionManager {
         if ("To-do".equalsIgnoreCase(s)) return detailed ? "「待辦 (To-do)」" : "待辦";
         if ("In progress".equalsIgnoreCase(s)) return detailed ? "「進行中 (In progress)」" : "進行中";
         if ("Complete".equalsIgnoreCase(s)) return detailed ? "「已完成 (Complete)」" : "已完成";
+        String relDate = translateRelativeDateToken(s);
+        if (!relDate.isEmpty()) return detailed ? ("「" + relDate + "」") : relDate;
 
         // Never show raw 32/36-char UUID hex strings in UI! Resolve to entity/page title or clean Chinese label.
         String normHex = s.replace("-", "");
@@ -828,6 +865,7 @@ public final class NotionManager {
                     ownerUserId = discoverFirstPersonUserId(token);
                 }
 
+                final int prevSchemaVer = prefs(appContext).getInt(KEY_DISCOVERY_SCHEMA_VER, 0);
                 CachedWorkspace oldCache = loadCache(appContext);
                 List<NotionSource> preservedManualCustom = new ArrayList<>();
                 Set<String> urlAddedDsIds = new HashSet<>();
@@ -845,6 +883,7 @@ public final class NotionManager {
                 Map<String, JSONObject> dbContainerCache = new HashMap<>();
                 Map<String, String> entityNameCache = new HashMap<>();
                 List<JSONObject> rawDataSources = discoverAllDataSources(token, dbContainerCache);
+                DiscoveryCtx scanCtx = new DiscoveryCtx(dbContainerCache, entityNameCache);
 
                 Set<String> seenDsNorm = new HashSet<>();
                 for (JSONObject ds : rawDataSources) {
@@ -875,7 +914,7 @@ public final class NotionManager {
                     if (dsId.isEmpty()) continue;
 
                     BuildDbResult built = buildMetaAndSourcesForDataSource(
-                            token, ds, dbContainerCache, entityNameCache, colorCounter);
+                            token, ds, scanCtx, colorCounter);
                     if (built != null) {
                         discoveredDbs.add(built.meta);
                         boolean wasUrlAdded = urlAddedDsIds.contains(dsId);
@@ -898,7 +937,21 @@ public final class NotionManager {
                 // Re-attach user-created custom sources (`notion:custom:...`)
                 Set<String> existingKeys = new HashSet<>();
                 for (NotionSource s : discoveredSources) existingKeys.add(s.sourceKey);
+                Set<String> dateColumnSigs = new HashSet<>();
+                for (NotionSource s : discoveredSources) {
+                    if ("date_prop".equals(s.viewType)) {
+                        dateColumnSigs.add(normalizeUuid(s.dataSourceId) + "|" + s.datePropName);
+                    }
+                }
                 for (NotionSource custom : preservedManualCustom) {
+                    // v4 cleanup: a nameless custom list without view/filter (e.g. "✨ (Date)") is an exact
+                    // duplicate of the auto-generated [日期欄位] row and only confused the 瀏覽模式 count.
+                    if (prevSchemaVer < 4
+                            && TextUtils.isEmpty(custom.viewId)
+                            && TextUtils.isEmpty(custom.filterJson)
+                            && dateColumnSigs.contains(normalizeUuid(custom.dataSourceId) + "|" + custom.datePropName)) {
+                        continue;
+                    }
                     if (!existingKeys.contains(custom.sourceKey)) {
                         discoveredSources.add(custom);
                         existingKeys.add(custom.sourceKey);
@@ -917,6 +970,9 @@ public final class NotionManager {
                         .putInt(KEY_DISCOVERY_SCHEMA_VER, CURRENT_DISCOVERY_SCHEMA_VER)
                         .putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis())
                         .apply();
+                if (prevSchemaVer < 4) {
+                    resetNotionLeafOrderToNativeViewOrder(appContext, oldCache, discoveredSources);
+                }
 
                 CalendarWidgetProvider.updateAll(appContext);
 
@@ -932,6 +988,39 @@ public final class NotionManager {
                 SYNC_IN_PROGRESS.set(false);
             }
         });
+    }
+
+    /**
+     * One-time v4 upgrade: collapses every stale per-view entry of a Notion database in the saved
+     * calendar order into a single database-group slot (keeping its position among Google calendars),
+     * and clears old "detached" flags — so each group starts again in Notion's exact 瀏覽模式 tab order.
+     */
+    private static void resetNotionLeafOrderToNativeViewOrder(
+            Context context, CachedWorkspace oldCache, List<NotionSource> newSources) {
+        try {
+            Map<String, String> keyToGroup = new HashMap<>();
+            if (oldCache != null) {
+                for (NotionSource s : oldCache.sources) keyToGroup.put(s.sourceKey, s.databaseGroupKey());
+            }
+            for (NotionSource s : newSources) keyToGroup.put(s.sourceKey, s.databaseGroupKey());
+
+            List<String> oldOrder = AppPrefs.getCalendarOrder(context);
+            List<String> migrated = new ArrayList<>(oldOrder.size());
+            Set<String> placedGroups = new HashSet<>();
+            for (String k : oldOrder) {
+                String g = keyToGroup.get(k);
+                if (g == null && k.startsWith("notion:db:")) g = k;
+                if (g == null && k.startsWith("notion:")) continue; // stale key of a removed view
+                if (g == null) {
+                    migrated.add(k);
+                } else if (placedGroups.add(g)) {
+                    migrated.add(g);
+                }
+            }
+            AppPrefs.setCalendarOrder(context, migrated);
+            AppPrefs.setDetachedNotionSources(context, Collections.emptySet());
+        } catch (Exception ignored) {
+        }
     }
 
     /**
@@ -1008,9 +1097,10 @@ public final class NotionManager {
 
                 int addedCount = 0;
                 int colorCounter = sources.size();
+                DiscoveryCtx addCtx = new DiscoveryCtx(dbCache, entityNameCache);
                 for (JSONObject ds : targetDataSources) {
                     BuildDbResult built = buildMetaAndSourcesForDataSource(
-                            token, ds, dbCache, entityNameCache, colorCounter);
+                            token, ds, addCtx, colorCounter);
                     if (built == null) continue;
                     colorCounter = built.nextColorCounter;
                     if (!existingDsIds.contains(normalizeUuid(built.meta.dataSourceId))) {
@@ -1068,11 +1158,104 @@ public final class NotionManager {
         }
     }
 
+    /** Shared per-scan caches so each database's 瀏覽模式 are fetched exactly once. */
+    private static final class DiscoveryCtx {
+        final Map<String, JSONObject> dbContainerCache;
+        final Map<String, String> entityNameCache;
+        final Map<String, JSONObject> dsJsonCache = new HashMap<>();
+        final Map<String, SchemaInfo> schemaCache = new HashMap<>();
+        final Map<String, List<ViewOption>> viewsByDb = new HashMap<>();
+        final Set<String> claimedViewDbs = new HashSet<>();
+
+        DiscoveryCtx(Map<String, JSONObject> dbContainerCache, Map<String, String> entityNameCache) {
+            this.dbContainerCache = dbContainerCache;
+            this.entityNameCache = entityNameCache;
+        }
+    }
+
+    /** Date-capable property index of one data source. */
+    private static final class SchemaInfo {
+        final List<DatePropOption> primary = new ArrayList<>();
+        final List<DatePropOption> formulaOrRollup = new ArrayList<>();
+        final List<DatePropOption> all = new ArrayList<>();
+        final Map<String, DatePropOption> lookup = new HashMap<>();
+        final Map<String, String> propIdToName = new HashMap<>();
+
+        static SchemaInfo fromProperties(JSONObject propsObj) {
+            SchemaInfo info = new SchemaInfo();
+            if (propsObj == null) return info;
+            Iterator<String> keys = propsObj.keys();
+            while (keys.hasNext()) {
+                String propName = keys.next();
+                JSONObject p = propsObj.optJSONObject(propName);
+                if (p == null) continue;
+                String pType = p.optString("type", "");
+                String pId = p.optString("id", propName);
+                info.propIdToName.put(pId, propName);
+                info.propIdToName.put(decodePropId(pId), propName);
+                info.propIdToName.put(propName, propName);
+                if ("date".equals(pType) || "formula".equals(pType) || "rollup".equals(pType)
+                        || "created_time".equals(pType) || "last_edited_time".equals(pType)) {
+                    DatePropOption opt = new DatePropOption(pId, propName, pType);
+                    info.all.add(opt);
+                    info.lookup.put(pId, opt);
+                    info.lookup.put(decodePropId(pId), opt);
+                    info.lookup.put(propName, opt);
+                    if ("date".equals(pType)) {
+                        info.primary.add(opt);
+                    } else if ("formula".equals(pType) || "rollup".equals(pType)) {
+                        info.formulaOrRollup.add(opt);
+                    }
+                }
+            }
+            return info;
+        }
+    }
+
+    private static JSONObject getDatabaseContainer(String token, String dbId, DiscoveryCtx ctx) {
+        if (TextUtils.isEmpty(dbId)) return null;
+        JSONObject dbObj = ctx.dbContainerCache.get(dbId);
+        if (dbObj == null) dbObj = ctx.dbContainerCache.get(formatUuid(dbId));
+        if (dbObj != null) return dbObj;
+        try {
+            HttpResult dbRes = requestNotion(token, "GET", "/databases/" + dbId, null, null);
+            if (dbRes.code == 200) {
+                dbObj = new JSONObject(dbRes.body);
+                ctx.dbContainerCache.put(dbId, dbObj);
+            }
+        } catch (Exception ignored) {
+        }
+        return dbObj;
+    }
+
+    /** Returns (cached) schema of any data source, or null when it is unshared / unavailable. */
+    private static SchemaInfo getSchemaForDataSource(String token, String dsId, DiscoveryCtx ctx) {
+        String norm = normalizeUuid(dsId);
+        if (norm.isEmpty()) return null;
+        if (ctx.schemaCache.containsKey(norm)) return ctx.schemaCache.get(norm);
+        SchemaInfo info = null;
+        try {
+            JSONObject dsJson = ctx.dsJsonCache.get(norm);
+            if (dsJson == null) {
+                HttpResult res = requestNotion(token, "GET", "/data_sources/" + dsId, null, null);
+                if (res.code == 200) {
+                    dsJson = new JSONObject(res.body);
+                    ctx.dsJsonCache.put(norm, dsJson);
+                }
+            }
+            if (dsJson != null) {
+                info = SchemaInfo.fromProperties(dsJson.optJSONObject("properties"));
+            }
+        } catch (Exception ignored) {
+        }
+        ctx.schemaCache.put(norm, info);
+        return info;
+    }
+
     private static BuildDbResult buildMetaAndSourcesForDataSource(
             String token,
             JSONObject ds,
-            Map<String, JSONObject> dbContainerCache,
-            Map<String, String> entityNameCache,
+            DiscoveryCtx ctx,
             int colorCounter) throws Exception {
 
         String dsId = optCleanString(ds, "id");
@@ -1111,70 +1294,39 @@ public final class NotionManager {
         }
         if (propsObj == null) return null;
 
-        if (!dbId.isEmpty() && (dsTitle.isEmpty() || "Default".equalsIgnoreCase(dsTitle) || iconEmoji.isEmpty())) {
-            JSONObject dbObj = dbContainerCache.get(dbId);
-            if (dbObj == null) {
-                HttpResult dbRes = requestNotion(token, "GET", "/databases/" + dbId, null, null);
-                if (dbRes.code == 200) {
-                    dbObj = new JSONObject(dbRes.body);
-                    dbContainerCache.put(dbId, dbObj);
+        // Always prefer the owning database container's LIVE title (e.g. renamed "李哲逸 LI CHE YI"),
+        // because a data source keeps its original name after the database header is renamed.
+        JSONObject dbObj = getDatabaseContainer(token, dbId, ctx);
+        if (dbObj != null) {
+            String containerTitle = extractPlainText(dbObj.optJSONArray("title")).trim();
+            String containerEmoji = extractEmoji(dbObj.optJSONObject("icon"));
+            JSONArray dsStubs = dbObj.optJSONArray("data_sources");
+            boolean multiSource = dsStubs != null && dsStubs.length() > 1;
+            if (!containerTitle.isEmpty()) {
+                if (multiSource && !dsTitle.isEmpty() && !"Default".equalsIgnoreCase(dsTitle)
+                        && !dsTitle.equalsIgnoreCase(containerTitle)) {
+                    dsTitle = containerTitle + " · " + dsTitle;
+                } else {
+                    dsTitle = containerTitle;
                 }
             }
-            if (dbObj != null) {
-                String containerTitle = extractPlainText(dbObj.optJSONArray("title")).trim();
-                String containerEmoji = extractEmoji(dbObj.optJSONObject("icon"));
-                if (!containerTitle.isEmpty()) {
-                    if (dsTitle.isEmpty() || "Default".equalsIgnoreCase(dsTitle) || dsTitle.equals(containerTitle)) {
-                        dsTitle = containerTitle;
-                    } else {
-                        dsTitle = containerTitle + " · " + dsTitle;
-                    }
-                }
-                if (iconEmoji.isEmpty() && !containerEmoji.isEmpty()) {
-                    iconEmoji = containerEmoji;
-                }
+            if (!containerEmoji.isEmpty()) {
+                iconEmoji = containerEmoji;
             }
         }
         if (dsTitle.isEmpty()) dsTitle = "未命名資料庫";
 
-        List<DatePropOption> primaryDateProps = new ArrayList<>();
-        List<DatePropOption> formulaOrRollupProps = new ArrayList<>();
-        List<DatePropOption> allDateCapableProps = new ArrayList<>();
-        Map<String, DatePropOption> propLookup = new HashMap<>();
-        Map<String, String> allPropIdToName = new HashMap<>();
+        SchemaInfo local = SchemaInfo.fromProperties(propsObj);
+        ctx.schemaCache.put(normalizeUuid(dsId), local);
+        if (local.all.isEmpty()) return null;
 
-        Iterator<String> keys = propsObj.keys();
-        while (keys.hasNext()) {
-            String propName = keys.next();
-            JSONObject p = propsObj.optJSONObject(propName);
-            if (p == null) continue;
-            String pType = p.optString("type", "");
-            String pId = p.optString("id", propName);
-            allPropIdToName.put(pId, propName);
-            allPropIdToName.put(decodePropId(pId), propName);
-            allPropIdToName.put(propName, propName);
-
-            if ("date".equals(pType) || "formula".equals(pType) || "rollup".equals(pType)
-                    || "created_time".equals(pType) || "last_edited_time".equals(pType)) {
-                DatePropOption opt = new DatePropOption(pId, propName, pType);
-                allDateCapableProps.add(opt);
-                propLookup.put(pId, opt);
-                propLookup.put(decodePropId(pId), opt);
-                propLookup.put(propName, opt);
-                if ("date".equals(pType)) {
-                    primaryDateProps.add(opt);
-                } else if ("formula".equals(pType) || "rollup".equals(pType)) {
-                    formulaOrRollupProps.add(opt);
-                }
-            }
-        }
-
-        if (allDateCapableProps.isEmpty()) return null;
-
-        // Strictly fetch ONLY top-level 瀏覽模式 belonging directly to this database container (`dbId`) —
-        // NEVER embedded linked views inside contact/project sub-pages!
-        List<ViewOption> topLevelViews = fetchViewsForDataSource(
-                token, dsId, dbId, allPropIdToName, entityNameCache);
+        // Every top-level 瀏覽模式 of the database container, in Notion's own tab order. Fetched once per
+        // database; views that read a DIFFERENT data source keep their own target schema.
+        String normDb = normalizeUuid(dbId);
+        boolean alreadyClaimed = !normDb.isEmpty() && ctx.claimedViewDbs.contains(normDb);
+        List<ViewOption> topLevelViews = alreadyClaimed
+                ? new ArrayList<>()
+                : fetchViewsForDatabase(token, dsId, dbId, local.propIdToName, ctx);
 
         boolean hasCalOrTimelineTopView = false;
         for (ViewOption v : topLevelViews) {
@@ -1186,17 +1338,20 @@ public final class NotionManager {
 
         // Only treat as a calendar-relevant database if it has at least one `date` property
         // OR an explicit Calendar / Timeline top-level view on the database itself.
-        if (primaryDateProps.isEmpty() && !hasCalOrTimelineTopView) {
+        if (local.primary.isEmpty() && !hasCalOrTimelineTopView) {
             return null;
+        }
+        if (!normDb.isEmpty() && !topLevelViews.isEmpty()) {
+            ctx.claimedViewDbs.add(normDb);
         }
 
         NotionDatabaseMeta meta = new NotionDatabaseMeta(
-                dsId, dbId, dsTitle, iconEmoji, allDateCapableProps, topLevelViews);
+                dsId, dbId, dsTitle, iconEmoji, local.all, topLevelViews);
         List<NotionSource> sources = new ArrayList<>();
 
         // Category 1: 每個「日期欄位 (`date` property)」各自一個清單
-        boolean singleSourceOnly = primaryDateProps.size() == 1 && topLevelViews.isEmpty();
-        for (DatePropOption dp : primaryDateProps) {
+        boolean singleSourceOnly = local.primary.size() == 1 && topLevelViews.isEmpty();
+        for (DatePropOption dp : local.primary) {
             String displayName = singleSourceOnly
                     ? dsTitle
                     : (dsTitle + " · [日期欄位] " + dp.name);
@@ -1224,26 +1379,29 @@ public final class NotionManager {
             ));
         }
 
-        // Category 2: 資料庫本體頂層的每個「瀏覽模式 (View)」各自一格
+        // Category 2: 資料庫本體頂層的每個「瀏覽模式 (View)」各自一格 — 1:1 with Notion's view switcher.
         for (int idx = 0; idx < topLevelViews.size(); idx++) {
             ViewOption v = topLevelViews.get(idx);
-            DatePropOption resolvedStart = null;
-            if (!TextUtils.isEmpty(v.datePropId)) {
-                resolvedStart = resolveDateProp(
-                        v.datePropId, propLookup, primaryDateProps, formulaOrRollupProps, allDateCapableProps);
-            } else if (!TextUtils.isEmpty(v.filterJson)) {
-                resolvedStart = inferDatePropFromFilter(v.filterJson, primaryDateProps, allDateCapableProps);
-            }
-            if (resolvedStart == null) {
-                resolvedStart = resolveDateProp(
-                        "", propLookup, primaryDateProps, formulaOrRollupProps, allDateCapableProps);
-            }
-            if (resolvedStart == null) continue;
+            String targetDs = !TextUtils.isEmpty(v.targetDataSourceId) ? v.targetDataSourceId : dsId;
+            SchemaInfo info = normalizeUuid(targetDs).equals(normalizeUuid(dsId))
+                    ? local : getSchemaForDataSource(token, targetDs, ctx);
 
-            DatePropOption resolvedEnd = !TextUtils.isEmpty(v.endDatePropId)
-                    ? propLookup.get(v.endDatePropId) : null;
-            if (resolvedEnd == null && !TextUtils.isEmpty(v.endDatePropId)) {
-                resolvedEnd = propLookup.get(decodePropId(v.endDatePropId));
+            DatePropOption resolvedStart = null;
+            DatePropOption resolvedEnd = null;
+            if (info != null && !info.all.isEmpty()) {
+                if (!TextUtils.isEmpty(v.datePropId)) {
+                    resolvedStart = resolveDateProp(
+                            v.datePropId, info.lookup, info.primary, info.formulaOrRollup, info.all);
+                } else if (!TextUtils.isEmpty(v.filterJson)) {
+                    resolvedStart = inferDatePropFromFilter(v.filterJson, info.primary, info.all);
+                }
+                if (resolvedStart == null) {
+                    resolvedStart = resolveDateProp("", info.lookup, info.primary, info.formulaOrRollup, info.all);
+                }
+                if (!TextUtils.isEmpty(v.endDatePropId)) {
+                    resolvedEnd = info.lookup.get(v.endDatePropId);
+                    if (resolvedEnd == null) resolvedEnd = info.lookup.get(decodePropId(v.endDatePropId));
+                }
             }
 
             String viewLabel = v.name == null ? "" : v.name.trim();
@@ -1256,7 +1414,7 @@ public final class NotionManager {
 
             sources.add(new NotionSource(
                     "notion:view:" + v.id,
-                    dsId,
+                    targetDs,
                     dbId,
                     v.id,
                     v.type,
@@ -1264,9 +1422,9 @@ public final class NotionManager {
                     displayName,
                     shortLabel,
                     iconEmoji,
-                    resolvedStart.id,
-                    resolvedStart.name,
-                    resolvedStart.type,
+                    resolvedStart != null ? resolvedStart.id : "",
+                    resolvedStart != null ? resolvedStart.name : "",
+                    resolvedStart != null ? resolvedStart.type : "none",
                     resolvedEnd != null ? resolvedEnd.name : "",
                     v.filterJson,
                     v.filterSummary,
@@ -1870,7 +2028,8 @@ public final class NotionManager {
                                     v.optString("filterJson"),
                                     v.optString("filterSummary"),
                                     v.optString("filterDetail"),
-                                    v.optString("layoutHint")
+                                    v.optString("layoutHint"),
+                                    v.optString("targetDataSourceId")
                             ));
                         }
                     }
@@ -1976,6 +2135,7 @@ public final class NotionManager {
                     vo.put("filterSummary", v.filterSummary);
                     vo.put("filterDetail", v.filterDetail);
                     vo.put("layoutHint", v.layoutHint);
+                    vo.put("targetDataSourceId", v.targetDataSourceId);
                     vwArr.put(vo);
                 }
                 o.put("views", vwArr);
@@ -2021,43 +2181,59 @@ public final class NotionManager {
     }
 
     /**
-     * Fetches ONLY top-level 瀏覽模式 belonging directly to the owning database container (`dbId`).
-     * NEVER calls `/views?data_source_id=...` (which returns embedded linked views created inside
-     * page templates across every sub-page in the workspace, e.g. "今天會有好事發生").
+     * Fetches EVERY top-level 瀏覽模式 of the owning database container (`dbId`) in Notion's tab order,
+     * paginating `GET /views?database_id=` (NEVER `?data_source_id=`, which also returns linked views
+     * embedded in sub-page templates such as "今天會有好事發生").
+     * A view scoped to another data source is kept (with its own schema) instead of being dropped.
      */
-    private static List<ViewOption> fetchViewsForDataSource(
+    private static List<ViewOption> fetchViewsForDatabase(
             String token,
-            String dsId,
+            String primaryDsId,
             String dbId,
-            Map<String, String> propIdToName,
-            Map<String, String> entityNameCache) {
+            Map<String, String> primaryPropIdToName,
+            DiscoveryCtx ctx) {
+        String normOwningDb = normalizeUuid(dbId);
+        if (normOwningDb.isEmpty()) return new ArrayList<>();
+        List<ViewOption> cached = ctx.viewsByDb.get(normOwningDb);
+        if (cached != null) return new ArrayList<>(cached);
+
         List<ViewOption> out = new ArrayList<>();
-        if (TextUtils.isEmpty(dbId)) return out;
-
         try {
-            HttpResult listRes = requestNotion(token, "GET",
-                    "/views?database_id=" + dbId + "&page_size=50", null, BETA_STATUS_GROUP);
-            if (listRes.code != 200) return out;
+            List<JSONObject> stubs = new ArrayList<>();
+            String cursor = null;
+            for (int page = 0; page < 3; page++) {
+                String path = "/views?database_id=" + dbId + "&page_size=100"
+                        + (cursor != null ? "&start_cursor=" + cursor : "");
+                HttpResult listRes = requestNotion(token, "GET", path, null, BETA_STATUS_GROUP);
+                if (listRes.code == 400) {
+                    listRes = requestNotion(token, "GET", path, null, null);
+                }
+                if (listRes.code != 200) break;
+                JSONObject listJson = new JSONObject(listRes.body);
+                JSONArray arr = listJson.optJSONArray("results");
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject st = arr.optJSONObject(i);
+                        if (st != null) stubs.add(st);
+                    }
+                }
+                cursor = optCleanString(listJson, "next_cursor");
+                if (!listJson.optBoolean("has_more", false) || cursor.isEmpty()) break;
+            }
 
-            JSONObject listJson = new JSONObject(listRes.body);
-            JSONArray stubs = listJson.optJSONArray("results");
-            if (stubs == null) return out;
-
-            String normOwningDb = normalizeUuid(dbId);
-            String normOwningDs = normalizeUuid(dsId);
-
+            String normPrimaryDs = normalizeUuid(primaryDsId);
             Map<String, ViewOption> dedup = new LinkedHashMap<>();
-            int limit = Math.min(stubs.length(), 50);
-            for (int i = 0; i < limit; i++) {
-                JSONObject stub = stubs.optJSONObject(i);
-                if (stub == null) continue;
+            for (JSONObject stub : stubs) {
                 String viewId = optCleanString(stub, "id");
                 if (viewId.isEmpty() || dedup.containsKey(viewId)) continue;
 
                 HttpResult vRes = requestNotion(token, "GET", "/views/" + viewId, null, BETA_STATUS_GROUP);
-                if (vRes.code != 200) continue;
+                if (vRes.code == 400) {
+                    // Some views (e.g. legacy status filters) reject the beta header — retry plain.
+                    vRes = requestNotion(token, "GET", "/views/" + viewId, null, null);
+                }
+                JSONObject vObj = vRes.code == 200 ? new JSONObject(vRes.body) : stub;
 
-                JSONObject vObj = new JSONObject(vRes.body);
                 // Skip internal sub-widget views inside a dashboard
                 if (!optCleanString(vObj, "dashboard_view_id").isEmpty()) {
                     continue;
@@ -2069,16 +2245,22 @@ public final class NotionManager {
                         continue;
                     }
                 }
-                String vDsId = optCleanString(vObj, "data_source_id");
-                if (!vDsId.isEmpty() && !normalizeUuid(vDsId).equals(normOwningDs)) {
-                    continue;
-                }
                 String vType = vObj.optString("type", "");
                 if ("dashboard".equals(vType) || "form".equals(vType) || "chart".equals(vType)) {
                     continue;
                 }
+                String vName = optCleanString(vObj, "name").trim();
+                if (vRes.code != 200 && vName.isEmpty()) {
+                    continue; // nothing meaningful to show for an unreadable stub
+                }
 
-                String vName = vObj.optString("name", "").trim();
+                String vDsId = optCleanString(vObj, "data_source_id");
+                Map<String, String> propIdToName = primaryPropIdToName;
+                if (!vDsId.isEmpty() && !normalizeUuid(vDsId).equals(normPrimaryDs)) {
+                    SchemaInfo other = getSchemaForDataSource(token, vDsId, ctx);
+                    propIdToName = other != null ? other.propIdToName : new HashMap<>();
+                }
+
                 String vEmoji = extractEmoji(vObj.optJSONObject("icon"));
                 String datePropId = "";
                 String endDatePropId = "";
@@ -2096,18 +2278,19 @@ public final class NotionManager {
                 String filterSum = "";
                 String filterDet = "";
                 if (!filterStr.isEmpty()) {
-                    resolveFilterEntityNames(token, filterStr, entityNameCache);
-                    filterSum = summarizeFilterWithEntities(filterStr, entityNameCache);
-                    filterDet = summarizeFilterDetailedWithEntities(filterStr, entityNameCache);
+                    resolveFilterEntityNames(token, filterStr, ctx.entityNameCache);
+                    filterSum = summarizeFilterWithEntities(filterStr, ctx.entityNameCache);
+                    filterDet = summarizeFilterDetailedWithEntities(filterStr, ctx.entityNameCache);
                 }
 
                 dedup.put(viewId, new ViewOption(
                         viewId, vName, vType, vEmoji, datePropId, endDatePropId,
-                        filterStr, filterSum, filterDet, layoutHint));
+                        filterStr, filterSum, filterDet, layoutHint, vDsId));
             }
             out.addAll(dedup.values());
         } catch (Exception ignored) {
         }
+        ctx.viewsByDb.put(normOwningDb, new ArrayList<>(out));
         return out;
     }
 
@@ -2200,11 +2383,63 @@ public final class NotionManager {
 
     private static String resolvePropNameFromLookup(String rawIdOrName, Map<String, String> propIdToName) {
         if (TextUtils.isEmpty(rawIdOrName)) return "";
+        String resolved = rawIdOrName;
+        if (propIdToName != null && !propIdToName.isEmpty()) {
+            String direct = propIdToName.get(rawIdOrName);
+            if (!TextUtils.isEmpty(direct)) {
+                resolved = direct;
+            } else {
+                String decoded = propIdToName.get(decodePropId(rawIdOrName));
+                if (!TextUtils.isEmpty(decoded)) resolved = decoded;
+            }
+        }
+        return humanizeNotionSystemPropName(resolved);
+    }
+
+    /** Resolves a property id to its schema name WITHOUT humanizing (safe for query filter JSON). */
+    private static String resolvePropNameRaw(String rawIdOrName, Map<String, String> propIdToName) {
+        if (TextUtils.isEmpty(rawIdOrName)) return "";
         if (propIdToName == null || propIdToName.isEmpty()) return rawIdOrName;
         String direct = propIdToName.get(rawIdOrName);
         if (!TextUtils.isEmpty(direct)) return direct;
         String decoded = propIdToName.get(decodePropId(rawIdOrName));
         return !TextUtils.isEmpty(decoded) ? decoded : rawIdOrName;
+    }
+
+    /**
+     * Notion Tasks databases expose system properties as internal URIs such as
+     * `notion://tasks/task_to_project_relation`; never show those raw strings in the UI.
+     */
+    private static String humanizeNotionSystemPropName(String name) {
+        if (name == null) return "";
+        String decoded = decodePropId(name);
+        if (!decoded.startsWith("notion://")) return name;
+        String tail = decoded.substring(decoded.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
+        switch (tail) {
+            case "task_to_project_relation":
+            case "project_relation":
+                return "Project";
+            case "parent_task_relation":
+                return "母任務";
+            case "sub_task_relation":
+            case "subtask_relation":
+                return "子任務";
+            case "auto_increment_id":
+                return "ID";
+            case "assignee":
+            case "assignee_property":
+                return "Assignee";
+            case "status":
+            case "status_property":
+                return "Status";
+            case "due_date":
+            case "due_date_property":
+                return "Due";
+            default:
+                String cleaned = tail.replace("_relation", "").replace("_property", "").replace('_', ' ').trim();
+                if (cleaned.isEmpty()) return "系統欄位";
+                return Character.toUpperCase(cleaned.charAt(0)) + cleaned.substring(1);
+        }
     }
 
     private static JSONObject resolvePropertyIdsInFilter(JSONObject filter, Map<String, String> propIdToName) {
@@ -2235,7 +2470,7 @@ public final class NotionManager {
             }
             if (copy.has("property")) {
                 String rawProp = optCleanString(copy, "property");
-                copy.put("property", resolvePropNameFromLookup(rawProp, propIdToName));
+                copy.put("property", resolvePropNameRaw(rawProp, propIdToName));
             }
             return copy;
         } catch (Exception e) {
@@ -2276,7 +2511,7 @@ public final class NotionManager {
                     // Empty `{}` means a quick-filter pill in the bar with no criteria selected yet
                     if (qCond == null || qCond.length() == 0) continue;
 
-                    String propName = resolvePropNameFromLookup(qPropKey, propIdToName);
+                    String propName = resolvePropNameRaw(qPropKey, propIdToName);
                     if (propName.isEmpty()) continue;
 
                     JSONObject qClause = attachPropToQuickFilterCondition(propName, qCond);
@@ -2348,6 +2583,9 @@ public final class NotionManager {
         for (NotionSource src : sources) {
             if (CalendarWidgetProvider.isHiddenInAllProfiles(context, src.sourceKey)) {
                 continue;
+            }
+            if (src.hasNoDateColumn()) {
+                continue; // listed for 1:1 parity with Notion's view switcher, but nothing to place on a calendar
             }
             try {
                 String fKey = src.filterJson == null ? "" : src.filterJson;
@@ -2990,10 +3228,40 @@ public final class NotionManager {
 
     private static String extractEmoji(JSONObject iconObj) {
         if (iconObj == null) return "";
-        if ("emoji".equals(iconObj.optString("type"))) {
+        String type = iconObj.optString("type");
+        if ("emoji".equals(type)) {
             return optCleanString(iconObj, "emoji");
         }
+        if ("icon".equals(type)) {
+            JSONObject inner = iconObj.optJSONObject("icon");
+            String name = inner != null ? optCleanString(inner, "name") : optCleanString(iconObj, "name");
+            return notionNativeIconGlyph(name);
+        }
         return "";
+    }
+
+    /**
+     * Maps Notion's built-in icon names (`{"type":"icon","icon":{"name":"bullseye"}}`) to clean,
+     * monochrome-friendly glyphs so 瀏覽模式 icons match what the user sees in Notion's view switcher.
+     */
+    static String notionNativeIconGlyph(String rawName) {
+        if (TextUtils.isEmpty(rawName)) return "";
+        String n = rawName.toLowerCase(Locale.ROOT).trim();
+        if (n.contains("bullseye") || n.contains("target")) return "◎";
+        if (n.contains("calendar")) return "📅";
+        if (n.contains("table") || n.contains("grid")) return "⊞";
+        if (n.contains("board") || n.contains("kanban") || n.contains("columns")) return "▤";
+        if (n.contains("gallery") || n.contains("image") || n.contains("photo")) return "▦";
+        if (n.contains("timeline") || n.contains("chart") || n.contains("gantt")) return "📊";
+        if (n.contains("list") || n.contains("bullet")) return "☰";
+        if (n.contains("check") || n.contains("inbox") || n.contains("todo")) return "☑";
+        if (n.contains("star")) return "☆";
+        if (n.contains("heart")) return "♡";
+        if (n.contains("flag")) return "⚑";
+        if (n.contains("home") || n.contains("house")) return "⌂";
+        if (n.contains("clock") || n.contains("time")) return "◷";
+        if (n.contains("bookmark")) return "🔖";
+        return "◆";
     }
 
     private static String optCleanString(JSONObject obj, String key) {
@@ -3610,7 +3878,11 @@ public final class NotionManager {
         if ("PATCH".equalsIgnoreCase(method)) {
             return executeNotionTlsPatch(token, path, jsonBody, version, betaHeader);
         }
-        for (int attempt = 0; attempt < 3; attempt++) {
+        // Notion rate-limits bursts (~3 req/s). A workspace scan issues 50+ sequential view/schema
+        // requests, so retry 429/503/529 generously instead of silently dropping a 瀏覽模式.
+        final int maxAttempts = 6;
+        final int[] backoffSec = {1, 2, 3, 4, 6};
+        for (int attempt = 0; attempt < maxAttempts; attempt++) {
             HttpURLConnection conn = null;
             try {
                 conn = (HttpURLConnection) new URL(API_BASE + path).openConnection();
@@ -3633,11 +3905,11 @@ public final class NotionManager {
                 }
 
                 int code = conn.getResponseCode();
-                if ((code == 429 || code == 503 || code == 529) && attempt < 2) {
-                    int retrySec = 1 + attempt;
+                if ((code == 429 || code == 503 || code == 529) && attempt < maxAttempts - 1) {
+                    int retrySec = backoffSec[Math.min(attempt, backoffSec.length - 1)];
                     try {
                         String hdr = conn.getHeaderField("Retry-After");
-                        if (hdr != null) retrySec = Math.min(5, Math.max(1, Integer.parseInt(hdr.trim())));
+                        if (hdr != null) retrySec = Math.min(10, Math.max(retrySec, Integer.parseInt(hdr.trim())));
                     } catch (Exception ignored) {
                     }
                     conn.disconnect();
@@ -3668,7 +3940,7 @@ public final class NotionManager {
                 }
                 return new HttpResult(code, respText, errMsg);
             } catch (Exception e) {
-                if (attempt == 2) {
+                if (attempt >= 2) {
                     return new HttpResult(-1, "", e.getMessage() != null ? e.getMessage() : "網路連線異常");
                 }
             } finally {

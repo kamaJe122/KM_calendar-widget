@@ -134,7 +134,11 @@ public final class ReorderableCalendarList {
                         ? (modeName + " · " + src.layoutHint)
                         : modeName;
 
-                if (!TextUtils.isEmpty(filterSummary)) {
+                if (src.hasNoDateColumn()) {
+                    String noDate = modeName + " · 此瀏覽模式的資料來源無日期欄位或尚未授權 Integration · 0 筆";
+                    this.inGroupSubtitle = noDate;
+                    this.standaloneSubtitle = noDate;
+                } else if (!TextUtils.isEmpty(filterSummary)) {
                     String extraHint = !TextUtils.isEmpty(src.layoutHint)
                             && src.layoutHint.contains("分組：")
                             ? (" · " + src.layoutHint) : "";
@@ -856,21 +860,24 @@ public final class ReorderableCalendarList {
             if (group.headerSubtitleTv == null) return;
             int dateCols = 0;
             int viewModes = 0;
+            int customCount = 0;
             for (MemberEntry m : group.members) {
-                if (m.row.notionSrc != null && m.row.notionSrc.isDateColumnSource()) {
+                NotionManager.NotionSource ns = m.row.notionSrc;
+                if (ns != null && ns.sourceKey != null && ns.sourceKey.startsWith("notion:custom:")) {
+                    // User-added custom lists are NOT Notion 瀏覽模式 — count separately so the
+                    // header always matches Notion's own "N 個瀏覽模式".
+                    customCount++;
+                } else if (ns != null && ns.isDateColumnSource()) {
                     dateCols++;
                 } else {
                     viewModes++;
                 }
             }
-            String counts;
-            if (dateCols > 0 && viewModes > 0) {
-                counts = dateCols + " 個日期欄位 ＋ " + viewModes + " 個瀏覽模式";
-            } else if (dateCols > 0) {
-                counts = dateCols + " 個日期欄位";
-            } else {
-                counts = viewModes + " 個瀏覽模式";
-            }
+            List<String> parts = new ArrayList<>(3);
+            if (dateCols > 0) parts.add(dateCols + " 個日期欄位");
+            if (viewModes > 0) parts.add(viewModes + " 個瀏覽模式");
+            if (customCount > 0) parts.add(customCount + " 個自訂");
+            String counts = parts.isEmpty() ? "0 個清單" : TextUtils.join(" ＋ ", parts);
             String state = group.collapsed
                     ? "已收合 · 點此展開"
                     : "點「ⓘ」看篩選條件 · 拖出或點「↗獨立」可單獨排";
