@@ -287,6 +287,30 @@ public final class NotionManager {
             return displayName;
         }
 
+        /** Clean database title (without internal `[日期欄位]` tags) for event editor target dropdowns. */
+        public String writableTargetTitle(boolean includeDateProp) {
+            String base = !TextUtils.isEmpty(displayName) ? displayName : shortLabel;
+            if (base == null) base = "Notion 資料庫";
+            int tagIdx = base.indexOf(" · [日期欄位]");
+            if (tagIdx > 0) {
+                base = base.substring(0, tagIdx).trim();
+            } else if (!TextUtils.isEmpty(shortLabel)) {
+                int parenIdx = shortLabel.lastIndexOf(" (");
+                base = (parenIdx > 0 && !includeDateProp)
+                        ? shortLabel.substring(0, parenIdx).trim()
+                        : shortLabel.trim();
+            }
+            if (includeDateProp && !TextUtils.isEmpty(datePropName)
+                    && !base.endsWith("(" + datePropName + ")")
+                    && !base.endsWith("（" + datePropName + "）")) {
+                base = base + "（" + datePropName + "）";
+            }
+            if (!TextUtils.isEmpty(iconEmoji) && !base.startsWith(iconEmoji)) {
+                return iconEmoji + " " + base;
+            }
+            return base;
+        }
+
         /** Canonical database-level key uniting all date columns / views of the same Notion database. */
         public String databaseGroupKey() {
             String raw = !TextUtils.isEmpty(databaseId) ? databaseId : dataSourceId;

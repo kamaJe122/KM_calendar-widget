@@ -769,7 +769,7 @@ public final class ReorderableCalendarList {
             if (row == null || row.notionSrc == null) return;
             String detailText = NotionManager.buildFullSourceDetailText(
                     row.notionSrc, row.groupTitle, row.eventCount);
-            new AlertDialog.Builder(activity)
+            new AlertDialog.Builder(activity, AppTheme.dialogTheme(palette))
                     .setTitle(row.inGroupTitle)
                     .setMessage(detailText)
                     .setPositiveButton("知道了", null)

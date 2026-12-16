@@ -188,6 +188,27 @@ public final class AppTheme {
         return isDark ? DARK : LIGHT;
     }
 
+    /** Explicit Light/Dark Activity theme so system widgets never invert against in-app theme. */
+    public static int activityTheme(Context context) {
+        return resolveIsDark(context)
+                ? R.style.Theme_KMCalendar_Dark_NoActionBar
+                : R.style.Theme_KMCalendar_Light_NoActionBar;
+    }
+
+    /** Explicit Light/Dark AlertDialog / Picker theme matching the active palette. */
+    public static int dialogTheme(Palette palette) {
+        boolean dark = palette != null && palette.isDark;
+        return dark
+                ? android.R.style.Theme_DeviceDefault_Dialog_Alert
+                : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
+    }
+
+    public static int dialogTheme(Context context) {
+        return resolveIsDark(context)
+                ? android.R.style.Theme_DeviceDefault_Dialog_Alert
+                : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
+    }
+
     /**
      * Resolves an event or calendar swatch color for display, converting any color to pure
      * high-contrast Black/White when Monochrome Mode is active.

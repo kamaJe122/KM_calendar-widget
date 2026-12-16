@@ -60,9 +60,11 @@ import java.time.YearMonth;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -113,23 +115,46 @@ public final class CalendarDialogs {
         final CalendarDataRepository.SystemCalendarItem sysCal;
         final NotionManager.NotionSource notionSrc;
         final int color;
-        final String displayLabel;
+        final String collapsedLabel;
+        final String dropdownTitle;
+        final String dropdownSubtitle;
+        final String orderKey;
+        final String groupOrderKey;
+        final boolean synced;
 
         TargetDestination(CalendarDataRepository.SystemCalendarItem sysCal) {
             this.isNotion = false;
             this.sysCal = sysCal;
             this.notionSrc = null;
             this.color = sysCal.color;
-            this.displayLabel = "📅 " + sysCal.displayName
-                    + (TextUtils.isEmpty(sysCal.accountName) ? "" : " (" + sysCal.accountName + ")");
+            boolean sameAsAccount = !TextUtils.isEmpty(sysCal.accountName)
+                    && sysCal.accountName.equalsIgnoreCase(sysCal.displayName);
+            boolean isGoogle = sysCal.accountType != null && sysCal.accountType.contains("google");
+            this.dropdownTitle = "📅 " + sysCal.displayName;
+            this.dropdownSubtitle = TextUtils.isEmpty(sysCal.accountName)
+                    ? "本機日曆"
+                    : ((isGoogle ? "Google 日曆 · " : "系統日曆 · ") + sysCal.accountName);
+            this.collapsedLabel = "📅 " + sysCal.displayName
+                    + (!TextUtils.isEmpty(sysCal.accountName) && !sameAsAccount
+                    ? "（" + sysCal.accountName + "）" : "");
+            this.orderKey = "sys:" + sysCal.id;
+            this.groupOrderKey = "";
+            this.synced = sysCal.synced;
         }
 
-        TargetDestination(Context ctx, NotionManager.NotionSource src) {
+        TargetDestination(Context ctx, NotionManager.NotionSource src, boolean multiDatePropsInDb) {
             this.isNotion = true;
             this.sysCal = null;
             this.notionSrc = src;
             this.color = NotionManager.getSourceColor(ctx, src);
-            this.displayLabel = "📓 Notion · " + src.fullTitleWithIcon();
+            String cleanTitle = src.writableTargetTitle(multiDatePropsInDb);
+            this.dropdownTitle = "📓 " + cleanTitle;
+            this.dropdownSubtitle = "Notion 資料庫"
+                    + (TextUtils.isEmpty(src.datePropName) ? "" : (" · 日期欄位：" + src.datePropName));
+            this.collapsedLabel = "📓 " + cleanTitle;
+            this.orderKey = src.sourceKey != null ? src.sourceKey : "";
+            this.groupOrderKey = src.databaseGroupKey();
+            this.synced = true;
         }
     }
 
@@ -340,7 +365,7 @@ public final class CalendarDialogs {
             current[0] = current[0].plusDays(1);
             reload[0].run();
         });
-        titleCol.setOnClickListener(v -> new DatePickerDialog(activity, (dp, y, m, dd) -> {
+        titleCol.setOnClickListener(v -> new DatePickerDialog(activity, AppTheme.dialogTheme(activity), (dp, y, m, dd) -> {
             current[0] = LocalDate.of(y, m + 1, dd);
             reload[0].run();
         }, current[0].getYear(), current[0].getMonthValue() - 1, current[0].getDayOfMonth()).show());
@@ -476,7 +501,7 @@ public final class CalendarDialogs {
         }
         final boolean isRecurring = sysMeta != null && sysMeta.recurring;
 
-        // ---- Destinations (writable Google calendars + writable Notion databases)
+        // ---- Destinations (writable Google calendars + writable Notion databases, ordered by user's 日曆排序)
         final List<TargetDestination> destinations = new ArrayList<>();
         if (!readOnly && (!isEdit || (editingSystem && !isRecurring))) {
             for (CalendarDataRepository.SystemCalendarItem c : CalendarDataRepository.loadSystemCalendars(activity)) {
@@ -484,9 +509,34 @@ public final class CalendarDialogs {
             }
         }
         if (!isEdit) {
-            for (NotionManager.NotionSource ns : NotionManager.getWritableNotionSources(activity)) {
-                destinations.add(new TargetDestination(activity, ns));
+            List<NotionManager.NotionSource> writableNotion = NotionManager.getWritableNotionSources(activity);
+            Map<String, Integer> dbPropCounts = new HashMap<>();
+            for (NotionManager.NotionSource ns : writableNotion) {
+                String gk = ns.databaseGroupKey();
+                dbPropCounts.put(gk, dbPropCounts.getOrDefault(gk, 0) + 1);
             }
+            for (NotionManager.NotionSource ns : writableNotion) {
+                boolean multiProps = dbPropCounts.getOrDefault(ns.databaseGroupKey(), 1) > 1;
+                destinations.add(new TargetDestination(activity, ns, multiProps));
+            }
+        }
+        if (destinations.size() > 1) {
+            Map<String, Integer> rankMap = AppPrefs.getCalendarOrderRankMap(activity);
+            Set<String> hiddenSet = AppPrefs.getAppHiddenCalendars(activity);
+            List<TargetDestination> origCopy = new ArrayList<>(destinations);
+            destinations.sort((a, b) -> {
+                boolean visA = a.synced && !hiddenSet.contains(a.orderKey);
+                boolean visB = b.synced && !hiddenSet.contains(b.orderKey);
+                Integer ra = rankMap.get(a.orderKey);
+                if (ra == null && !TextUtils.isEmpty(a.groupOrderKey)) ra = rankMap.get(a.groupOrderKey);
+                Integer rb = rankMap.get(b.orderKey);
+                if (rb == null && !TextUtils.isEmpty(b.groupOrderKey)) rb = rankMap.get(b.groupOrderKey);
+                if (ra != null && rb != null && !ra.equals(rb)) return Integer.compare(ra, rb);
+                if (ra != null && rb == null) return -1;
+                if (ra == null && rb != null) return 1;
+                if (visA != visB) return visA ? -1 : 1;
+                return Integer.compare(origCopy.indexOf(a), origCopy.indexOf(b));
+            });
         }
         final boolean showDestSpinner = !destinations.isEmpty() && (!isEdit || destinations.size() > 1);
 
@@ -872,9 +922,11 @@ public final class CalendarDialogs {
         statusLabel.setText("Notion 狀態");
         statusLabel.setTextSize(12.5f);
         statusLabel.setTextColor(palette.textSecondary);
-        Spinner statusSpinner = new Spinner(activity);
+        Spinner statusSpinner = new Spinner(activity, Spinner.MODE_DROPDOWN);
+        configurePaletteSpinner(activity, statusSpinner, palette);
         statusCol.addView(statusLabel);
-        statusCol.addView(statusSpinner);
+        statusCol.addView(statusSpinner, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout statusRow = makeSheetRow(activity, palette, "🏷️", statusCol);
         statusRow.setVisibility(View.GONE);
         body.addView(statusRow);
@@ -896,31 +948,27 @@ public final class CalendarDialogs {
         LinearLayout calContent = new LinearLayout(activity);
         calContent.setOrientation(LinearLayout.VERTICAL);
         TextView calNameTv = new TextView(activity);
-        calNameTv.setTextSize(15f);
+        calNameTv.setTextSize(15.5f);
+        calNameTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         calNameTv.setTextColor(palette.textPrimary);
+        calNameTv.setPadding(0, dp(activity, 4), 0, dp(activity, 2));
         TextView calSubTv = new TextView(activity);
         calSubTv.setTextSize(12.5f);
         calSubTv.setTextColor(palette.textSecondary);
-        Spinner destSpinner = new Spinner(activity);
+        Spinner destSpinner = new Spinner(activity, Spinner.MODE_DROPDOWN);
+        configurePaletteSpinner(activity, destSpinner, palette);
         if (showDestSpinner) {
-            CharSequence[] labels = new CharSequence[destinations.size()];
-            for (int i = 0; i < destinations.size(); i++) {
-                TargetDestination td = destinations.get(i);
-                SpannableString sp = new SpannableString("● " + td.displayLabel);
-                sp.setSpan(new ForegroundColorSpan(td.color), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                labels[i] = sp;
-            }
-            ArrayAdapter<CharSequence> spinAdapter = new ArrayAdapter<>(
-                    activity, android.R.layout.simple_spinner_dropdown_item, labels);
-            destSpinner.setAdapter(spinAdapter);
+            destSpinner.setAdapter(makeDestinationSpinnerAdapter(activity, destSpinner, destinations, palette));
             destSpinner.setSelection(preselectDestIdx);
-            calContent.addView(destSpinner);
+            calContent.addView(destSpinner, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         } else {
             String calName;
             if (isEdit) {
                 calName = !TextUtils.isEmpty(existingEvent.calendarName) ? existingEvent.calendarName
                         : (editingNotion ? "Notion 日曆" : "系統行事曆");
-                if (!TextUtils.isEmpty(existingEvent.accountName) && !existingEvent.accountName.equals(calName)) {
+                if (!TextUtils.isEmpty(existingEvent.accountName)
+                        && !existingEvent.accountName.equalsIgnoreCase(calName)) {
                     calName = calName + "（" + existingEvent.accountName + "）";
                 }
             } else {
@@ -990,7 +1038,7 @@ public final class CalendarDialogs {
                 }
             }
 
-            new AlertDialog.Builder(activity)
+            new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
                     .setTitle("選擇此行程專屬顏色")
                     .setSingleChoiceItems(items, checkedIdx, (d, which) -> {
                         if (which == 0) {
@@ -1143,7 +1191,7 @@ public final class CalendarDialogs {
                     final int[] opts = {0, 5, 10, 15, 30, 60, 120, 1440, 2880, 10080};
                     String[] labels = new String[opts.length];
                     for (int i = 0; i < opts.length; i++) labels[i] = formatReminder(opts[i]);
-                    new AlertDialog.Builder(activity)
+                    new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
                             .setTitle("新增提醒")
                             .setItems(labels, (d, which) -> {
                                 userTouchedReminders[0] = true;
@@ -1283,7 +1331,7 @@ public final class CalendarDialogs {
             refreshTime.run();
         });
 
-        startTimeTv.setOnClickListener(v -> new TimePickerDialog(activity, (tp, h, min) -> {
+        startTimeTv.setOnClickListener(v -> new TimePickerDialog(activity, AppTheme.dialogTheme(activity), (tp, h, min) -> {
             java.time.LocalDateTime oldStart = startDate[0].atTime(startTime[0]);
             java.time.LocalDateTime oldEnd = endDate[0].atTime(endTime[0]);
             long dur = Math.max(15, java.time.Duration.between(oldStart, oldEnd).toMinutes());
@@ -1295,7 +1343,7 @@ public final class CalendarDialogs {
             refreshTime.run();
         }, startTime[0].getHour(), startTime[0].getMinute(), true).show());
 
-        endTimeTv.setOnClickListener(v -> new TimePickerDialog(activity, (tp, h, min) -> {
+        endTimeTv.setOnClickListener(v -> new TimePickerDialog(activity, AppTheme.dialogTheme(activity), (tp, h, min) -> {
             endTime[0] = LocalTime.of(h, min);
             if (endDate[0].equals(startDate[0]) && !endTime[0].isAfter(startTime[0])) {
                 endDate[0] = startDate[0].plusDays(1);
@@ -1303,7 +1351,7 @@ public final class CalendarDialogs {
             refreshTime.run();
         }, endTime[0].getHour(), endTime[0].getMinute(), true).show());
 
-        startDateTv.setOnClickListener(v -> new DatePickerDialog(activity, (dpv, y, m, d) -> {
+        startDateTv.setOnClickListener(v -> new DatePickerDialog(activity, AppTheme.dialogTheme(activity), (dpv, y, m, d) -> {
             LocalDate picked = LocalDate.of(y, m + 1, d);
             long span = endDate[0].toEpochDay() - startDate[0].toEpochDay();
             startDate[0] = picked;
@@ -1311,7 +1359,7 @@ public final class CalendarDialogs {
             refreshTime.run();
         }, startDate[0].getYear(), startDate[0].getMonthValue() - 1, startDate[0].getDayOfMonth()).show());
 
-        endDateTv.setOnClickListener(v -> new DatePickerDialog(activity, (dpv, y, m, d) -> {
+        endDateTv.setOnClickListener(v -> new DatePickerDialog(activity, AppTheme.dialogTheme(activity), (dpv, y, m, d) -> {
             LocalDate picked = LocalDate.of(y, m + 1, d);
             endDate[0] = picked.isBefore(startDate[0]) ? startDate[0] : picked;
             if (!allDay[0] && endDate[0].equals(startDate[0]) && !endTime[0].isAfter(startTime[0])) {
@@ -1361,8 +1409,8 @@ public final class CalendarDialogs {
                         display.add("（保持預設／不變更）");
                         display.addAll(schema.statusOptions);
                         statusLabel.setText("Notion 欄位：" + schema.statusPropName);
-                        statusSpinner.setAdapter(new ArrayAdapter<>(
-                                activity, android.R.layout.simple_spinner_dropdown_item, display));
+                        statusSpinner.setAdapter(makeStringSpinnerAdapter(
+                                activity, statusSpinner, display, palette));
                         String target;
                         if (isCopyDraft && !TextUtils.isEmpty(draft.notionStatus)) {
                             target = draft.notionStatus;
@@ -1497,7 +1545,7 @@ public final class CalendarDialogs {
         // ---- Delete (scope aware for recurring Google events)
         deleteBtn.setOnClickListener(v -> {
             if (editingNotion) {
-                new AlertDialog.Builder(activity)
+                new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
                         .setTitle("移至 Notion 垃圾桶")
                         .setMessage("確定要在 Notion 將「" + existingEvent.title + "」移至垃圾桶嗎？")
                         .setPositiveButton("刪除", (d, w) -> {
@@ -1534,7 +1582,7 @@ public final class CalendarDialogs {
                     afterSystemDelete(activity, dialog, callbacks, ok);
                 });
             } else {
-                new AlertDialog.Builder(activity)
+                new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
                         .setTitle("刪除活動")
                         .setMessage("確定要刪除「" + existingEvent.title + "」並同步回來源日曆嗎？")
                         .setPositiveButton("刪除", (d, w) -> {
@@ -1765,7 +1813,7 @@ public final class CalendarDialogs {
             }
             if (confirmShowing[0]) return;
             confirmShowing[0] = true;
-            AlertDialog confirm = new AlertDialog.Builder(activity)
+            AlertDialog confirm = new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
                     .setTitle(isCopyDraft ? "尚未儲存複製的行程" : "尚未儲存變更")
                     .setMessage(isCopyDraft
                             ? "您剛複製了此行程但尚未儲存，是否要儲存？"
@@ -1967,7 +2015,7 @@ public final class CalendarDialogs {
             items[2] = "所有活動（整個重複系列）";
         }
         final int[] chosen = {0};
-        new AlertDialog.Builder(activity)
+        new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
                 .setTitle(title)
                 .setSingleChoiceItems(items, 0, (d, which) -> chosen[0] = which)
                 .setPositiveButton(positive, (d, w) -> {
@@ -2021,7 +2069,7 @@ public final class CalendarDialogs {
     }
 
     private static void showError(Activity activity, String title, String message) {
-        new AlertDialog.Builder(activity)
+        new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
                 .setTitle(title)
                 .setMessage(message)
                 .setPositiveButton("好", null)
@@ -2148,6 +2196,171 @@ public final class CalendarDialogs {
         g.setColor(color);
         g.setCornerRadius(radiusPx);
         return g;
+    }
+
+    private static void configurePaletteSpinner(Activity activity, Spinner spinner, AppTheme.Palette palette) {
+        applyRipple(spinner, false);
+        spinner.setPadding(0, 0, 0, 0);
+        GradientDrawable popupBg = new GradientDrawable();
+        popupBg.setColor(palette.cardElevated);
+        popupBg.setCornerRadius(dp(activity, 14));
+        popupBg.setStroke(dp(activity, 1), palette.gridBorder);
+        spinner.setPopupBackgroundDrawable(popupBg);
+    }
+
+    private static ArrayAdapter<TargetDestination> makeDestinationSpinnerAdapter(
+            Activity activity,
+            Spinner spinner,
+            List<TargetDestination> items,
+            AppTheme.Palette palette) {
+        return new ArrayAdapter<TargetDestination>(activity, 0, items) {
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                TargetDestination td = items.get(position);
+                LinearLayout row = new LinearLayout(activity);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(0, dp(activity, 5), dp(activity, 4), dp(activity, 5));
+
+                TextView tv = new TextView(activity);
+                tv.setText(td.collapsedLabel);
+                tv.setTextSize(15.5f);
+                tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+                tv.setTextColor(palette.textPrimary);
+                tv.setMaxLines(2);
+                tv.setEllipsize(TextUtils.TruncateAt.END);
+                row.addView(tv, new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                TextView arrow = new TextView(activity);
+                arrow.setText("▾");
+                arrow.setTextSize(14f);
+                arrow.setTypeface(Typeface.DEFAULT_BOLD);
+                arrow.setTextColor(palette.textSecondary);
+                arrow.setPadding(dp(activity, 8), 0, dp(activity, 4), 0);
+                row.addView(arrow);
+                return row;
+            }
+
+            @Override
+            public View getDropDownView(int position, View convertView, ViewGroup parent) {
+                TargetDestination td = items.get(position);
+                boolean selected = (position == spinner.getSelectedItemPosition());
+
+                LinearLayout row = new LinearLayout(activity);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(activity, 14), dp(activity, 11), dp(activity, 14), dp(activity, 11));
+                row.setBackgroundColor(selected ? palette.chipBg : palette.cardElevated);
+
+                View dot = new View(activity);
+                GradientDrawable dotBg = new GradientDrawable();
+                dotBg.setShape(GradientDrawable.OVAL);
+                dotBg.setColor(td.color);
+                dotBg.setStroke(dp(activity, 1), palette.divider);
+                dot.setBackground(dotBg);
+                row.addView(dot, new LinearLayout.LayoutParams(dp(activity, 12), dp(activity, 12)));
+
+                LinearLayout col = new LinearLayout(activity);
+                col.setOrientation(LinearLayout.VERTICAL);
+                LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                colLp.setMarginStart(dp(activity, 12));
+
+                TextView titleTv = new TextView(activity);
+                titleTv.setText(td.dropdownTitle);
+                titleTv.setTextSize(14.5f);
+                titleTv.setTypeface(selected
+                        ? Typeface.DEFAULT_BOLD
+                        : Typeface.create("sans-serif-medium", Typeface.NORMAL));
+                titleTv.setTextColor(palette.textPrimary);
+                titleTv.setMaxLines(2);
+                titleTv.setEllipsize(TextUtils.TruncateAt.END);
+                col.addView(titleTv);
+
+                if (!TextUtils.isEmpty(td.dropdownSubtitle)) {
+                    TextView subTv = new TextView(activity);
+                    subTv.setText(td.dropdownSubtitle);
+                    subTv.setTextSize(12f);
+                    subTv.setTextColor(palette.textSecondary);
+                    subTv.setMaxLines(1);
+                    subTv.setEllipsize(TextUtils.TruncateAt.END);
+                    col.addView(subTv);
+                }
+                row.addView(col, colLp);
+
+                TextView checkTv = new TextView(activity);
+                checkTv.setText(selected ? "✓" : "");
+                checkTv.setTextSize(15f);
+                checkTv.setTypeface(Typeface.DEFAULT_BOLD);
+                checkTv.setTextColor(palette.textPrimary);
+                checkTv.setPadding(dp(activity, 8), 0, 0, 0);
+                row.addView(checkTv);
+                return row;
+            }
+        };
+    }
+
+    private static ArrayAdapter<String> makeStringSpinnerAdapter(
+            Activity activity,
+            Spinner spinner,
+            List<String> items,
+            AppTheme.Palette palette) {
+        return new ArrayAdapter<String>(activity, 0, items) {
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                LinearLayout row = new LinearLayout(activity);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(0, dp(activity, 6), dp(activity, 4), dp(activity, 6));
+
+                TextView tv = new TextView(activity);
+                tv.setText(items.get(position));
+                tv.setTextSize(15f);
+                tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+                tv.setTextColor(palette.textPrimary);
+                tv.setSingleLine(true);
+                tv.setEllipsize(TextUtils.TruncateAt.END);
+                row.addView(tv, new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                TextView arrow = new TextView(activity);
+                arrow.setText("▾");
+                arrow.setTextSize(14f);
+                arrow.setTypeface(Typeface.DEFAULT_BOLD);
+                arrow.setTextColor(palette.textSecondary);
+                arrow.setPadding(dp(activity, 8), 0, dp(activity, 4), 0);
+                row.addView(arrow);
+                return row;
+            }
+
+            @Override
+            public View getDropDownView(int position, View convertView, ViewGroup parent) {
+                boolean selected = (position == spinner.getSelectedItemPosition());
+                LinearLayout row = new LinearLayout(activity);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(activity, 16), dp(activity, 12), dp(activity, 16), dp(activity, 12));
+                row.setBackgroundColor(selected ? palette.chipBg : palette.cardElevated);
+
+                TextView tv = new TextView(activity);
+                tv.setText(items.get(position));
+                tv.setTextSize(14.5f);
+                tv.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+                tv.setTextColor(palette.textPrimary);
+                row.addView(tv, new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                TextView checkTv = new TextView(activity);
+                checkTv.setText(selected ? "✓" : "");
+                checkTv.setTextSize(15f);
+                checkTv.setTypeface(Typeface.DEFAULT_BOLD);
+                checkTv.setTextColor(palette.textPrimary);
+                checkTv.setPadding(dp(activity, 8), 0, 0, 0);
+                row.addView(checkTv);
+                return row;
+            }
+        };
     }
 
     private static void applyRipple(View v, boolean borderless) {
@@ -2307,7 +2520,7 @@ public final class CalendarDialogs {
         resultList.setDividerHeight(0);
         final List<CalendarEvent> results = new ArrayList<>();
 
-        AlertDialog dialog = new AlertDialog.Builder(activity)
+        AlertDialog dialog = new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
                 .setView(root)
                 .setNegativeButton("關閉", null)
                 .create();
@@ -2431,7 +2644,7 @@ public final class CalendarDialogs {
         yearRow.addView(nextY);
         root.addView(yearRow);
 
-        AlertDialog dialog = new AlertDialog.Builder(activity)
+        AlertDialog dialog = new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
                 .setView(root)
                 .create();
 
@@ -2473,7 +2686,7 @@ public final class CalendarDialogs {
             LocalDate base = LocalDate.now();
             int initDay = Math.min(base.getDayOfMonth(),
                     YearMonth.of(yearHolder[0], currentYm.getMonthValue()).lengthOfMonth());
-            new DatePickerDialog(activity, (dpv, y, m, d) ->
+            new DatePickerDialog(activity, AppTheme.dialogTheme(activity), (dpv, y, m, d) ->
                     callbacks.onJumpToDateAndView(LocalDate.of(y, m + 1, d), -1),
                     yearHolder[0], currentYm.getMonthValue() - 1, initDay).show();
         });

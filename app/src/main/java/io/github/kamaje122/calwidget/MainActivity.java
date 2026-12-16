@@ -167,6 +167,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        setTheme(AppTheme.activityTheme(this));
         super.onCreate(savedInstanceState);
 
         // Forward legacy launcher APPWIDGET_CONFIGURE intents cleanly to WidgetConfigActivity
@@ -1052,7 +1053,7 @@ public class MainActivity extends Activity {
     }
 
     private void showNotionColorPickerFromDrawer(ReorderableCalendarList.CalendarRow row) {
-        new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
                 .setTitle("自訂「" + row.title + "」顏色")
                 .setItems(buildNotionPaletteMenuItems(), (d, which) -> {
                     NotionManager.setSourceColor(this, row.key, NotionManager.NOTION_PALETTE[which]);
@@ -1065,7 +1066,7 @@ public class MainActivity extends Activity {
 
     private void showNotionGroupColorPickerFromDrawer(
             String groupKey, String groupTitle, List<ReorderableCalendarList.CalendarRow> groupRows) {
-        new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
                 .setTitle("套用整組「" + groupTitle + "」顏色")
                 .setItems(buildNotionPaletteMenuItems(), (d, which) -> {
                     List<NotionManager.NotionSource> srcs = new ArrayList<>(groupRows.size());
@@ -1186,7 +1187,7 @@ public class MainActivity extends Activity {
                 break;
             }
         }
-        new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
                 .setTitle("Notion 行程預設提醒時間")
                 .setSingleChoiceItems(labels, checked, (d, which) -> {
                     AppPrefs.setNotionDefaultReminderMinutes(this, opts[which]);
@@ -1215,7 +1216,7 @@ public class MainActivity extends Activity {
                 break;
             }
         }
-        new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
                 .setTitle("通知「延後」預設時間")
                 .setSingleChoiceItems(labels, checked, (d, which) -> {
                     AppPrefs.setSnoozeMinutes(this, opts[which]);
@@ -1247,7 +1248,7 @@ public class MainActivity extends Activity {
                 break;
             }
         }
-        new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
                 .setTitle("✋ 長按事件拖曳偵測時間")
                 .setSingleChoiceItems(labels, checked, (d, which) -> {
                     d.dismiss();
@@ -1287,7 +1288,7 @@ public class MainActivity extends Activity {
         input.setTextColor(palette.textPrimary);
         box.addView(input);
 
-        new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
                 .setTitle("✏️ 自訂長按拖曳偵測秒數")
                 .setView(box)
                 .setPositiveButton("儲存", (d, w) -> {

@@ -102,6 +102,7 @@ public class WidgetConfigActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        setTheme(AppTheme.activityTheme(this));
         super.onCreate(savedInstanceState);
         palette = AppTheme.of(this);
         buildShellHierarchy();
@@ -1304,13 +1305,15 @@ public class WidgetConfigActivity extends Activity {
         EditText input = new EditText(this);
         input.setHint("例如：主桌面月曆、工作排班、家庭行事曆");
         input.setText(CalendarWidgetProvider.getRawWidgetNickname(this, editingProfileId));
+        input.setTextColor(palette.textPrimary);
+        input.setHintTextColor(palette.textSecondary);
         input.setSingleLine(true);
         LinearLayout wrap = new LinearLayout(this);
         wrap.setPadding(dp(20), dp(12), dp(20), 0);
         wrap.addView(input, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
                 .setTitle("修改小工具 #" + editingProfileId + " 名稱")
                 .setView(wrap)
                 .setPositiveButton("儲存", (d, w) -> {
@@ -1324,7 +1327,7 @@ public class WidgetConfigActivity extends Activity {
 
     private void confirmCopyToAllWidgets() {
         String srcName = CalendarWidgetProvider.getWidgetName(this, editingProfileId);
-        new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
                 .setTitle("套用到所有小工具")
                 .setMessage("要把「" + srcName + "」的顯示設定與勾選日曆，一併套用到手機上所有桌面小工具嗎？")
                 .setPositiveButton("全部套用", (d, w) -> {
@@ -1343,13 +1346,14 @@ public class WidgetConfigActivity extends Activity {
         EditText input = new EditText(this);
         input.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
         input.setText(String.format(Locale.US, cur % 100 == 0 ? "%.1f" : "%.2f", initSec));
+        input.setTextColor(palette.textPrimary);
         input.setSelection(input.getText().length());
         LinearLayout wrap = new LinearLayout(this);
         wrap.setPadding(dp(20), dp(12), dp(20), 0);
         wrap.addView(input, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
                 .setTitle("✏️ 自訂長按拖曳偵測秒數")
                 .setMessage("輸入按住事件幾秒後啟動拖曳（0.15 ～ 3.0 秒；輸入 0 關閉）：")
                 .setView(wrap)
@@ -1383,7 +1387,7 @@ public class WidgetConfigActivity extends Activity {
         int cur = AppPrefs.getNotionDefaultReminderMinutes(this);
         int checked = 2;
         for (int i = 0; i < opts.length; i++) if (opts[i] == cur) checked = i;
-        new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
                 .setTitle("Notion 行程預設提醒時間")
                 .setSingleChoiceItems(labels, checked, (d, which) -> {
                     AppPrefs.setNotionDefaultReminderMinutes(this, opts[which]);
@@ -1401,7 +1405,7 @@ public class WidgetConfigActivity extends Activity {
         int cur = AppPrefs.getSnoozeMinutes(this);
         int checked = 1;
         for (int i = 0; i < opts.length; i++) if (opts[i] == cur) checked = i;
-        new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
                 .setTitle("通知「延後」預設時間")
                 .setSingleChoiceItems(labels, checked, (d, which) -> {
                     AppPrefs.setSnoozeMinutes(this, opts[which]);
@@ -1464,7 +1468,7 @@ public class WidgetConfigActivity extends Activity {
     }
 
     private void showNotionGuideDialog() {
-        new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
                 .setTitle("📓 Notion 串接三步驟教學")
                 .setMessage(getString(R.string.notion_guide))
                 .setPositiveButton("前往 Notion 設定頁 ↗", (d, w) -> openUrl(NOTION_INTEGRATIONS_URL))
@@ -1500,13 +1504,15 @@ public class WidgetConfigActivity extends Activity {
     private void showAddNotionByUrlDialog() {
         EditText input = new EditText(this);
         input.setHint("貼上 Notion 資料庫網址 (https://www.notion.so/...) 或 32 碼 ID");
+        input.setTextColor(palette.textPrimary);
+        input.setHintTextColor(palette.textSecondary);
         input.setMaxLines(3);
         LinearLayout wrap = new LinearLayout(this);
         wrap.setPadding(dp(20), dp(12), dp(20), 0);
         wrap.addView(input, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
                 .setTitle("🔗 貼上資料庫連結／ID 加入")
                 .setView(wrap)
                 .setPositiveButton("讀取並加入", (d, w) -> {
@@ -1536,7 +1542,7 @@ public class WidgetConfigActivity extends Activity {
     }
 
     private void confirmClearNotion() {
-        new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
                 .setTitle("中斷 Notion 連結")
                 .setMessage("確定要清除本機儲存的 Notion Token 與快取行程嗎？")
                 .setPositiveButton("中斷並清除", (d, w) -> {
@@ -1561,7 +1567,7 @@ public class WidgetConfigActivity extends Activity {
             NotionManager.NotionDatabaseMeta db = ws.databases.get(i);
             dbNames[i] = (TextUtils.isEmpty(db.iconEmoji) ? "" : db.iconEmoji + " ") + db.title;
         }
-        new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
                 .setTitle("選擇 Notion 資料庫")
                 .setItems(dbNames, (d1, dbIdx) -> promptViewForCustomNotion(ws.databases.get(dbIdx)))
                 .show();
@@ -1581,7 +1587,7 @@ public class WidgetConfigActivity extends Activity {
             viewLabels[i + 1] = badge + " " + vName
                     + (TextUtils.isEmpty(fSum) ? "（無篩選 · 全部項目）" : ("（" + fSum + "）"));
         }
-        new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
                 .setTitle("選擇要套用的檢視篩選清單")
                 .setItems(viewLabels, (d2, viewChoice) -> {
                     NotionManager.ViewOption chosenView = viewChoice == 0 ? null : db.views.get(viewChoice - 1);
@@ -1601,7 +1607,7 @@ public class WidgetConfigActivity extends Activity {
             NotionManager.DatePropOption p = db.dateProps.get(i);
             propLabels[i] = p.name + ("date".equals(p.type) ? "" : " (" + p.type + ")");
         }
-        new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
                 .setTitle("選擇日期欄位")
                 .setItems(propLabels, (d3, propIdx) ->
                         promptColorForCustomNotion(db, viewOrNull, db.dateProps.get(propIdx)))
@@ -1613,7 +1619,7 @@ public class WidgetConfigActivity extends Activity {
             NotionManager.ViewOption viewOrNull,
             NotionManager.DatePropOption dateProp) {
         CharSequence[] colorItems = buildColorMenuItems();
-        new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
                 .setTitle("選擇代表顏色")
                 .setItems(colorItems, (d4, colorIdx) -> {
                     int color = NotionManager.NOTION_PALETTE[colorIdx];
@@ -1641,7 +1647,7 @@ public class WidgetConfigActivity extends Activity {
 
     private void showSourceColorPicker(ReorderableCalendarList.CalendarRow row) {
         CharSequence[] items = buildColorMenuItems();
-        new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
                 .setTitle("自訂「" + row.title + "」代表色")
                 .setItems(items, (dialog, which) -> {
                     NotionManager.setSourceColor(this, row.key, NotionManager.NOTION_PALETTE[which]);
@@ -1654,7 +1660,7 @@ public class WidgetConfigActivity extends Activity {
     private void showGroupColorPicker(
             String groupKey, String groupTitle, List<ReorderableCalendarList.CalendarRow> groupRows) {
         CharSequence[] items = buildColorMenuItems();
-        new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
                 .setTitle("套用整組「" + groupTitle + "」代表色")
                 .setItems(items, (dialog, which) -> {
                     List<NotionManager.NotionSource> srcs = new ArrayList<>(groupRows.size());

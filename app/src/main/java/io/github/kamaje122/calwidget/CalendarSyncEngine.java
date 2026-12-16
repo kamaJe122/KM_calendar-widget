@@ -839,7 +839,7 @@ public final class CalendarSyncEngine {
                 (report.batterySaverOn || report.masterSyncOff || !report.disabledSyncAccounts.isEmpty())
                         ? (palette.isMonochrome ? palette.textPrimary : 0xFFD93025) : palette.selectedStroke);
 
-        AlertDialog dialog = new AlertDialog.Builder(activity)
+        AlertDialog dialog = new AlertDialog.Builder(activity, AppTheme.dialogTheme(palette))
                 .setView(scroll)
                 .setNegativeButton("關閉", null)
                 .create();
