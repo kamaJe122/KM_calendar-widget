@@ -26,8 +26,8 @@ android {
         applicationId = "io.github.kamaje122.calwidget"
         minSdk = 31
         targetSdk = 36
-        versionCode = 29
-        versionName = "3.8.7"
+        versionCode = 30
+        versionName = "3.9.0"
     }
 
     signingConfigs {
@@ -73,5 +73,6 @@ android {
 }
 
 dependencies {
-    // Pure Android SDK (zero external bloat, ultra-lightweight APK)
+    // Google Identity Services AuthorizationClient for 1-tap direct Google Calendar REST API v3 OAuth
+    implementation("com.google.android.gms:play-services-auth:21.5.1")
 }

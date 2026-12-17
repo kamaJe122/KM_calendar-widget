@@ -307,6 +307,16 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (GoogleCloudCalendarManager.handleActivityResult(this, requestCode, resultCode, data)) {
+            rebuildDrawerContent();
+            reloadCalendarData();
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         registerCalendarObserverIfPermitted();
@@ -919,6 +929,22 @@ public class MainActivity extends Activity {
                     .putExtra(WidgetConfigActivity.EXTRA_INITIAL_TAB, WidgetConfigActivity.TAB_INTERFACE));
         });
         drawerContent.addView(quickSubRow);
+
+        LinearLayout cloudDirectRow = new LinearLayout(this);
+        cloudDirectRow.setOrientation(LinearLayout.HORIZONTAL);
+        cloudDirectRow.setPadding(dp(4), dp(4), dp(4), dp(2));
+        boolean googleDirectOn = GoogleCloudCalendarManager.hasConnectedAccount(this);
+        addSegmentPill(cloudDirectRow,
+                googleDirectOn
+                        ? "☁️ Google 官方 API 直連：已啟用 ✓"
+                        : "☁️ 啟用 Google 官方 API 直連（0.5 秒）",
+                false,
+                () -> {
+                    drawerLayout.closeDrawer();
+                    startActivity(new Intent(this, WidgetConfigActivity.class)
+                            .putExtra(WidgetConfigActivity.EXTRA_INITIAL_TAB, WidgetConfigActivity.TAB_SYNC_UPDATE));
+                });
+        drawerContent.addView(cloudDirectRow);
 
         addDrawerDivider();
 

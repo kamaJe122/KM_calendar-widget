@@ -129,11 +129,13 @@ public final class CalendarSyncEngine {
     private static volatile int sWatchGeneration = 0;
     private static volatile long sMutationStartMs = 0L;
     private static volatile long sLastResumePullMs = 0L;
+    private static volatile long sLastDirectAutoPullMs = 0L;
     private static volatile int sCurrentState = STATE_IDLE;
     private static volatile String sCurrentMessage = "";
     private static volatile DirtyReport sLastReport = null;
     private static volatile Object sSystemSyncObserverHandle = null;
     private static volatile boolean sWasAnySyncActive = false;
+    private static volatile Runnable sPendingDirectMutationFlush = null;
 
     private CalendarSyncEngine() {
     }
@@ -157,6 +159,10 @@ public final class CalendarSyncEngine {
             sSystemSyncObserverHandle = ContentResolver.addStatusChangeListener(mask, obs);
         } catch (RuntimeException ignored) {
         }
+    }
+
+    public static void notifyExternalCloudPullApplied() {
+        notifySyncCompleted();
     }
 
     private static void notifySyncCompleted() {
@@ -195,50 +201,100 @@ public final class CalendarSyncEngine {
     public static void pushCalendarImmediate(Context context, long calendarId) {
         final Context appCtx = context.getApplicationContext();
         ensureSystemSyncObserver(appCtx);
-        SYNC_EXEC.execute(() -> {
-            if (calendarId > 0 && CalendarDataRepository.hasReadPermission(appCtx)) {
-                Uri calUri = ContentUris.withAppendedId(CalendarContract.Calendars.CONTENT_URI, calendarId);
-                String[] proj = {
-                        CalendarContract.Calendars.ACCOUNT_NAME,
-                        CalendarContract.Calendars.ACCOUNT_TYPE
-                };
-                try (Cursor c = appCtx.getContentResolver().query(calUri, proj, null, null, null)) {
-                    if (c != null && c.moveToFirst()) {
-                        String name = c.getString(0);
-                        String type = c.getString(1);
-                        if (!TextUtils.isEmpty(name) && !TextUtils.isEmpty(type)) {
-                            pushAccountInternal(appCtx, new Account(name, type));
-                            return;
-                        }
+        sMutationStartMs = System.currentTimeMillis();
+        if (GoogleCloudCalendarManager.hasConnectedAccount(appCtx)) {
+            scheduleCoalescedDirectFlush(appCtx, () -> pushCalendarViaSyncAdapter(appCtx, calendarId));
+            return;
+        }
+        SYNC_EXEC.execute(() -> pushCalendarViaSyncAdapter(appCtx, calendarId));
+    }
+
+    private static void pushCalendarViaSyncAdapter(Context appCtx, long calendarId) {
+        if (calendarId > 0 && CalendarDataRepository.hasReadPermission(appCtx)) {
+            Uri calUri = ContentUris.withAppendedId(CalendarContract.Calendars.CONTENT_URI, calendarId);
+            String[] proj = {
+                    CalendarContract.Calendars.ACCOUNT_NAME,
+                    CalendarContract.Calendars.ACCOUNT_TYPE
+            };
+            try (Cursor c = appCtx.getContentResolver().query(calUri, proj, null, null, null)) {
+                if (c != null && c.moveToFirst()) {
+                    String name = c.getString(0);
+                    String type = c.getString(1);
+                    if (!TextUtils.isEmpty(name) && !TextUtils.isEmpty(type)) {
+                        pushAccountInternal(appCtx, new Account(name, type));
+                        return;
                     }
-                } catch (RuntimeException ignored) {
                 }
+            } catch (RuntimeException ignored) {
             }
-            pushAllSyncedAccountsInternal(appCtx, true);
-        });
+        }
+        pushAllSyncedAccountsInternal(appCtx, true);
     }
 
     /** Called right after deleting or mutating when accountName + accountType are already known. */
     public static void pushAccountImmediate(Context context, String accountName, String accountType) {
         final Context appCtx = context.getApplicationContext();
         ensureSystemSyncObserver(appCtx);
-        SYNC_EXEC.execute(() -> {
-            if (!TextUtils.isEmpty(accountName) && !TextUtils.isEmpty(accountType)
-                    && !CalendarContract.ACCOUNT_TYPE_LOCAL.equals(accountType)) {
-                pushAccountInternal(appCtx, new Account(accountName, accountType));
-            } else {
-                pushAllSyncedAccountsInternal(appCtx, true);
+        sMutationStartMs = System.currentTimeMillis();
+        if (GoogleCloudCalendarManager.hasConnectedAccount(appCtx)) {
+            scheduleCoalescedDirectFlush(appCtx, () -> pushAccountViaSyncAdapter(appCtx, accountName, accountType));
+            return;
+        }
+        SYNC_EXEC.execute(() -> pushAccountViaSyncAdapter(appCtx, accountName, accountType));
+    }
+
+    private static void pushAccountViaSyncAdapter(Context appCtx, String accountName, String accountType) {
+        if (!TextUtils.isEmpty(accountName) && !TextUtils.isEmpty(accountType)
+                && !CalendarContract.ACCOUNT_TYPE_LOCAL.equals(accountType)) {
+            pushAccountInternal(appCtx, new Account(accountName, accountType));
+        } else {
+            pushAllSyncedAccountsInternal(appCtx, true);
+        }
+    }
+
+    /**
+     * Coalesces back-to-back local writes (e.g. `insertSystemEvent` followed immediately by
+     * `saveEventReminders` on the UI thread) by 120ms so one HTTPS REST call writes the event +
+     * reminders directly to `googleapis.com/calendar/v3` in ~0.4–0.8s, bypassing Battery Saver.
+     */
+    private static void scheduleCoalescedDirectFlush(Context appCtx, Runnable fallbackSyncAdapterTask) {
+        Runnable prev = sPendingDirectMutationFlush;
+        if (prev != null) {
+            MAIN_HANDLER.removeCallbacks(prev);
+        }
+        emitState(STATE_SYNCING, "☁️ 正在透過官方 API 直連寫入 Google 雲端…", sLastReport);
+        Runnable task = () -> SYNC_EXEC.execute(() -> {
+            long started = sMutationStartMs > 0L ? sMutationStartMs : System.currentTimeMillis();
+            GoogleCloudCalendarManager.FlushResult res =
+                    GoogleCloudCalendarManager.flushDirtyEventsBlocking(appCtx);
+            if (res.attemptedDirectApi && res.remainingDirty == 0) {
+                long elapsedMs = Math.max(120L, System.currentTimeMillis() - started);
+                String secStr = String.format(Locale.US, "%.1f", elapsedMs / 1000.0);
+                DirtyReport cleanReport = inspectDirtyQueue(appCtx);
+                for (Account acc : loadSyncedAccounts(appCtx)) {
+                    dispatchStage2FullSyncAndWakeGoogleApp(acc);
+                }
+                CalendarWidgetProvider.updateAll(appCtx);
+                notifySyncCompleted();
+                final int gen = ++sWatchGeneration;
+                emitState(STATE_SYNCED, "☁️ 已直連寫入 Google 雲端（" + secStr + " 秒）", cleanReport);
+                scheduleAutoHide(gen, 2600L);
+                return;
             }
+            // Offline or dirty rows belong to an unconnected account -> fall back to SyncAdapter
+            fallbackSyncAdapterTask.run();
         });
+        sPendingDirectMutationFlush = task;
+        MAIN_HANDLER.postDelayed(task, 120L);
     }
 
     /**
      * Triggered automatically on EVERY `MainActivity.onResume()` (with a 2.5s anti-bounce guard):
      * 1. Repairs `SYNC_EVENTS = 1` / `VISIBLE = 1` on any non-hidden Google calendar (fixes Pixel
      *    shared-calendar bug #551608026 where shared calendars default to `SYNC_EVENTS = 0`).
-     * 2. Flushes any `DIRTY = 1` local edits via Stage 1 Fast Upload.
-     * 3. ALWAYS dispatches Stage 2 Expedited Job Pull across all Google/System accounts so edits
-     *    made in Google Calendar (or by shared-calendar partners) arrive immediately!
+     * 2. Flushes any `DIRTY = 1` local edits via Direct HTTPS API (or Stage 1 Fast Upload).
+     * 3. Dispatches Direct Incremental Pull + Stage 2 Expedited Job Pull across all Google/System
+     *    accounts so edits made in Google Calendar (or by shared-calendar partners) arrive immediately!
      */
     public static void syncOnForegroundResume(Context context) {
         final Context appCtx = context.getApplicationContext();
@@ -258,6 +314,28 @@ public final class CalendarSyncEngine {
         sLastResumePullMs = System.currentTimeMillis();
         SYNC_EXEC.execute(() -> {
             healSharedCalendarsSyncFlags(appCtx);
+            long syncStartedMs = System.currentTimeMillis();
+            boolean hasDirectCloud = GoogleCloudCalendarManager.hasConnectedAccount(appCtx);
+
+            if (hasDirectCloud) {
+                if (showPullBanner) {
+                    emitState(STATE_SYNCING, "☁️ 正在透過 Google 官方 API ＆ Notion 直連同步…", sLastReport);
+                }
+                GoogleCloudCalendarManager.FlushResult flushRes =
+                        GoogleCloudCalendarManager.flushDirtyEventsBlocking(appCtx);
+                long now = System.currentTimeMillis();
+                int pulled = 0;
+                if (showPullBanner || (now - sLastDirectAutoPullMs) >= 12_000L) {
+                    sLastDirectAutoPullMs = now;
+                    pulled = GoogleCloudCalendarManager.pullRecentCloudChangesBlocking(appCtx, showPullBanner);
+                }
+                if (flushRes.totalSynced() > 0 || pulled > 0) {
+                    CalendarWidgetProvider.updateAll(appCtx);
+                    EventReminderManager.scheduleAsync(appCtx);
+                    notifySyncCompleted();
+                }
+            }
+
             DirtyReport report = inspectDirtyQueue(appCtx);
             Set<Account> accounts = loadSyncedAccounts(appCtx);
             if (report.totalDirty > 0) {
@@ -275,7 +353,15 @@ public final class CalendarSyncEngine {
             }
 
             if (accounts.isEmpty()) {
-                if (sCurrentState == STATE_BLOCKED) emitState(STATE_IDLE, "", report);
+                if (hasDirectCloud && showPullBanner) {
+                    long elapsed = Math.max(150L, System.currentTimeMillis() - syncStartedMs);
+                    String sec = String.format(Locale.US, "%.1f", elapsed / 1000.0);
+                    final int gen = ++sWatchGeneration;
+                    emitState(STATE_SYNCED, "☁️ 已直連同步最新 Google 雲端行程（" + sec + " 秒）", report);
+                    scheduleAutoHide(gen, 2400L);
+                } else if (sCurrentState == STATE_BLOCKED) {
+                    emitState(STATE_IDLE, "", report);
+                }
                 return;
             }
 
@@ -285,8 +371,17 @@ public final class CalendarSyncEngine {
             }
             if (showPullBanner) {
                 final int gen = ++sWatchGeneration;
-                emitState(STATE_SYNCING, "🔄 正在極速同步 Google 與 Notion 最新行程…", report);
-                watchPullCompletion(appCtx, gen, pullStart, 1);
+                if (hasDirectCloud) {
+                    long elapsed = Math.max(150L, System.currentTimeMillis() - syncStartedMs);
+                    String sec = String.format(Locale.US, "%.1f", elapsed / 1000.0);
+                    CalendarWidgetProvider.updateAll(appCtx);
+                    notifySyncCompleted();
+                    emitState(STATE_SYNCED, "☁️ 已直連同步最新 Google 雲端行程（" + sec + " 秒）", report);
+                    scheduleAutoHide(gen, 2400L);
+                } else {
+                    emitState(STATE_SYNCING, "🔄 正在極速同步 Google 與 Notion 最新行程…", report);
+                    watchPullCompletion(appCtx, gen, pullStart, 1);
+                }
             } else {
                 if (sCurrentState == STATE_BLOCKED) emitState(STATE_IDLE, "", report);
                 // Also run a lightweight silent completion check at +0.9s and +2.2s to guarantee UI refresh
@@ -788,6 +883,17 @@ public final class CalendarSyncEngine {
         title.setTextColor(palette.textPrimary);
         root.addView(title);
 
+        // 0. Direct Google Calendar REST API v3 (OAuth 2.0) Card
+        Set<String> directEmails = GoogleCloudCalendarManager.getConnectedEmails(activity);
+        boolean hasDirectApi = !directEmails.isEmpty();
+        addStatusCard(activity, root, palette,
+                "☁️ Google Calendar 官方雲端 API 直連（OAuth 2.0）",
+                hasDirectApi
+                        ? ("✅ 已啟用 HTTPS 直連 Google 雲端（" + TextUtils.join("、", directEmails) + "）\n"
+                        + "新增／修改／刪除／拖曳行程皆由 App 直接寫入 googleapis.com（約 0.4～0.8 秒），完全繞過 Android 省電模式與背景排程延遲！")
+                        : "⚪ 尚未連結官方 API 直連（目前使用 Android 系統背景 SyncAdapter）\n連結後即可像 Notion 一樣 0.5 秒 HTTPS 直寫 Google 雲端，無視 15% 省電模式限制。",
+                hasDirectApi ? (palette.isMonochrome ? palette.textPrimary : 0xFF1E8E3E) : palette.selectedStroke);
+
         // 1. Notion Pipeline Card
         addStatusCard(activity, root, palette,
                 "📓 Notion 資料庫同步通道",
@@ -801,11 +907,13 @@ public final class CalendarSyncEngine {
         int googleAccent;
         if (report.totalDirty == 0) {
             googleSummary = "✅ 所有變更皆已 100% 同步至 Google 雲端（0 筆積壓）\n"
-                    + "已啟用 Android 加急上傳通道（Expedited Job + Upload-Only + 解除大量刪除保護）。";
+                    + (hasDirectApi
+                    ? "已啟用 Google 官方雲端 API 直連 ＋ Android 加急雙通道離線備援。"
+                    : "已啟用 Android 加急上傳通道（Expedited Job + Upload-Only + 解除大量刪除保護）。");
             googleAccent = palette.isMonochrome ? palette.textPrimary : 0xFF1E8E3E;
         } else {
             StringBuilder sb = new StringBuilder();
-            sb.append("⏳ 目前有 ").append(report.totalDirty).append(" 筆本機變更等待 Google 背景上傳")
+            sb.append("⏳ 目前有 ").append(report.totalDirty).append(" 筆本機變更等待上傳")
                     .append("（刪除 ").append(report.dirtyDeletions).append(" 筆 · 新增／修改 ")
                     .append(report.dirtyMutations).append(" 筆）：\n");
             for (DirtyItem item : report.items) {
@@ -819,24 +927,25 @@ public final class CalendarSyncEngine {
             googleSummary = sb.toString().trim();
             googleAccent = palette.isMonochrome ? palette.textPrimary : 0xFFE65100;
         }
-        addStatusCard(activity, root, palette, "📅 Google／系統行事曆同步通道", googleSummary, googleAccent);
+        addStatusCard(activity, root, palette, "📅 本機行事曆佇列狀態", googleSummary, googleAccent);
 
         // 3. System Blockers & Why 1-Second Sync Can Stall Under Battery Saver
         StringBuilder diag = new StringBuilder();
-        if (report.batterySaverOn) {
+        if (hasDirectApi) {
+            diag.append("✅ 你已開啟 Google 官方雲端 API 直連！即使手機處於省電模式，儲存後也會立即寫上 Google 雲端伺服器（電腦版與網頁版 Google 日曆 0.5 秒內即可看到）。\n")
+                    .append("💡 若要在同一支手機的「Google 日曆 App」也秒速更新本機快取，可將下方「Google 日曆」電池設為「無限制」。");
+        } else if (report.batterySaverOn) {
             diag.append("⚡ 偵測到手機正開啟「省電模式（Battery Saver）」！\n")
-                    .append("因為 Google 日曆 App 使用獨立私有資料庫，必須靠系統背景 SyncAdapter 轉傳。")
-                    .append("省電模式會凍結「Google 日曆」與「日曆儲存空間」的背景網路，導致你在 KM 刪除後 Google 日曆仍顯示舊快取。\n")
-                    .append("👉 點擊下方按鈕將它們的電池用量設為「無限制」，即使開省電模式也能 1 秒同步！");
+                    .append("系統省電模式會凍結背景 SyncAdapter。強烈建議點下方「☁️ 啟用 Google 官方 API 直連」直接繞過系統限制，或將電池用量設為「無限制」。");
         } else if (report.masterSyncOff || !report.disabledSyncAccounts.isEmpty()) {
             diag.append("⚠️ 偵測到 Android「自動同步資料」或 Google 日曆帳號同步被關閉！\n")
-                    .append("👉 點擊下方「一鍵開啟自動同步並強制上傳」即可立即恢復秒級同步。");
+                    .append("👉 點擊下方「一鍵開啟自動同步並強制上傳」或啟用「Google 官方 API 直連」即可立即恢復秒級同步。");
         } else {
-            diag.append("💡 為什麼開啟省電模式時 Google 日曆偶爾慢幾秒？\n")
-                    .append("Google 日曆 App 內部維護獨立快取（並非直接讀系統日曆庫）。建議將「Google 日曆」電池設為「無限制」，確保省電模式下背景推播也能在 1 秒內抵達！");
+            diag.append("💡 想要不管有沒有開省電模式都像 Notion 一樣 0.5 秒直寫 Google 雲端？\n")
+                    .append("點擊下方「☁️ 啟用 Google 官方雲端 API 直連（OAuth 2.0）」即可徹底擺脫系統背景排程延遲！");
         }
         addStatusCard(activity, root, palette, "🔍 系統環境檢測", diag.toString(),
-                (report.batterySaverOn || report.masterSyncOff || !report.disabledSyncAccounts.isEmpty())
+                (!hasDirectApi && (report.batterySaverOn || report.masterSyncOff || !report.disabledSyncAccounts.isEmpty()))
                         ? (palette.isMonochrome ? palette.textPrimary : 0xFFD93025) : palette.selectedStroke);
 
         AlertDialog dialog = new AlertDialog.Builder(activity, AppTheme.dialogTheme(palette))
@@ -844,20 +953,31 @@ public final class CalendarSyncEngine {
                 .setNegativeButton("關閉", null)
                 .create();
 
+        if (!hasDirectApi) {
+            addActionButton(activity, root, "☁️ 前往啟用 Google 官方雲端 API 直連（0.5 秒極速寫入）",
+                    palette.todayText, palette.todayFill, () -> {
+                        dialog.dismiss();
+                        Intent i = new Intent(activity, WidgetConfigActivity.class)
+                                .putExtra(WidgetConfigActivity.EXTRA_INITIAL_TAB, WidgetConfigActivity.TAB_SYNC_UPDATE);
+                        activity.startActivity(i);
+                    });
+        }
+
         // Action Buttons
         if (report.masterSyncOff || !report.disabledSyncAccounts.isEmpty() || report.totalDirty > 0) {
-            addActionButton(activity, root, "🚀 立即強制加急上傳所有變更（開啟自動同步）",
-                    palette.todayText, palette.todayFill, () -> {
+            addActionButton(activity, root, "🚀 立即強制上傳所有變更（直連 ＋ 開啟自動同步）",
+                    hasDirectApi ? palette.todayText : palette.textPrimary,
+                    hasDirectApi ? palette.todayFill : palette.chipBg, () -> {
                         enableAllAutoSyncSettings(activity);
-                        flushStuckDirtyQueueOnStartup(activity);
-                        requestAllExpeditedPull(activity);
-                        Toast.makeText(activity, "⚡ 已觸發最高優先級加急同步！", Toast.LENGTH_SHORT).show();
+                        syncNowBidirectional(activity, true);
+                        Toast.makeText(activity, "⚡ 已觸發最高優先級同步！", Toast.LENGTH_SHORT).show();
                         dialog.dismiss();
                     });
         } else {
             addActionButton(activity, root, "🔄 立即執行雙向極速同步（Google ＋ Notion）",
-                    palette.todayText, palette.todayFill, () -> {
-                        requestAllExpeditedPull(activity);
+                    hasDirectApi ? palette.todayText : palette.textPrimary,
+                    hasDirectApi ? palette.todayFill : palette.chipBg, () -> {
+                        syncNowBidirectional(activity, true);
                         if (hasNotion) {
                             NotionManager.refreshEventsOnlyAsync(activity, 0L, null);
                         }

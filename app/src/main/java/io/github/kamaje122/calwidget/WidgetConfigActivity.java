@@ -5,10 +5,13 @@ import android.accounts.Account;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.appwidget.AppWidgetManager;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
@@ -173,6 +176,15 @@ public class WidgetConfigActivity extends Activity {
     }
 
     @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (GoogleCloudCalendarManager.handleActivityResult(this, requestCode, resultCode, data)) {
+            rebuildAll();
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQUEST_CALENDAR) {
@@ -249,7 +261,10 @@ public class WidgetConfigActivity extends Activity {
             setResult(RESULT_OK, resultValue);
         } else {
             configureWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID;
-            if (intent != null && intent.hasExtra(EXTRA_INITIAL_TAB)) {
+            Uri dataUri = intent != null ? intent.getData() : null;
+            if (dataUri != null && "kmcal".equals(dataUri.getScheme())) {
+                activeTab = TAB_SYNC_UPDATE;
+            } else if (intent != null && intent.hasExtra(EXTRA_INITIAL_TAB)) {
                 int reqTab = intent.getIntExtra(EXTRA_INITIAL_TAB, TAB_WIDGETS);
                 activeTab = Math.max(TAB_WIDGETS, Math.min(TAB_SYNC_UPDATE, reqTab));
             } else if (firstCreate) {
@@ -922,9 +937,57 @@ public class WidgetConfigActivity extends Activity {
     // =========================================================================
 
     private void buildTabSyncAndUpdate() {
-        // 1. Cloud Instant Sync Card
+        // 0. Direct Google Calendar Official Cloud API v3 (OAuth 2.0) Card
+        LinearLayout gCloudCard = makeCard();
+        LinearLayout gCloudTitleRow = new LinearLayout(this);
+        gCloudTitleRow.setOrientation(LinearLayout.HORIZONTAL);
+        gCloudTitleRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView gTitle = makeCardTitle("☁️ Google Calendar 官方 API 直連（0.5 秒）");
+        gCloudTitleRow.addView(gTitle, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        gCloudTitleRow.addView(makePillButton("❓ 設定教學", false,
+                () -> GoogleCloudCalendarManager.showSetupGuideDialog(this, palette)));
+        gCloudCard.addView(gCloudTitleRow);
+
+        boolean googleDirectOn = GoogleCloudCalendarManager.hasConnectedAccount(this);
+        TextView gStatus = makeSubtleNote(buildGoogleDirectStatusText(googleDirectOn));
+        gStatus.setTextColor(palette.textPrimary);
+        gStatus.setPadding(0, dp(4), 0, dp(6));
+        gCloudCard.addView(gStatus);
+
+        if (googleDirectOn) {
+            LinearLayout gRow1 = makeEqualRow();
+            addEqualButton(gRow1, "⚡ 立即直連同步", true, () -> {
+                GoogleCloudCalendarManager.pullRecentCloudChangesAsync(this, true);
+                CalendarSyncEngine.syncNowBidirectional(this, true);
+                Toast.makeText(this, "☁️ 已透過 Google 官方 API 觸發直連同步！", Toast.LENGTH_SHORT).show();
+                rebuildActiveTabBody();
+            });
+            addEqualButton(gRow1, "➕ 連結其他帳號", false, this::startGoogleNativeConnect);
+            gCloudCard.addView(gRow1);
+
+            LinearLayout gRow2 = makeEqualRow();
+            gRow2.setPadding(0, dp(6), 0, 0);
+            addEqualButton(gRow2, "🖥️ Desktop JSON", false, this::showDesktopOAuthJsonDialog);
+            addEqualButton(gRow2, "中斷直連", false, this::confirmDisconnectGoogleDirect);
+            gCloudCard.addView(gRow2);
+        } else {
+            LinearLayout gRow1 = makeEqualRow();
+            addEqualButton(gRow1, "⚡ 一鍵連結 Google 帳號", true, this::startGoogleNativeConnect);
+            addEqualButton(gRow1, "📋 複製 SHA-1", false, this::copySha1ToClipboard);
+            gCloudCard.addView(gRow1);
+
+            LinearLayout gRow2 = makeEqualRow();
+            gRow2.setPadding(0, dp(6), 0, 0);
+            addEqualButton(gRow2, "🖥️ 貼 Desktop OAuth JSON（免 SHA-1 備援）", false,
+                    this::showDesktopOAuthJsonDialog);
+            gCloudCard.addView(gRow2);
+        }
+        bodyContent.addView(gCloudCard);
+
+        // 1. Cloud Instant Sync & Diagnostics Card
         LinearLayout syncCard = makeCard();
-        syncCard.addView(makeCardTitle("⚡ Google／系統雲端 1 秒極速同步"));
+        syncCard.addView(makeCardTitle("⚡ 系統同步診斷 ＆ 全域立即同步"));
         LinearLayout syncBtns = makeEqualRow();
         addEqualButton(syncBtns, "⚡ 同步診斷 · 省電優化", false,
                 () -> CalendarSyncEngine.showSyncDiagnosticsDialog(this, palette));
@@ -1055,6 +1118,147 @@ public class WidgetConfigActivity extends Activity {
         addEqualButton(updBtns, "GitHub ↗", false, () -> openUrl(GITHUB_REPO_URL));
         updCard.addView(updBtns);
         bodyContent.addView(updCard);
+    }
+
+    private String buildGoogleDirectStatusText(boolean connected) {
+        if (!connected) {
+            return "⚪ 尚未啟用官方 API 直連（目前使用 Android 系統背景 SyncAdapter）。\n"
+                    + "啟用後新增／修改／刪除／拖曳行程皆像 Notion 一樣 ~0.5 秒 HTTPS 直寫 Google 雲端，無視 15% 省電模式限制！";
+        }
+        Set<String> emails = GoogleCloudCalendarManager.getConnectedEmails(this);
+        long lastMs = GoogleCloudCalendarManager.getLastCloudSyncMillis(this);
+        String timeStr = lastMs > 0L
+                ? DateTimeFormatter.ofPattern("MM/dd HH:mm:ss", Locale.TAIWAN)
+                .format(Instant.ofEpochMilli(lastMs).atZone(ZoneId.systemDefault()))
+                : "剛剛";
+        return "✅ 已啟用 HTTPS 雲端直連：" + TextUtils.join("、", emails)
+                + "\n新增／修改／刪除／拖曳行程皆 ~0.5 秒直寫 Google 雲端（無視省電模式）· 上次直連：" + timeStr;
+    }
+
+    private void copySha1ToClipboard() {
+        String sha1 = GoogleCloudCalendarManager.getAppSigningSha1(this);
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) {
+            cm.setPrimaryClip(ClipData.newPlainText("SHA-1", sha1));
+        }
+        Toast.makeText(this, "✅ 已複製 SHA-1 指紋：\n" + sha1, Toast.LENGTH_LONG).show();
+    }
+
+    private void startGoogleNativeConnect() {
+        if (!hasCalPermission()) {
+            requestPermissions(CALENDAR_PERMISSIONS, REQUEST_CALENDAR);
+            Toast.makeText(this, "請先允許日曆權限，以便對應本機 Google 日曆帳號", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        GoogleCloudCalendarManager.startNativeGoogleAuthorize(this, null,
+                new GoogleCloudCalendarManager.AuthCallback() {
+                    @Override
+                    public void onAuthorized(String email, int calendarCount) {
+                        if (isFinishing()) return;
+                        Toast.makeText(WidgetConfigActivity.this,
+                                "✅ Google 官方雲端 API 直連已啟用：" + email + "（" + calendarCount + " 個日曆）",
+                                Toast.LENGTH_LONG).show();
+                        rebuildAll();
+                    }
+
+                    @Override
+                    public void onError(String message, boolean needsGcpSetup) {
+                        if (isFinishing()) return;
+                        AlertDialog.Builder b = new AlertDialog.Builder(
+                                WidgetConfigActivity.this, AppTheme.dialogTheme(palette))
+                                .setTitle("☁️ Google 雲端 API 授權提示")
+                                .setMessage(message)
+                                .setNegativeButton("關閉", null);
+                        if (needsGcpSetup) {
+                            b.setPositiveButton("📖 查看 2 分鐘設定教學", (d, w) ->
+                                    GoogleCloudCalendarManager.showSetupGuideDialog(WidgetConfigActivity.this, palette));
+                            b.setNeutralButton("🖥️ 貼 Desktop JSON", (d, w) ->
+                                    showDesktopOAuthJsonDialog());
+                        }
+                        b.show();
+                    }
+                });
+    }
+
+    private void showDesktopOAuthJsonDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(12), dp(20), dp(6));
+
+        TextView tip = new TextView(this);
+        tip.setText("若不想在 Google Cloud 設定 Android SHA-1，可在「Google Cloud Console → 憑證 → 建立 OAuth 用戶端 ID」選「電腦版應用程式 (Desktop app)」，將下載的整份 JSON 內容（或 Client ID）貼在下方，點擊開始瀏覽器授權：");
+        tip.setTextSize(12.8f);
+        tip.setTextColor(palette.textSecondary);
+        tip.setLineSpacing(dp(2), 1f);
+        box.addView(tip);
+
+        final EditText jsonInput = new EditText(this);
+        jsonInput.setHint("貼上整份 client_secret_*.json 內容，或 Desktop Client ID (.apps.googleusercontent.com)");
+        jsonInput.setText(GoogleCloudCalendarManager.getDesktopClientId(this));
+        jsonInput.setTextSize(13f);
+        jsonInput.setTextColor(palette.textPrimary);
+        jsonInput.setHintTextColor(palette.textDim);
+        jsonInput.setMinLines(3);
+        jsonInput.setMaxLines(6);
+        LinearLayout.LayoutParams jLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        jLp.topMargin = dp(8);
+        box.addView(jsonInput, jLp);
+
+        final EditText secInput = new EditText(this);
+        secInput.setHint("選填：Client Secret（若上方貼的是整份 JSON 則自動解析，免填）");
+        secInput.setText(GoogleCloudCalendarManager.getDesktopClientSecret(this));
+        secInput.setTextSize(13f);
+        secInput.setTextColor(palette.textPrimary);
+        secInput.setHintTextColor(palette.textDim);
+        secInput.setSingleLine(true);
+        box.addView(secInput);
+
+        new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
+                .setTitle("🖥️ Desktop OAuth 瀏覽器直連授權")
+                .setView(box)
+                .setPositiveButton("🌐 開啟瀏覽器授權", (d, w) -> {
+                    String raw = jsonInput.getText().toString().trim();
+                    String sec = secInput.getText().toString().trim();
+                    GoogleCloudCalendarManager.startDesktopLoopbackPkceAuth(
+                            this, raw, sec, new GoogleCloudCalendarManager.AuthCallback() {
+                                @Override
+                                public void onAuthorized(String email, int calendarCount) {
+                                    if (isFinishing()) return;
+                                    Toast.makeText(WidgetConfigActivity.this,
+                                            "✅ Google 官方雲端 API 直連已啟用：" + email + "（" + calendarCount + " 個日曆）",
+                                            Toast.LENGTH_LONG).show();
+                                    rebuildAll();
+                                }
+
+                                @Override
+                                public void onError(String message, boolean needsGcpSetup) {
+                                    if (isFinishing()) return;
+                                    new AlertDialog.Builder(WidgetConfigActivity.this, AppTheme.dialogTheme(palette))
+                                            .setTitle("Desktop OAuth 授權失敗")
+                                            .setMessage(message)
+                                            .setPositiveButton("確定", null)
+                                            .show();
+                                }
+                            });
+                })
+                .setNeutralButton("🌐 開啟憑證建立頁", (d, w) ->
+                        openUrl(GoogleCloudCalendarManager.URL_GCP_CREDENTIALS))
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void confirmDisconnectGoogleDirect() {
+        new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
+                .setTitle("中斷 Google 官方雲端 API 直連")
+                .setMessage("確定要移除已授權的 Google 雲端 API 權杖嗎？\n（中斷後本機行程不會遺失，將自動退回 Android 系統背景同步模式。）")
+                .setPositiveButton("中斷直連", (d, w) -> {
+                    GoogleCloudCalendarManager.disconnectAll(this);
+                    Toast.makeText(this, "已中斷 Google 雲端 API 直連，改回系統背景同步", Toast.LENGTH_SHORT).show();
+                    rebuildAll();
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     // ======================== COMPACT UI BUILDING HELPERS ========================
