@@ -38,6 +38,21 @@
         </activity>
 
         <activity
+            android:name=".ShortcutCalendarActivity"
+            android:autoRemoveFromRecents="true"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="io.github.kamaje122.calwidget.shortcut"
+            android:theme="@style/Theme.KMCalendar.NoActionBar"
+            android:windowSoftInputMode="stateHidden|adjustResize">
+            <intent-filter>
+                <action android:name="io.github.kamaje122.calwidget.OPEN_SHORTCUT_PROFILE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <activity
             android:name=".WidgetConfigActivity"
             android:exported="true"
             android:label="@string/main_title"

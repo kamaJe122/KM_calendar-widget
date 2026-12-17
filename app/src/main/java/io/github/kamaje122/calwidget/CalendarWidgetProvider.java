@@ -352,6 +352,9 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         if (!AppPrefs.getAppHiddenCalendars(context).contains(calendarKey)) {
             return false;
         }
+        if (ShortcutProfileManager.isVisibleInAnyShortcut(context, calendarKey)) {
+            return false;
+        }
         if (!hiddenCalendars(context, PROFILE_DEFAULT).contains(calendarKey)) {
             return false;
         }

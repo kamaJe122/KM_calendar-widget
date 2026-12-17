@@ -293,7 +293,9 @@ public final class CalendarDialogs {
             final LocalDate d = current[0];
             applyHeader.run();
             final int g = ++gen[0];
-            final Set<String> hidden = AppPrefs.getAppHiddenCalendars(activity);
+            final Set<String> hidden = (activity instanceof MainActivity)
+                    ? ((MainActivity) activity).getActiveHiddenCalendars()
+                    : AppPrefs.getAppHiddenCalendars(activity);
             DIALOG_IO.execute(() -> {
                 List<CalendarEvent> evs = CalendarDataRepository.loadEventsInRange(
                         appCtx, d.minusDays(5), d.plusDays(5), hidden);
@@ -522,7 +524,9 @@ public final class CalendarDialogs {
         }
         if (destinations.size() > 1) {
             Map<String, Integer> rankMap = AppPrefs.getCalendarOrderRankMap(activity);
-            Set<String> hiddenSet = AppPrefs.getAppHiddenCalendars(activity);
+            Set<String> hiddenSet = (activity instanceof MainActivity)
+                    ? ((MainActivity) activity).getActiveHiddenCalendars()
+                    : AppPrefs.getAppHiddenCalendars(activity);
             List<TargetDestination> origCopy = new ArrayList<>(destinations);
             destinations.sort((a, b) -> {
                 boolean visA = a.synced && !hiddenSet.contains(a.orderKey);

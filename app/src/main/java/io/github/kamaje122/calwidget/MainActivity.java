@@ -84,6 +84,7 @@ public class MainActivity extends Activity {
 
     private AppTheme.Palette palette;
     private int viewMode;
+    protected String activeShortcutId = null;
     private LocalDate anchorDate = LocalDate.now();
     private LocalDate timelineBufStart = null;
     private LocalDate timelineBufEnd = null;
@@ -93,6 +94,7 @@ public class MainActivity extends Activity {
     private SlideDrawerLayout drawerLayout;
     private LinearLayout mainRoot;
     private LinearLayout topBar;
+    private LinearLayout shortcutModeStrip;
     private TextView topMonthTitle;
     private TextView topLunarSubtitle;
     private TodayBadgeIconView todayBadgeBtn;
@@ -111,6 +113,65 @@ public class MainActivity extends Activity {
     // Drawer Views
     private ScrollView drawerScroll;
     private LinearLayout drawerContent;
+
+    protected String resolveShortcutProfileIdFromIntent(Intent intent) {
+        return null;
+    }
+
+    protected boolean isDedicatedShortcutHost() {
+        return false;
+    }
+
+    public boolean isShortcutMode() {
+        return !TextUtils.isEmpty(activeShortcutId);
+    }
+
+    public Set<String> getActiveHiddenCalendars() {
+        if (isShortcutMode()) {
+            return ShortcutProfileManager.getHiddenCalendars(this, activeShortcutId);
+        }
+        return AppPrefs.getAppHiddenCalendars(this);
+    }
+
+    protected void setActiveCalendarHidden(String key, boolean hidden) {
+        if (isShortcutMode()) {
+            ShortcutProfileManager.setCalendarHidden(this, activeShortcutId, key, hidden);
+        } else {
+            AppPrefs.setAppCalendarHidden(this, key, hidden);
+        }
+    }
+
+    protected void setActiveCalendarKeysHidden(java.util.Collection<String> keys, boolean hidden) {
+        if (isShortcutMode()) {
+            ShortcutProfileManager.setCalendarKeysHidden(this, activeShortcutId, keys, hidden);
+        } else {
+            AppPrefs.setAppCalendarKeysHidden(this, keys, hidden);
+        }
+    }
+
+    protected int loadActiveViewMode() {
+        if (isShortcutMode()) {
+            return ShortcutProfileManager.getViewMode(this, activeShortcutId);
+        }
+        return AppPrefs.getViewMode(this);
+    }
+
+    protected void saveActiveViewMode(int mode) {
+        if (isShortcutMode()) {
+            ShortcutProfileManager.setViewMode(this, activeShortcutId, mode);
+        } else {
+            AppPrefs.setViewMode(this, mode);
+        }
+    }
+
+    private void openSettingsCenter() {
+        Intent i = new Intent(this, WidgetConfigActivity.class);
+        if (isShortcutMode()) {
+            i.putExtra(WidgetConfigActivity.EXTRA_INITIAL_TAB, WidgetConfigActivity.TAB_CALENDARS);
+            i.putExtra(WidgetConfigActivity.EXTRA_TARGET_SHORTCUT_ID, activeShortcutId);
+        }
+        startActivity(i);
+    }
 
     private final Runnable debouncedProviderReload = () -> {
         reloadCalendarData();
@@ -145,7 +206,7 @@ public class MainActivity extends Activity {
             anchorDate = date;
             if (optionalViewMode >= AppPrefs.VIEW_SCHEDULE && optionalViewMode <= AppPrefs.VIEW_MONTH) {
                 viewMode = optionalViewMode;
-                AppPrefs.setViewMode(MainActivity.this, viewMode);
+                saveActiveViewMode(viewMode);
                 rebuildDrawerContent();
             }
             if (timelineView != null) {
@@ -181,7 +242,19 @@ public class MainActivity extends Activity {
             return;
         }
 
-        viewMode = AppPrefs.getViewMode(this);
+        activeShortcutId = resolveShortcutProfileIdFromIntent(launchIntent);
+        if (isDedicatedShortcutHost()) {
+            if (TextUtils.isEmpty(activeShortcutId)
+                    || ShortcutProfileManager.getProfile(this, activeShortcutId) == null) {
+                Toast.makeText(this, "此桌面捷徑分身已不存在，請重新建立捷徑", Toast.LENGTH_LONG).show();
+                finish();
+                return;
+            }
+        } else {
+            ShortcutProfileManager.syncDynamicShortcuts(this);
+        }
+
+        viewMode = loadActiveViewMode();
         palette = AppTheme.of(this);
         EventReminderManager.ensureChannel(this);
 
@@ -261,19 +334,40 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (isDedicatedShortcutHost()) {
+            String nextId = resolveShortcutProfileIdFromIntent(intent);
+            if (!TextUtils.isEmpty(nextId) && !nextId.equals(activeShortcutId)) {
+                if (ShortcutProfileManager.getProfile(this, nextId) == null) {
+                    Toast.makeText(this, "此桌面捷徑分身已不存在", Toast.LENGTH_SHORT).show();
+                    finish();
+                    return;
+                }
+                activeShortcutId = nextId;
+                viewMode = loadActiveViewMode();
+            }
+        }
+        refreshShortcutModeStrip();
         handleIncomingDeepLink(intent);
+        rebuildDrawerContent();
         reloadCalendarData();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        if (isDedicatedShortcutHost()
+                && (TextUtils.isEmpty(activeShortcutId)
+                || ShortcutProfileManager.getProfile(this, activeShortcutId) == null)) {
+            finish();
+            return;
+        }
         palette = AppTheme.of(this);
         if (todayBadgeBtn != null) {
             todayBadgeBtn.setDayNumber(LocalDate.now().getDayOfMonth());
         }
         registerCalendarObserverIfPermitted();
         applyThemeToShell();
+        refreshShortcutModeStrip();
         rebuildDrawerContent();
         reloadCalendarData();
         EventReminderManager.scheduleAsync(this);
@@ -349,7 +443,7 @@ public class MainActivity extends Activity {
             intent.removeExtra(EXTRA_FORCE_VIEW_MODE);
             if (forced >= AppPrefs.VIEW_SCHEDULE && forced <= AppPrefs.VIEW_MONTH) {
                 viewMode = forced;
-                AppPrefs.setViewMode(this, viewMode);
+                saveActiveViewMode(viewMode);
                 rebuildDrawerContent();
             }
         }
@@ -372,7 +466,7 @@ public class MainActivity extends Activity {
             dataExecutor.execute(() -> {
                 Set<String> hidden = sourceWidgetId > 0
                         ? CalendarWidgetProvider.hiddenCalendars(getApplicationContext(), sourceWidgetId)
-                        : AppPrefs.getAppHiddenCalendars(getApplicationContext());
+                        : getActiveHiddenCalendars();
                 List<CalendarEvent> dayList = CalendarDataRepository.loadEventsInRange(
                         getApplicationContext(), targetDay, targetDay, hidden);
                 if (sourceWidgetId > 0
@@ -443,7 +537,7 @@ public class MainActivity extends Activity {
         SearchIconView searchBtn = new SearchIconView(this);
         searchBtn.setContentDescription("搜尋行程");
         searchBtn.setOnClickListener(v -> CalendarDialogs.showSearchDialog(
-                this, AppPrefs.getAppHiddenCalendars(this), palette, dialogCallbacks));
+                this, getActiveHiddenCalendars(), palette, dialogCallbacks));
         topBar.addView(searchBtn, new LinearLayout.LayoutParams(dp(36), dp(42)));
 
         // 1-Tap Instant Cloud Sync icon button ("↻")
@@ -467,12 +561,21 @@ public class MainActivity extends Activity {
         // Settings Center button
         settingsBadgeBtn = new SettingsBadgeIconView(this);
         settingsBadgeBtn.setContentDescription("開啟設定中心");
-        settingsBadgeBtn.setOnClickListener(v ->
-                startActivity(new Intent(this, WidgetConfigActivity.class)));
+        settingsBadgeBtn.setOnClickListener(v -> openSettingsCenter());
         topBar.addView(settingsBadgeBtn, new LinearLayout.LayoutParams(dp(36), dp(42)));
 
         mainRoot.addView(topBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 1A. Dedicated Shortcut Workspace Mode Strip (only shown when opened via a Home-Screen Shortcut Icon)
+        shortcutModeStrip = new LinearLayout(this);
+        shortcutModeStrip.setOrientation(LinearLayout.HORIZONTAL);
+        shortcutModeStrip.setGravity(Gravity.CENTER_VERTICAL);
+        shortcutModeStrip.setPadding(dp(12), dp(5), dp(10), dp(5));
+        shortcutModeStrip.setVisibility(View.GONE);
+        mainRoot.addView(shortcutModeStrip, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        refreshShortcutModeStrip();
 
         // 1B. Live Cloud Sync Verification & Battery-Saver Warning Strip
         syncStatusStrip = new LinearLayout(this);
@@ -512,7 +615,7 @@ public class MainActivity extends Activity {
             if (!CalendarDataRepository.hasReadPermission(this)) {
                 requestPermissions(CALENDAR_PERMS, REQ_PERMISSIONS);
             } else {
-                startActivity(new Intent(this, WidgetConfigActivity.class));
+                openSettingsCenter();
             }
         });
         permissionBanner.addView(permBtn);
@@ -554,7 +657,7 @@ public class MainActivity extends Activity {
                 anchorDate = date;
                 if (viewMode != AppPrefs.VIEW_DAY_1) {
                     viewMode = AppPrefs.VIEW_DAY_1;
-                    AppPrefs.setViewMode(MainActivity.this, viewMode);
+                    saveActiveViewMode(viewMode);
                     rebuildDrawerContent();
                     reloadCalendarData();
                 } else {
@@ -668,6 +771,73 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void refreshShortcutModeStrip() {
+        if (shortcutModeStrip == null) return;
+        shortcutModeStrip.removeAllViews();
+        if (!isShortcutMode()) {
+            shortcutModeStrip.setVisibility(View.GONE);
+            return;
+        }
+        ShortcutProfileManager.ShortcutProfile prof =
+                ShortcutProfileManager.getProfile(this, activeShortcutId);
+        if (prof == null) {
+            shortcutModeStrip.setVisibility(View.GONE);
+            return;
+        }
+
+        shortcutModeStrip.setVisibility(View.VISIBLE);
+        int stripBg = palette.isMonochrome
+                ? palette.chipBg
+                : ((prof.accentColor & 0x00FFFFFF) | (palette.isDark ? 0x33000000 : 0x1E000000));
+        shortcutModeStrip.setBackgroundColor(stripBg);
+
+        int visCount = ShortcutProfileManager.countVisibleCalendars(this, activeShortcutId);
+        TextView badgeTv = new TextView(this);
+        badgeTv.setText(prof.displayTitle() + " · 專屬清單 (" + visCount + ")");
+        badgeTv.setTextSize(12.6f);
+        badgeTv.setTypeface(Typeface.DEFAULT_BOLD);
+        badgeTv.setSingleLine(true);
+        badgeTv.setEllipsize(TextUtils.TruncateAt.END);
+        badgeTv.setTextColor(palette.textPrimary);
+        badgeTv.setOnClickListener(v -> drawerLayout.openDrawer());
+        shortcutModeStrip.addView(badgeTv, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        shortcutModeStrip.addView(makeStripActionChip("📅 勾選清單", true,
+                () -> drawerLayout.openDrawer()));
+        shortcutModeStrip.addView(makeStripActionChip("✏️", false, () ->
+                ShortcutProfileManager.showCreateOrEditDialog(this, palette, prof, (saved, isNew) -> {
+                    refreshShortcutModeStrip();
+                    rebuildDrawerContent();
+                })));
+        shortcutModeStrip.addView(makeStripActionChip("✕ 離開", false, this::finish));
+    }
+
+    private TextView makeStripActionChip(String text, boolean primary, Runnable onClick) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(11.5f);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setPadding(dp(9), dp(4), dp(9), dp(4));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(12));
+        if (primary) {
+            bg.setColor(palette.drawerActivePill);
+            tv.setTextColor(palette.drawerActiveText);
+        } else {
+            bg.setColor(palette.bgCell);
+            bg.setStroke(Math.max(1, dp(1)), palette.divider);
+            tv.setTextColor(palette.textPrimary);
+        }
+        tv.setBackground(bg);
+        tv.setOnClickListener(v -> onClick.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMarginStart(dp(5));
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
     private void updateSyncStatusBanner(int state, String message) {
         if (syncStatusStrip == null || syncStatusLabel == null || isFinishing()) return;
         if (state == CalendarSyncEngine.STATE_IDLE || TextUtils.isEmpty(message)) {
@@ -729,7 +899,7 @@ public class MainActivity extends Activity {
         timelineBufStart = bufS;
         timelineBufEnd = bufE;
         final int gen = ++loadGeneration;
-        final Set<String> hiddenKeys = AppPrefs.getAppHiddenCalendars(this);
+        final Set<String> hiddenKeys = getActiveHiddenCalendars();
         final AppTheme.Palette pal = palette;
 
         dataExecutor.execute(() -> {
@@ -805,7 +975,7 @@ public class MainActivity extends Activity {
         }
 
         final int gen = ++loadGeneration;
-        final Set<String> hiddenKeys = AppPrefs.getAppHiddenCalendars(this);
+        final Set<String> hiddenKeys = getActiveHiddenCalendars();
         final LocalDate fStart = queryStart;
         final LocalDate fEnd = queryEnd;
         final LocalDate fPeriodStart = periodStart;
@@ -835,6 +1005,7 @@ public class MainActivity extends Activity {
         boolean next = !AppPrefs.isMonochromeMode(this);
         AppPrefs.setMonochromeMode(this, next);
         applyThemeToShell();
+        refreshShortcutModeStrip();
         rebuildDrawerContent();
         reloadCalendarData();
         CalendarWidgetProvider.updateAll(this);
@@ -848,22 +1019,31 @@ public class MainActivity extends Activity {
         if (drawerContent == null) return;
         drawerContent.removeAllViews();
 
-        // 1. Brand Header ("KM 行事曆" + 1-Tap Monochrome Pill + Version)
+        ShortcutProfileManager.ShortcutProfile activeShortcut = isShortcutMode()
+                ? ShortcutProfileManager.getProfile(this, activeShortcutId) : null;
+
+        // 1. Brand Header ("KM 行事曆" or Shortcut Profile Title + 1-Tap Monochrome Pill + Version)
         LinearLayout brandRow = new LinearLayout(this);
         brandRow.setOrientation(LinearLayout.HORIZONTAL);
         brandRow.setGravity(Gravity.CENTER_VERTICAL);
-        brandRow.setPadding(dp(12), dp(4), dp(8), dp(10));
+        brandRow.setPadding(dp(12), dp(4), dp(8), activeShortcut != null ? dp(2) : dp(10));
 
-        SpannableString brandSpan = new SpannableString("KM 行事曆");
-        if (!palette.isMonochrome) {
-            brandSpan.setSpan(new ForegroundColorSpan(0xFF4285F4), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            brandSpan.setSpan(new ForegroundColorSpan(0xFFEA4335), 1, 2, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        }
         TextView brandTv = new TextView(this);
-        brandTv.setText(brandSpan);
-        brandTv.setTextSize(20f);
+        if (activeShortcut != null) {
+            brandTv.setText(activeShortcut.displayTitle());
+        } else {
+            SpannableString brandSpan = new SpannableString("KM 行事曆");
+            if (!palette.isMonochrome) {
+                brandSpan.setSpan(new ForegroundColorSpan(0xFF4285F4), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                brandSpan.setSpan(new ForegroundColorSpan(0xFFEA4335), 1, 2, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            brandTv.setText(brandSpan);
+        }
+        brandTv.setTextSize(19.5f);
         brandTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         brandTv.setTextColor(palette.textPrimary);
+        brandTv.setMaxLines(1);
+        brandTv.setEllipsize(TextUtils.TruncateAt.END);
         brandRow.addView(brandTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView monoPill = new TextView(this);
@@ -889,6 +1069,15 @@ public class MainActivity extends Activity {
         brandRow.addView(verChip);
         drawerContent.addView(brandRow);
 
+        if (activeShortcut != null) {
+            TextView scSub = new TextView(this);
+            scSub.setText("📌 專屬桌面捷徑模式 · 此處勾選清單不會影響主行事曆");
+            scSub.setTextSize(11.3f);
+            scSub.setTextColor(palette.isMonochrome ? palette.textSecondary : palette.selectedStroke);
+            scSub.setPadding(dp(12), 0, dp(8), dp(8));
+            drawerContent.addView(scSub);
+        }
+
         // 2. 5 Compact View Mode Items
         addDrawerViewModeItem(AppPrefs.VIEW_SCHEDULE, "☰", "時間表");
         addDrawerViewModeItem(AppPrefs.VIEW_DAY_1, "▣", "天");
@@ -911,22 +1100,26 @@ public class MainActivity extends Activity {
                 true,
                 () -> {
                     drawerLayout.closeDrawer();
-                    startActivity(new Intent(this, WidgetConfigActivity.class));
+                    openSettingsCenter();
                 });
         drawerContent.addView(quickRow);
 
         LinearLayout quickSubRow = new LinearLayout(this);
         quickSubRow.setOrientation(LinearLayout.HORIZONTAL);
         quickSubRow.setPadding(dp(4), dp(2), dp(4), dp(2));
+        addSegmentPill(quickSubRow, "📌 建立桌面捷徑", false, () -> {
+            drawerLayout.closeDrawer();
+            ShortcutProfileManager.showCreateOrEditDialog(this, palette, null, (saved, isNew) -> {
+                Toast.makeText(this,
+                        "✅ 已建立「" + saved.displayTitle() + "」桌面捷徑！現在開啟專屬視窗供你勾選清單",
+                        Toast.LENGTH_LONG).show();
+                ShortcutProfileManager.openShortcutPreview(this, saved.id);
+            });
+        });
         addSegmentPill(quickSubRow, "🧩 桌面小工具", false, () -> {
             drawerLayout.closeDrawer();
             startActivity(new Intent(this, WidgetConfigActivity.class)
                     .putExtra(WidgetConfigActivity.EXTRA_INITIAL_TAB, WidgetConfigActivity.TAB_WIDGETS));
-        });
-        addSegmentPill(quickSubRow, "🎛️ 主題·拖曳·提醒", false, () -> {
-            drawerLayout.closeDrawer();
-            startActivity(new Intent(this, WidgetConfigActivity.class)
-                    .putExtra(WidgetConfigActivity.EXTRA_INITIAL_TAB, WidgetConfigActivity.TAB_INTERFACE));
         });
         drawerContent.addView(quickSubRow);
 
@@ -935,15 +1128,18 @@ public class MainActivity extends Activity {
         cloudDirectRow.setPadding(dp(4), dp(4), dp(4), dp(2));
         boolean googleDirectOn = GoogleCloudCalendarManager.hasConnectedAccount(this);
         addSegmentPill(cloudDirectRow,
-                googleDirectOn
-                        ? "☁️ Google 官方 API 直連：已啟用 ✓"
-                        : "☁️ 啟用 Google 官方 API 直連（0.5 秒）",
+                googleDirectOn ? "☁️ Google 直連 ✓" : "☁️ Google 直連",
                 false,
                 () -> {
                     drawerLayout.closeDrawer();
                     startActivity(new Intent(this, WidgetConfigActivity.class)
                             .putExtra(WidgetConfigActivity.EXTRA_INITIAL_TAB, WidgetConfigActivity.TAB_SYNC_UPDATE));
                 });
+        addSegmentPill(cloudDirectRow, "🎛️ 主題·拖曳·提醒", false, () -> {
+            drawerLayout.closeDrawer();
+            startActivity(new Intent(this, WidgetConfigActivity.class)
+                    .putExtra(WidgetConfigActivity.EXTRA_INITIAL_TAB, WidgetConfigActivity.TAB_INTERFACE));
+        });
         drawerContent.addView(cloudDirectRow);
 
         addDrawerDivider();
@@ -954,20 +1150,24 @@ public class MainActivity extends Activity {
         calHeader.setPadding(dp(8), dp(2), dp(8), dp(6));
 
         TextView calTitle = new TextView(this);
-        calTitle.setText("📅 顯示日曆 ＆ 排序");
+        calTitle.setText(activeShortcut != null
+                ? ("📅 勾選「" + activeShortcut.label + "」顯示清單")
+                : "📅 顯示日曆 ＆ 排序");
         calTitle.setTextSize(13.2f);
         calTitle.setTypeface(Typeface.DEFAULT_BOLD);
         calTitle.setTextColor(palette.textPrimary);
         calHeader.addView(calTitle);
 
         TextView calHint = new TextView(this);
-        calHint.setText("按住「≡」或長按列上下拖曳，直接調整月視曆全天行程順序");
+        calHint.setText(activeShortcut != null
+                ? "此處勾選僅套用於這顆桌面捷徑 Icon；按住「≡」可調整月視曆全天行程順序"
+                : "按住「≡」或長按列上下拖曳，直接調整月視曆全天行程順序");
         calHint.setTextSize(11f);
         calHint.setTextColor(palette.textSecondary);
         calHeader.addView(calHint);
         drawerContent.addView(calHeader);
 
-        final Set<String> appHidden = AppPrefs.getAppHiddenCalendars(this);
+        final Set<String> activeHidden = getActiveHiddenCalendars();
         LinearLayout calListBox = new LinearLayout(this);
         calListBox.setOrientation(LinearLayout.VERTICAL);
         calListBox.setPadding(dp(4), 0, dp(4), dp(8));
@@ -980,21 +1180,22 @@ public class MainActivity extends Activity {
                 new ReorderableCalendarList.Callbacks() {
                     @Override
                     public boolean isRowChecked(ReorderableCalendarList.CalendarRow row) {
-                        return row.synced && !appHidden.contains(row.key);
+                        return row.synced && !activeHidden.contains(row.key);
                     }
 
                     @Override
                     public void onRowCheckedChanged(ReorderableCalendarList.CalendarRow row, boolean checked) {
                         if (checked) {
-                            appHidden.remove(row.key);
-                            if (!TextUtils.isEmpty(row.groupKey)) appHidden.remove(row.groupKey);
+                            activeHidden.remove(row.key);
+                            if (!TextUtils.isEmpty(row.groupKey)) activeHidden.remove(row.groupKey);
                         } else {
-                            appHidden.add(row.key);
+                            activeHidden.add(row.key);
                         }
-                        AppPrefs.setAppCalendarHidden(MainActivity.this, row.key, !checked);
+                        setActiveCalendarHidden(row.key, !checked);
                         if (checked && !TextUtils.isEmpty(row.groupKey)) {
-                            AppPrefs.setAppCalendarHidden(MainActivity.this, row.groupKey, false);
+                            setActiveCalendarHidden(row.groupKey, false);
                         }
+                        refreshShortcutModeStrip();
                         reloadCalendarData();
                     }
 
@@ -1005,16 +1206,17 @@ public class MainActivity extends Activity {
                         for (ReorderableCalendarList.CalendarRow r : groupRows) {
                             keys.add(r.key);
                             if (checked && !TextUtils.isEmpty(r.groupKey)) {
-                                appHidden.remove(r.groupKey);
-                                AppPrefs.setAppCalendarHidden(MainActivity.this, r.groupKey, false);
+                                activeHidden.remove(r.groupKey);
+                                setActiveCalendarHidden(r.groupKey, false);
                             }
                         }
                         if (checked) {
-                            appHidden.removeAll(keys);
+                            activeHidden.removeAll(keys);
                         } else {
-                            appHidden.addAll(keys);
+                            activeHidden.addAll(keys);
                         }
-                        AppPrefs.setAppCalendarKeysHidden(MainActivity.this, keys, !checked);
+                        setActiveCalendarKeysHidden(keys, !checked);
+                        refreshShortcutModeStrip();
                         reloadCalendarData();
                     }
 
@@ -1057,6 +1259,7 @@ public class MainActivity extends Activity {
     private void changeTheme(int nextTheme) {
         AppPrefs.setThemeMode(this, nextTheme);
         applyThemeToShell();
+        refreshShortcutModeStrip();
         rebuildDrawerContent();
         reloadCalendarData();
     }
@@ -1139,7 +1342,7 @@ public class MainActivity extends Activity {
 
         row.setOnClickListener(v -> {
             viewMode = targetMode;
-            AppPrefs.setViewMode(this, viewMode);
+            saveActiveViewMode(viewMode);
             drawerLayout.closeDrawer();
             rebuildDrawerContent();
             if (timelineView != null) {
