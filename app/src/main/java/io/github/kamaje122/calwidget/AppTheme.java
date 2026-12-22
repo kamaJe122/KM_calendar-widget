@@ -274,6 +274,28 @@ public final class AppTheme {
     }
 
     /**
+     * For an event with its own color, paints its calendar's color as a stripe on the pill's left edge.
+     * Call right after drawing the pill; returns the width the title has to move right (0 = no stripe).
+     */
+    static float drawCalendarStripe(android.graphics.Canvas canvas, android.graphics.RectF pill, float radius,
+            CalendarEvent ev, Palette palette, boolean past, float density, android.graphics.Paint paint) {
+        if (!ev.hasOwnColor() || palette.isMonochrome) return 0f;
+        float stripe = Math.min(4f * density, pill.width() * 0.2f);
+        float gap = Math.min(1.2f * density, stripe * 0.4f);
+        int saved = paint.getColor();
+        canvas.save();
+        canvas.clipRect(pill.left, pill.top, pill.left + stripe + gap, pill.bottom);
+        paint.setColor(palette.bgCanvas);
+        canvas.drawRoundRect(pill, radius, radius, paint);
+        canvas.clipRect(pill.left, pill.top, pill.left + stripe, pill.bottom);
+        paint.setColor(past ? pastPillColor(ev.calendarColor, palette) : displayEventColor(ev.calendarColor, palette));
+        canvas.drawRoundRect(pill, radius, radius, paint);
+        canvas.restore();
+        paint.setColor(saved);
+        return stripe + gap;
+    }
+
+    /**
      * Picks dark text on bright/white pills and crisp white text on dark/black pills.
      */
     public static int textColorOnPill(int bgColor) {

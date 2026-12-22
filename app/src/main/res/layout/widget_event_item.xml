@@ -7,6 +7,15 @@
     android:paddingBottom="6dp">
 
     <ImageView
+        android:id="@+id/item_calendar_bar"
+        android:layout_width="4dp"
+        android:layout_height="match_parent"
+        android:layout_marginEnd="2dp"
+        android:scaleType="fitXY"
+        android:src="@drawable/event_bar"
+        android:visibility="gone" />
+
+    <ImageView
         android:id="@+id/item_bar"
         android:layout_width="4dp"
         android:layout_height="match_parent"

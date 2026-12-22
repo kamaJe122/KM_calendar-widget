@@ -248,18 +248,25 @@ public final class ScheduleAgendaView extends FrameLayout {
             int dispColor = AppTheme.displayEventColor(ev.color, palette);
             LinearLayout card = new LinearLayout(ctx);
             card.setOrientation(LinearLayout.VERTICAL);
-            card.setPadding(dp(18), dp(10), dp(14), dp(10));
+            // An event with its own color shows both: its calendar's color first, then its own.
+            boolean twoColors = ev.hasOwnColor() && !palette.isMonochrome;
+            card.setPadding(dp(twoColors ? 23 : 18), dp(10), dp(14), dp(10));
             // Calendar color becomes a spine on a softly tinted card, so long lists stay readable.
             GradientDrawable spine = new GradientDrawable();
             spine.setCornerRadius(dp(12));
-            spine.setColor(dispColor);
+            spine.setColor(twoColors ? AppTheme.displayEventColor(ev.calendarColor, palette) : dispColor);
             GradientDrawable face = new GradientDrawable();
             float r = dp(12);
             float ri = dp(3);
             face.setCornerRadii(new float[]{ri, ri, r, r, r, r, ri, ri});
             face.setColor(AppTheme.blend(dispColor, palette.bgCell, palette.isDark ? 0.22f : 0.13f));
-            LayerDrawable cardBg = new LayerDrawable(new Drawable[]{spine, face});
+            GradientDrawable ownSpine = new GradientDrawable();
+            ownSpine.setCornerRadii(new float[]{ri, ri, r, r, r, r, ri, ri});
+            ownSpine.setColor(dispColor);
+            LayerDrawable cardBg = new LayerDrawable(twoColors
+                    ? new Drawable[]{spine, ownSpine, face} : new Drawable[]{spine, face});
             cardBg.setLayerInset(1, dp(5), 0, 0, 0);
+            if (twoColors) cardBg.setLayerInset(2, dp(10), 0, 0, 0);
             card.setBackground(cardBg);
 
             int mainColor = palette.textPrimary;

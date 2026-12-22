@@ -263,6 +263,24 @@ public final class CalendarDataRepository {
         return fallback;
     }
 
+    /** Every built-in swatch: the event palette, then the Notion colors it does not contain. */
+    public static List<EventColorOption> calendarColorChoices() {
+        List<EventColorOption> out = new ArrayList<>();
+        Set<Integer> seen = new HashSet<>();
+        for (int i = 0; i < DEFAULT_EVENT_COLORS.length; i++) {
+            if (seen.add(DEFAULT_EVENT_COLORS[i])) {
+                out.add(new EventColorOption("", DEFAULT_EVENT_COLORS[i], DEFAULT_EVENT_COLOR_NAMES[i]));
+            }
+        }
+        for (int i = 0; i < NotionManager.NOTION_PALETTE.length; i++) {
+            if (seen.add(NotionManager.NOTION_PALETTE[i])) {
+                out.add(new EventColorOption("", NotionManager.NOTION_PALETTE[i],
+                        NotionManager.NOTION_PALETTE_NAMES[i]));
+            }
+        }
+        return out;
+    }
+
     public static String nearestColorName(int argb) {
         int r = (argb >> 16) & 0xFF;
         int g = (argb >> 8) & 0xFF;
@@ -307,7 +325,7 @@ public final class CalendarDataRepository {
                     String name = c.getString(1);
                     String acc = c.getString(2);
                     String type = c.getString(3);
-                    int color = AppTheme.normalizePillColor(c.getInt(4));
+                    int color = AppPrefs.resolveCalendarColor(context, id, c.getInt(4));
                     boolean synced = c.getInt(5) != 0 && c.getInt(6) != 0;
                     int access = c.getInt(7);
                     boolean writable = access >= CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR;
@@ -391,7 +409,7 @@ public final class CalendarDataRepository {
                 m.availability = c.isNull(13) ? -1 : c.getInt(13);
                 m.accessLevel = c.isNull(14) ? -1 : c.getInt(14);
                 m.calendarName = nonNull(c.getString(15));
-                m.calendarColor = AppTheme.normalizePillColor(c.getInt(16));
+                m.calendarColor = AppPrefs.resolveCalendarColor(context, calId, c.getInt(16));
                 m.syncId = nonNull(c.getString(17));
                 m.exdate = nonNull(c.getString(18));
                 m.duration = nonNull(c.getString(19));
@@ -581,7 +599,9 @@ public final class CalendarDataRepository {
                     CalendarContract.Instances.SELF_ATTENDEE_STATUS,
                     CalendarContract.Instances.CALENDAR_ID,
                     CalendarContract.Instances.CALENDAR_DISPLAY_NAME,
-                    CalendarContract.Calendars.ACCOUNT_NAME
+                    CalendarContract.Calendars.ACCOUNT_NAME,
+                    CalendarContract.Instances.EVENT_COLOR,
+                    CalendarContract.Instances.CALENDAR_COLOR
             };
 
             try (Cursor c = context.getContentResolver().query(
@@ -638,7 +658,9 @@ public final class CalendarDataRepository {
                         ev.hasExplicitEnd = end > begin;
                         ev.location = nonNull(c.getString(7));
                         ev.description = nonNull(c.getString(8));
-                        ev.color = AppTheme.normalizePillColor(c.getInt(9));
+                        ev.calendarColor = AppPrefs.resolveCalendarColor(context, calId, c.getInt(15));
+                        ev.color = c.isNull(14)
+                                ? ev.calendarColor : AppTheme.normalizePillColor(c.getInt(9));
                         ev.calendarName = nonNull(c.getString(12));
                         ev.accountName = nonNull(c.getString(13));
                         all.add(ev);

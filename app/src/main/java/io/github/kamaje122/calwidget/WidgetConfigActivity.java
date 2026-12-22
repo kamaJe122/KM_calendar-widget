@@ -870,7 +870,8 @@ public class WidgetConfigActivity extends Activity {
             listCard.addView(scQuick);
         } else {
             listCard.addView(makeSubtleNote(
-                    "✋ 按住左側「≡」即可拖曳排序（影響月視曆全天行程順序）！\n"
+                    "• 點色塊即可更改這個日曆的顏色。\n"
+                            + "• 按住左側「≡」即可拖曳排序（影響月視曆全天行程順序）。\n"
                             + "• 同一個 Notion 資料庫預設收納為「📁 群組」：拖曳群組標題可整組與 Google 日曆混排；展開後可在組內排序，或將單一日期檢視直接拖出群組外（或點「↗ 獨立」）單獨排序！"));
         }
 
@@ -970,15 +971,18 @@ public class WidgetConfigActivity extends Activity {
                     }
 
                     @Override
-                    public void onNotionColorClick(ReorderableCalendarList.CalendarRow row) {
-                        showSourceColorPicker(row);
+                    public void onCalendarColorClick(ReorderableCalendarList.CalendarRow row) {
+                        CalendarDialogs.showCalendarColorPicker(WidgetConfigActivity.this, palette, row,
+                                WidgetConfigActivity.this::onCalendarColorChanged);
                     }
 
                     @Override
                     public void onNotionGroupColorClick(
                             String groupKey, String groupTitle,
                             List<ReorderableCalendarList.CalendarRow> groupRows) {
-                        showGroupColorPicker(groupKey, groupTitle, groupRows);
+                        CalendarDialogs.showNotionGroupColorPicker(WidgetConfigActivity.this, palette,
+                                groupKey, groupTitle, groupRows,
+                                WidgetConfigActivity.this::onCalendarColorChanged);
                     }
 
                     @Override
@@ -2188,34 +2192,9 @@ public class WidgetConfigActivity extends Activity {
                 .show();
     }
 
-    private void showSourceColorPicker(ReorderableCalendarList.CalendarRow row) {
-        CharSequence[] items = buildColorMenuItems();
-        new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
-                .setTitle("自訂「" + row.title + "」代表色")
-                .setItems(items, (dialog, which) -> {
-                    NotionManager.setSourceColor(this, row.key, NotionManager.NOTION_PALETTE[which]);
-                    CalendarWidgetProvider.updateAll(this);
-                    rebuildActiveTabBody();
-                })
-                .show();
-    }
-
-    private void showGroupColorPicker(
-            String groupKey, String groupTitle, List<ReorderableCalendarList.CalendarRow> groupRows) {
-        CharSequence[] items = buildColorMenuItems();
-        new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
-                .setTitle("套用整組「" + groupTitle + "」代表色")
-                .setItems(items, (dialog, which) -> {
-                    List<NotionManager.NotionSource> srcs = new ArrayList<>(groupRows.size());
-                    for (ReorderableCalendarList.CalendarRow r : groupRows) {
-                        if (r.notionSrc != null) srcs.add(r.notionSrc);
-                    }
-                    NotionManager.setDatabaseGroupColor(
-                            this, groupKey, srcs, NotionManager.NOTION_PALETTE[which]);
-                    CalendarWidgetProvider.updateAll(this);
-                    rebuildActiveTabBody();
-                })
-                .show();
+    private void onCalendarColorChanged() {
+        CalendarWidgetProvider.updateAll(this);
+        rebuildActiveTabBody();
     }
 
     private CharSequence[] buildColorMenuItems() {

@@ -1153,6 +1153,10 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
                             : AppTheme.displayEventColor(ev.color, refPalette);
                     fillPaint.setColor(pillBg);
                     canvas.drawRoundRect(rect, pillRadius, pillRadius, fillPaint);
+                    if (!contLeft) {
+                        pLeft += Math.round(AppTheme.drawCalendarStripe(
+                                canvas, rect, pillRadius, ev, refPalette, desaturateCell, d, fillPaint));
+                    }
 
                     if (pRight - pLeft > 8f * d && !TextUtils.isEmpty(ev.title)) {
                         int pillFg = desaturateCell
