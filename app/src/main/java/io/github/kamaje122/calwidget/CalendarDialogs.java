@@ -110,7 +110,7 @@ public final class CalendarDialogs {
         final List<Integer> reminders = new ArrayList<>();
     }
 
-    private static final class TargetDestination {
+    static final class TargetDestination {
         final boolean isNotion;
         final CalendarDataRepository.SystemCalendarItem sysCal;
         final NotionManager.NotionSource notionSrc;
@@ -137,7 +137,7 @@ public final class CalendarDialogs {
             this.collapsedLabel = "📅 " + sysCal.displayName
                     + (!TextUtils.isEmpty(sysCal.accountName) && !sameAsAccount
                     ? "（" + sysCal.accountName + "）" : "");
-            this.orderKey = "sys:" + sysCal.id;
+            this.orderKey = String.valueOf(sysCal.id);
             this.groupOrderKey = "";
             this.synced = sysCal.synced;
         }
@@ -490,13 +490,13 @@ public final class CalendarDialogs {
         final String readOnlyReason;
         if (editingNotion && TextUtils.isEmpty(existingEvent.notionPageId)) {
             readOnly = true;
-            readOnlyReason = "🔒 此 Notion 項目缺少頁面 ID，僅供檢視（可點上方「⧉ 複製」另存新行程）";
+            readOnlyReason = "🔒 此 Notion 項目缺少頁面 ID，僅供檢視（可點上方複製圖示另存新行程）";
         } else if (isEdit && !editingNotion && !editingSystem) {
             readOnly = true;
-            readOnlyReason = "🔒 此行程來源不支援編輯，僅供檢視（可點上方「⧉ 複製」另存新行程）";
+            readOnlyReason = "🔒 此行程來源不支援編輯，僅供檢視（可點上方複製圖示另存新行程）";
         } else if (editingSystem && (sysMeta == null || !sysMeta.writable)) {
             readOnly = true;
-            readOnlyReason = "🔒「" + existingEvent.calendarName + "」為唯讀日曆，僅供檢視（可點上方「⧉ 複製」另存新行程）";
+            readOnlyReason = "🔒「" + existingEvent.calendarName + "」為唯讀日曆，僅供檢視（可點上方複製圖示另存新行程）";
         } else {
             readOnly = false;
             readOnlyReason = "";
@@ -505,47 +505,30 @@ public final class CalendarDialogs {
 
         // ---- Destinations (writable Google calendars + writable Notion databases, ordered by user's 日曆排序)
         final List<TargetDestination> destinations = new ArrayList<>();
-        if (!readOnly && (!isEdit || (editingSystem && !isRecurring))) {
+        if (!readOnly && editingSystem && !isRecurring) {
             for (CalendarDataRepository.SystemCalendarItem c : CalendarDataRepository.loadSystemCalendars(activity)) {
                 if (c.writable) destinations.add(new TargetDestination(c));
             }
         }
         if (!isEdit) {
-            List<NotionManager.NotionSource> writableNotion = NotionManager.getWritableNotionSources(activity);
-            Map<String, Integer> dbPropCounts = new HashMap<>();
-            for (NotionManager.NotionSource ns : writableNotion) {
-                String gk = ns.databaseGroupKey();
-                dbPropCounts.put(gk, dbPropCounts.getOrDefault(gk, 0) + 1);
-            }
-            for (NotionManager.NotionSource ns : writableNotion) {
-                boolean multiProps = dbPropCounts.getOrDefault(ns.databaseGroupKey(), 1) > 1;
-                destinations.add(new TargetDestination(activity, ns, multiProps));
-            }
+            destinations.addAll(loadCreateDestinations(activity));
+        } else {
+            sortDestinations(activity, destinations);
         }
-        if (destinations.size() > 1) {
-            Map<String, Integer> rankMap = AppPrefs.getCalendarOrderRankMap(activity);
-            Set<String> hiddenSet = (activity instanceof MainActivity)
-                    ? ((MainActivity) activity).getActiveHiddenCalendars()
-                    : AppPrefs.getAppHiddenCalendars(activity);
-            List<TargetDestination> origCopy = new ArrayList<>(destinations);
-            destinations.sort((a, b) -> {
-                boolean visA = a.synced && !hiddenSet.contains(a.orderKey);
-                boolean visB = b.synced && !hiddenSet.contains(b.orderKey);
-                Integer ra = rankMap.get(a.orderKey);
-                if (ra == null && !TextUtils.isEmpty(a.groupOrderKey)) ra = rankMap.get(a.groupOrderKey);
-                Integer rb = rankMap.get(b.orderKey);
-                if (rb == null && !TextUtils.isEmpty(b.groupOrderKey)) rb = rankMap.get(b.groupOrderKey);
-                if (ra != null && rb != null && !ra.equals(rb)) return Integer.compare(ra, rb);
-                if (ra != null && rb == null) return -1;
-                if (ra == null && rb != null) return 1;
-                if (visA != visB) return visA ? -1 : 1;
-                return Integer.compare(origCopy.indexOf(a), origCopy.indexOf(b));
-            });
-        }
+        // Editing keeps the event's own calendar; a duplicate keeps the original's calendar.
+        final String keepDestKey = isEdit
+                ? (sysMeta != null ? String.valueOf(sysMeta.calendarId) : "")
+                : (!isCopyDraft ? "" : (draft.targetNotion
+                ? draft.preferredNotionSourceKey : String.valueOf(draft.preferredCalendarId)));
+        removeUnlistedDestinations(activity, destinations, keepDestKey);
         final boolean showDestSpinner = !destinations.isEmpty() && (!isEdit || destinations.size() > 1);
 
         int initialPreselectDest = 0;
         if (showDestSpinner) {
+            if (!isEdit) {
+                initialPreselectDest = Math.max(0, indexOfDestination(
+                        destinations, AppPrefs.getDefaultCreateCalendar(activity)));
+            }
             for (int i = 0; i < destinations.size(); i++) {
                 TargetDestination td = destinations.get(i);
                 if (isEdit && !td.isNotion && sysMeta != null && td.sysCal.id == sysMeta.calendarId) {
@@ -684,7 +667,7 @@ public final class CalendarDialogs {
         handleArea.addView(handle, hLp);
         card.addView(handleArea, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 20)));
 
-        // Top bar: ✕ · [Google 活動 ↗ / Notion ↗] (left)  ···  [⧉ 複製] · 🗑 · [儲存] (right)
+        // Top bar: ✕ · [Google ↗ / Notion ↗] (left)  ···  複製 · 分享 · 刪除 · [儲存] (right)
         LinearLayout topBar = new LinearLayout(activity);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -717,15 +700,19 @@ public final class CalendarDialogs {
         View spacer = new View(activity);
         topBar.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
 
-        TextView copyBtn = makeChipButton(activity, "⧉ 複製", palette.textPrimary, palette.chipBg, 12.8f);
-        copyBtn.setPadding(dp(activity, 11), 0, dp(activity, 11), 0);
-        copyBtn.setContentDescription("一鍵複製整個事件並開啟新編輯視窗");
-        if (isEdit) {
-            LinearLayout.LayoutParams cpLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 32));
-            cpLp.setMarginEnd(dp(activity, 2));
-            topBar.addView(copyBtn, cpLp);
-        }
+        View copyBtn = new LineIconView(activity, LineIconView.COPY, palette.textPrimary);
+        copyBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(activity, 38), dp(activity, 42)));
+        applyRipple(copyBtn, true);
+        copyBtn.setContentDescription("複製整個行程");
+        copyBtn.setTooltipText("複製整個行程");
+        if (isEdit) topBar.addView(copyBtn);
+
+        View shareBtn = new LineIconView(activity, LineIconView.SHARE, palette.textPrimary);
+        shareBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(activity, 38), dp(activity, 42)));
+        applyRipple(shareBtn, true);
+        shareBtn.setContentDescription("分享");
+        shareBtn.setTooltipText("分享");
+        if (isEdit) topBar.addView(shareBtn);
 
         View deleteBtn = new LineIconView(activity, LineIconView.TRASH, palette.textPrimary);
         deleteBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(activity, 42), dp(activity, 42)));
@@ -736,7 +723,9 @@ public final class CalendarDialogs {
         }
 
         Button saveBtn = makeFlatButton(activity, "儲存", palette.todayText, palette.todayFill);
-        saveBtn.setPadding(dp(activity, 20), dp(activity, 6), dp(activity, 20), dp(activity, 6));
+        saveBtn.setPadding(dp(activity, 16), dp(activity, 6), dp(activity, 16), dp(activity, 6));
+        saveBtn.setMinWidth(dp(activity, 66));
+        saveBtn.setMinimumWidth(dp(activity, 66));
         LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         svLp.setMarginStart(dp(activity, 4));
@@ -1309,7 +1298,7 @@ public final class CalendarDialogs {
             if (!notion) computedDateHint.setVisibility(View.GONE);
             descInput.setHint(notion ? "Notion 備註／說明（若資料庫有文字欄位將同步）" : "新增說明");
             boolean google = acctType != null && acctType.contains("google");
-            String chipBase = notion ? "Notion" : (google ? "Google 活動" : "活動");
+            String chipBase = notion ? "Notion" : (google ? "Google" : "活動");
             sourceChip.setText(canOpenExternal ? (chipBase + " ↗") : chipBase);
             calSubTv.setText(notion ? "Notion 資料庫 · 儲存後直接寫回 Notion"
                     : "忙碌 · 預設瀏覽權限" + (isRecurring ? " · 重複活動" : ""));
@@ -1546,6 +1535,29 @@ public final class CalendarDialogs {
                 Toast.makeText(activity, "📋 已複製整個事件，確認或修改後按「儲存」即可新增", Toast.LENGTH_SHORT).show();
                 showEventEditorDialogInternal(
                         activity, null, copied, copied.startDate, -1, palette, callbacks);
+            });
+        }
+
+        // ---- Share (link / plain text of what the editor currently shows)
+        if (isEdit) {
+            shareBtn.setOnClickListener(v -> {
+                EventShareHelper.Snapshot snap = new EventShareHelper.Snapshot();
+                String curTitle = titleInput.getText().toString().trim();
+                snap.title = !curTitle.isEmpty() ? curTitle : existingEvent.title;
+                snap.location = locInput.getText().toString();
+                snap.description = descInput.getText().toString();
+                snap.allDay = allDay[0];
+                snap.startDate = startDate[0];
+                snap.endDate = endDate[0];
+                snap.startTime = startTime[0];
+                snap.endTime = endTime[0];
+                // The editor fills in +1h when the source has no end time; don't share that as a fact.
+                snap.showEnd = existingEvent.hasExplicitEnd || !endDate[0].atTime(endTime[0])
+                        .equals(startDate[0].atTime(startTime[0]).plusHours(1));
+                String originLink = editingNotion
+                        ? EventShareHelper.notionPageLink(existingEvent)
+                        : EventShareHelper.googleEventLink(activity, existingEvent, sysMeta);
+                showShareDialog(activity, palette, snap, editingNotion, originLink, zone);
             });
         }
 
@@ -2073,6 +2085,145 @@ public final class CalendarDialogs {
             }
         } catch (ActivityNotFoundException ignored) {
         }
+    }
+
+    /** Writable calendars + Notion databases for new events, ordered by the user's 日曆排序. */
+    static List<TargetDestination> loadCreateDestinations(Activity activity) {
+        List<TargetDestination> out = new ArrayList<>();
+        for (CalendarDataRepository.SystemCalendarItem c : CalendarDataRepository.loadSystemCalendars(activity)) {
+            if (c.writable) out.add(new TargetDestination(c));
+        }
+        List<NotionManager.NotionSource> writableNotion = NotionManager.getWritableNotionSources(activity);
+        Map<String, Integer> dbPropCounts = new HashMap<>();
+        for (NotionManager.NotionSource ns : writableNotion) {
+            dbPropCounts.merge(ns.databaseGroupKey(), 1, Integer::sum);
+        }
+        for (NotionManager.NotionSource ns : writableNotion) {
+            boolean multiProps = dbPropCounts.getOrDefault(ns.databaseGroupKey(), 1) > 1;
+            out.add(new TargetDestination(activity, ns, multiProps));
+        }
+        sortDestinations(activity, out);
+        return out;
+    }
+
+    private static void sortDestinations(Activity activity, List<TargetDestination> destinations) {
+        if (destinations.size() < 2) return;
+        Map<String, Integer> rankMap = AppPrefs.getCalendarOrderRankMap(activity);
+        Set<String> hiddenSet = (activity instanceof MainActivity)
+                ? ((MainActivity) activity).getActiveHiddenCalendars()
+                : AppPrefs.getAppHiddenCalendars(activity);
+        List<TargetDestination> origCopy = new ArrayList<>(destinations);
+        destinations.sort((a, b) -> {
+            boolean visA = a.synced && !hiddenSet.contains(a.orderKey);
+            boolean visB = b.synced && !hiddenSet.contains(b.orderKey);
+            Integer ra = rankMap.get(a.orderKey);
+            if (ra == null && !TextUtils.isEmpty(a.groupOrderKey)) ra = rankMap.get(a.groupOrderKey);
+            Integer rb = rankMap.get(b.orderKey);
+            if (rb == null && !TextUtils.isEmpty(b.groupOrderKey)) rb = rankMap.get(b.groupOrderKey);
+            if (ra != null && rb != null && !ra.equals(rb)) return Integer.compare(ra, rb);
+            if (ra != null && rb == null) return -1;
+            if (ra == null && rb != null) return 1;
+            if (visA != visB) return visA ? -1 : 1;
+            return Integer.compare(origCopy.indexOf(a), origCopy.indexOf(b));
+        });
+    }
+
+    /** Drops calendars removed from the list; never leaves the user without any destination. */
+    static void removeUnlistedDestinations(
+            Context context, List<TargetDestination> destinations, String keepKey) {
+        Set<String> unlisted = AppPrefs.getUnlistedCalendars(context);
+        if (unlisted.isEmpty()) return;
+        // One Notion destination stands for every view of that database + date column.
+        Set<String> listedNotion = new HashSet<>();
+        NotionManager.CachedWorkspace ws = NotionManager.loadCache(context);
+        if (ws != null) {
+            for (NotionManager.NotionSource src : ws.sources) {
+                if (!unlisted.contains(src.sourceKey)) {
+                    listedNotion.add(src.dataSourceId + "|" + src.datePropName);
+                }
+            }
+        }
+        List<TargetDestination> kept = new ArrayList<>();
+        for (TargetDestination td : destinations) {
+            if (td.orderKey.equals(keepKey) || !unlisted.contains(td.orderKey)
+                    || (td.isNotion && listedNotion.contains(
+                            td.notionSrc.dataSourceId + "|" + td.notionSrc.datePropName))) {
+                kept.add(td);
+            }
+        }
+        if (!kept.isEmpty()) {
+            destinations.clear();
+            destinations.addAll(kept);
+        }
+    }
+
+    static int indexOfDestination(List<TargetDestination> destinations, String key) {
+        if (TextUtils.isEmpty(key)) return -1;
+        for (int i = 0; i < destinations.size(); i++) {
+            if (key.equals(destinations.get(i).orderKey)) return i;
+        }
+        return -1;
+    }
+
+    private static void showShareDialog(Activity activity, AppTheme.Palette palette,
+            EventShareHelper.Snapshot snap, boolean notion, String originLink, ZoneId zone) {
+        LinearLayout list = new LinearLayout(activity);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(dp(activity, 10), dp(activity, 8), dp(activity, 10), 0);
+        AlertDialog dialog = new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
+                .setTitle("分享行程")
+                .setView(list)
+                .setNegativeButton("取消", null)
+                .create();
+        addShareRow(activity, palette, dialog, list, LineIconView.CALENDAR, "「加入行事曆」連結",
+                "任何人都能打開，一鍵加進自己的 Google 日曆",
+                snap, EventShareHelper.buildAddToCalendarLink(snap, zone));
+        if (!TextUtils.isEmpty(originLink)) {
+            addShareRow(activity, palette, dialog, list, LineIconView.LINK,
+                    notion ? "Notion 原始頁面連結" : "Google 原始活動連結",
+                    notion ? "對方需要有這個 Notion 頁面的權限" : "對方需要有這個日曆的檢視權限",
+                    snap, originLink);
+        }
+        addShareRow(activity, palette, dialog, list, LineIconView.NOTE, "純文字",
+                "標題、時間、地點與說明，適合貼到聊天室",
+                snap, EventShareHelper.buildPlainText(snap));
+        dialog.show();
+    }
+
+    private static void addShareRow(Activity activity, AppTheme.Palette palette, Dialog dialog,
+            LinearLayout list, int icon, String title, String subtitle,
+            EventShareHelper.Snapshot snap, String text) {
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(activity, 4), dp(activity, 10), dp(activity, 12), dp(activity, 10));
+        applyRipple(row, false);
+        row.addView(new LineIconView(activity, icon, palette.textPrimary),
+                new LinearLayout.LayoutParams(dp(activity, 42), dp(activity, 42)));
+
+        LinearLayout col = new LinearLayout(activity);
+        col.setOrientation(LinearLayout.VERTICAL);
+        TextView titleTv = new TextView(activity);
+        titleTv.setText(title);
+        titleTv.setTextSize(15.5f);
+        titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        titleTv.setTextColor(palette.textPrimary);
+        col.addView(titleTv);
+        TextView subTv = new TextView(activity);
+        subTv.setText(subtitle);
+        subTv.setTextSize(12.5f);
+        subTv.setTextColor(palette.textSecondary);
+        col.addView(subTv);
+        LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        colLp.setMarginStart(dp(activity, 6));
+        row.addView(col, colLp);
+        row.setOnClickListener(v -> {
+            dialog.dismiss();
+            activity.startActivity(EventShareHelper.buildShareIntent(
+                    EventShareHelper.displayTitle(snap), text));
+        });
+        list.addView(row);
     }
 
     private static void showError(Activity activity, String title, String message) {

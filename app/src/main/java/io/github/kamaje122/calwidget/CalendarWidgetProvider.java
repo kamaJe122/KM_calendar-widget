@@ -694,7 +694,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         long julian1970 = LocalDate.ofEpochDay(0).getLong(JulianFields.JULIAN_DAY);
         long nowMillis = System.currentTimeMillis();
         boolean includeAllDay = showAllDay(context, appWidgetId);
-        Set<String> hidden = hiddenCalendars(context, appWidgetId);
+        Set<String> hidden = AppPrefs.withUnlisted(context, hiddenCalendars(context, appWidgetId));
 
         if (context.checkSelfPermission(Manifest.permission.READ_CALENDAR)
                 == PackageManager.PERMISSION_GRANTED) {

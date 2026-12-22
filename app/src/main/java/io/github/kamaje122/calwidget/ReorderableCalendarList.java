@@ -252,6 +252,36 @@ public final class ReorderableCalendarList {
         return all;
     }
 
+    /** Same order, without the calendars the user removed from the list in 設定中心. */
+    public static List<CalendarRow> loadListedCalendars(Context context) {
+        List<CalendarRow> rows = loadOrderedCalendars(context);
+        Set<String> unlisted = AppPrefs.getUnlistedCalendars(context);
+        rows.removeIf(r -> unlisted.contains(r.key));
+        return rows;
+    }
+
+    /** Calendars that still exist but were removed from the list (stale keys are not counted). */
+    public static int countUnlisted(Context context) {
+        return loadOrderedCalendars(context).size() - loadListedCalendars(context).size();
+    }
+
+    /**
+     * Saves the order of the listed calendars while every unlisted one keeps its own slot,
+     * so putting it back in the list restores its former position.
+     */
+    private static void saveOrderKeepingUnlisted(Context context, List<String> listedOrder) {
+        Set<String> listed = new HashSet<>(listedOrder);
+        List<String> merged = new ArrayList<>();
+        int next = 0;
+        for (CalendarRow r : loadOrderedCalendars(context)) {
+            merged.add(listed.contains(r.key) && next < listedOrder.size() ? listedOrder.get(next++) : r.key);
+        }
+        while (next < listedOrder.size()) merged.add(listedOrder.get(next++));
+        if (!merged.equals(AppPrefs.getCalendarOrder(context))) {
+            AppPrefs.setCalendarOrder(context, merged);
+        }
+    }
+
     /** Populates `container` with grouped Notion database cards + standalone calendars. */
     public static int populate(
             Activity activity,
@@ -264,7 +294,7 @@ public final class ReorderableCalendarList {
         container.setClipChildren(false);
         container.setClipToPadding(false);
 
-        List<CalendarRow> orderedLeaves = loadOrderedCalendars(activity);
+        List<CalendarRow> orderedLeaves = loadListedCalendars(activity);
         if (orderedLeaves.isEmpty()) {
             return 0;
         }
@@ -272,11 +302,7 @@ public final class ReorderableCalendarList {
         List<TopBlock> blocks = buildTopBlocksFromLeaves(activity, orderedLeaves);
 
         // Normalize saved leaf order so grouped non-detached siblings stay contiguous in rankMap
-        List<String> normalizedOrder = flattenOrderKeys(blocks);
-        List<String> prevOrder = AppPrefs.getCalendarOrder(activity);
-        if (!normalizedOrder.equals(prevOrder)) {
-            AppPrefs.setCalendarOrder(activity, normalizedOrder);
-        }
+        saveOrderKeepingUnlisted(activity, flattenOrderKeys(blocks));
 
         DragController controller = new DragController(
                 activity, container, optionalParentScroll, palette, blocks, callbacks);
@@ -953,8 +979,11 @@ public final class ReorderableCalendarList {
         }
 
         private void persistModelAndNotify() {
-            AppPrefs.setCalendarOrder(activity, flattenOrderKeys(topBlocks));
-            AppPrefs.setDetachedNotionSources(activity, collectDetachedKeys(topBlocks));
+            saveOrderKeepingUnlisted(activity, flattenOrderKeys(topBlocks));
+            Set<String> detached = AppPrefs.getDetachedNotionSources(activity);
+            detached.retainAll(AppPrefs.getUnlistedCalendars(activity));
+            detached.addAll(collectDetachedKeys(topBlocks));
+            AppPrefs.setDetachedNotionSources(activity, detached);
             CalendarWidgetProvider.updateAll(activity);
             if (callbacks != null) {
                 callbacks.onOrderChanged();

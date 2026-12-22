@@ -34,6 +34,7 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsetsController;
 import android.widget.EditText;
+import android.widget.ArrayAdapter;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -47,6 +48,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -826,6 +828,9 @@ public class WidgetConfigActivity extends Activity {
             bodyContent.addView(permCard);
         }
 
+        bodyContent.addView(makeDefaultCreateCalendarCard());
+        bodyContent.addView(makeListedCalendarsCard());
+
         // 2. Checklist Target Selector + Reorderable Calendar List Card
         LinearLayout listCard = makeCard();
         listCard.addView(makeCardTitle("📅 勾選顯示對象 ＆ 長按拖曳排序"));
@@ -984,10 +989,169 @@ public class WidgetConfigActivity extends Activity {
                 });
 
         if (count == 0) {
-            rowsContainer.addView(makeSubtleNote("目前沒有日曆。請先授權系統行事曆，或切換至「同步更新」串接 Notion。"));
+            rowsContainer.addView(makeSubtleNote(ReorderableCalendarList.countUnlisted(this) > 0
+                    ? "所有日曆都已從清單隱藏，可在上方「清單中要出現的日曆」重新開啟。"
+                    : "目前沒有日曆。請先授權系統行事曆，或切換至「同步更新」串接 Notion。"));
         }
         listCard.addView(rowsContainer);
         bodyContent.addView(listCard);
+    }
+
+    // ---- Default calendar for new events
+
+    private View makeDefaultCreateCalendarCard() {
+        LinearLayout card = makeCard();
+        card.addView(makeCardTitle("新增行程的預設日曆"));
+
+        List<CalendarDialogs.TargetDestination> dests = CalendarDialogs.loadCreateDestinations(this);
+        CalendarDialogs.removeUnlistedDestinations(this, dests, "");
+        if (dests.isEmpty()) {
+            card.addView(makeSubtleNote("目前沒有可寫入的日曆。請先授權系統行事曆或連接 Notion。"));
+            return card;
+        }
+        String savedKey = AppPrefs.getDefaultCreateCalendar(this);
+        int idx = CalendarDialogs.indexOfDestination(dests, savedKey);
+        CalendarDialogs.TargetDestination current = dests.get(Math.max(0, idx));
+        String label = AppTheme.plainLabel(current.dropdownTitle);
+
+        LinearLayout row = makeCalendarInfoRow(current.color,
+                idx >= 0 ? label : "自動 · " + label,
+                idx >= 0 ? current.dropdownSubtitle : "使用排序在最上面的可寫入日曆");
+        row.addView(makeRowMark("▾"));
+        row.setOnClickListener(v -> showDefaultCreateCalendarPicker(dests, idx));
+        card.addView(row);
+        card.addView(makeSubtleNote(!TextUtils.isEmpty(savedKey) && idx < 0
+                ? "原本設定的日曆目前無法使用（已從清單隱藏、變成唯讀或已移除），暫時改用自動。"
+                : "點一下即可更換；新增時仍可臨時改選其他日曆。"));
+        return card;
+    }
+
+    private void showDefaultCreateCalendarPicker(
+            List<CalendarDialogs.TargetDestination> dests, int currentIdx) {
+        List<CalendarDialogs.TargetDestination> items = new ArrayList<>(dests);
+        items.add(0, null); // 自動
+        ArrayAdapter<CalendarDialogs.TargetDestination> adapter =
+                new ArrayAdapter<CalendarDialogs.TargetDestination>(this, 0, items) {
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                CalendarDialogs.TargetDestination td = getItem(position);
+                LinearLayout row = td == null
+                        ? makeCalendarInfoRow(dests.get(0).color, "自動", "使用排序在最上面的可寫入日曆")
+                        : makeCalendarInfoRow(td.color, AppTheme.plainLabel(td.dropdownTitle), td.dropdownSubtitle);
+                row.setPadding(dp(24), dp(10), dp(24), dp(10));
+                if (position == currentIdx + 1) row.addView(makeRowMark("✓"));
+                return row;
+            }
+        };
+        new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
+                .setTitle("新增行程的預設日曆")
+                .setAdapter(adapter, (d, which) -> {
+                    AppPrefs.setDefaultCreateCalendar(this, which == 0 ? "" : dests.get(which - 1).orderKey);
+                    rebuildActiveTabBody();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    // ---- Which calendars appear in the lists at all
+
+    private View makeListedCalendarsCard() {
+        LinearLayout card = makeCard();
+        card.addView(makeCardTitle("清單中要出現的日曆"));
+        int total = ReorderableCalendarList.loadOrderedCalendars(this).size();
+        int unlisted = ReorderableCalendarList.countUnlisted(this);
+        card.addView(makeSubtleNote("用不到的日曆可以整個從清單拿掉：側邊欄、下方勾選清單與新增行程都不再出現，"
+                + "行程與提醒也一併不顯示。原本的勾選與排序會保留，隨時可以加回來，不影響雲端資料。"));
+        if (total > 0) {
+            LinearLayout row = makeEqualRow();
+            row.setPadding(0, dp(8), 0, 0);
+            addEqualButton(row, "選擇日曆（出現 " + (total - unlisted) + "／隱藏 " + unlisted + "）",
+                    false, this::showListedCalendarsDialog);
+            card.addView(row);
+        }
+        return card;
+    }
+
+    private void showListedCalendarsDialog() {
+        final Set<String> unlisted = AppPrefs.getUnlistedCalendars(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(6), dp(20), dp(6));
+        for (ReorderableCalendarList.CalendarRow r : ReorderableCalendarList.loadOrderedCalendars(this)) {
+            LinearLayout row = makeCalendarInfoRow(r.rawColor, r.title, r.standaloneSubtitle);
+            Switch sw = makeSwitchRow("", !unlisted.contains(r.key), chk -> {
+                if (chk) unlisted.remove(r.key);
+                else unlisted.add(r.key);
+            });
+            sw.setContentDescription("在清單中顯示「" + r.title + "」");
+            row.addView(sw);
+            row.setOnClickListener(v -> sw.toggle());
+            box.addView(row);
+        }
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+        new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
+                .setTitle("清單中要出現的日曆")
+                .setView(scroll)
+                .setPositiveButton("儲存", (d, w) -> saveUnlistedCalendars(unlisted))
+                .setNeutralButton("全部出現", (d, w) -> saveUnlistedCalendars(new HashSet<>()))
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void saveUnlistedCalendars(Set<String> keys) {
+        AppPrefs.setUnlistedCalendars(this, keys);
+        CalendarWidgetProvider.updateAll(this);
+        EventReminderManager.scheduleAsync(this);
+        rebuildActiveTabBody();
+    }
+
+    private TextView makeRowMark(String mark) {
+        TextView tv = new TextView(this);
+        tv.setText(mark);
+        tv.setTextSize(15f);
+        tv.setTextColor(palette.textPrimary);
+        tv.setPadding(dp(10), 0, dp(4), 0);
+        return tv;
+    }
+
+    private LinearLayout makeCalendarInfoRow(int color, String title, String subtitle) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(8), 0, dp(8));
+
+        View dot = new View(this);
+        GradientDrawable dotBg = new GradientDrawable();
+        dotBg.setShape(GradientDrawable.OVAL);
+        dotBg.setColor(AppTheme.displayEventColor(color, palette));
+        dot.setBackground(dotBg);
+        row.addView(dot, new LinearLayout.LayoutParams(dp(12), dp(12)));
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        TextView titleTv = new TextView(this);
+        titleTv.setText(title);
+        titleTv.setTextSize(14.5f);
+        titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        titleTv.setTextColor(palette.textPrimary);
+        titleTv.setMaxLines(2);
+        titleTv.setEllipsize(TextUtils.TruncateAt.END);
+        col.addView(titleTv);
+        if (!TextUtils.isEmpty(subtitle)) {
+            TextView subTv = new TextView(this);
+            subTv.setText(subtitle);
+            subTv.setTextSize(12f);
+            subTv.setTextColor(palette.textSecondary);
+            subTv.setMaxLines(1);
+            subTv.setEllipsize(TextUtils.TruncateAt.END);
+            col.addView(subTv);
+        }
+        LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        colLp.setMarginStart(dp(12));
+        row.addView(col, colLp);
+        return row;
     }
 
     // =========================================================================
@@ -1670,7 +1834,7 @@ public class WidgetConfigActivity extends Activity {
     }
 
     private int countVisibleCalendarsForProfile(int profileId) {
-        List<ReorderableCalendarList.CalendarRow> all = ReorderableCalendarList.loadOrderedCalendars(this);
+        List<ReorderableCalendarList.CalendarRow> all = ReorderableCalendarList.loadListedCalendars(this);
         Set<String> hidden = CalendarWidgetProvider.hiddenCalendars(this, profileId);
         int vis = 0;
         for (ReorderableCalendarList.CalendarRow r : all) {
