@@ -27,6 +27,7 @@ import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.style.ForegroundColorSpan;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -94,6 +95,7 @@ public class MainActivity extends Activity {
     private SlideDrawerLayout drawerLayout;
     private LinearLayout mainRoot;
     private LinearLayout topBar;
+    private LinearLayout viewSwitcher;
     private LinearLayout shortcutModeStrip;
     private TextView topMonthTitle;
     private TextView topLunarSubtitle;
@@ -102,6 +104,7 @@ public class MainActivity extends Activity {
     private LinearLayout syncStatusStrip;
     private TextView syncStatusLabel;
     private LinearLayout permissionBanner;
+    private Button permissionBtn;
     private FrameLayout viewportFrame;
     private View fabPlus;
 
@@ -514,8 +517,9 @@ public class MainActivity extends Activity {
                 this, YearMonth.from(anchorDate), palette, dialogCallbacks));
 
         topMonthTitle = new TextView(this);
-        topMonthTitle.setTextSize(21f);
-        topMonthTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        topMonthTitle.setTextSize(24f);
+        topMonthTitle.setIncludeFontPadding(false);
+        topMonthTitle.setTypeface(AppTheme.titleTypeface());
         topMonthTitle.setSingleLine(true);
         titleCol.addView(topMonthTitle);
 
@@ -564,8 +568,22 @@ public class MainActivity extends Activity {
         settingsBadgeBtn.setOnClickListener(v -> openSettingsCenter());
         topBar.addView(settingsBadgeBtn, new LinearLayout.LayoutParams(dp(36), dp(42)));
 
+        for (int i = 0; i < topBar.getChildCount(); i++) {
+            View child = topBar.getChildAt(i);
+            if (child != titleCol) applyPressFeedback(child, true);
+        }
+
         mainRoot.addView(topBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 1-tap view switcher (same five modes as the drawer)
+        viewSwitcher = new LinearLayout(this);
+        viewSwitcher.setOrientation(LinearLayout.HORIZONTAL);
+        viewSwitcher.setPadding(dp(3), dp(3), dp(3), dp(3));
+        LinearLayout.LayoutParams vsLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
+        vsLp.setMargins(dp(12), 0, dp(12), dp(8));
+        mainRoot.addView(viewSwitcher, vsLp);
 
         // 1A. Dedicated Shortcut Workspace Mode Strip (only shown when opened via a Home-Screen Shortcut Icon)
         shortcutModeStrip = new LinearLayout(this);
@@ -619,6 +637,7 @@ public class MainActivity extends Activity {
             }
         });
         permissionBanner.addView(permBtn);
+        permissionBtn = permBtn;
         mainRoot.addView(permissionBanner, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -743,8 +762,9 @@ public class MainActivity extends Activity {
     private void applyThemeToShell() {
         palette = AppTheme.of(this);
         drawerLayout.setBackgroundColor(palette.bgAppBar);
-        mainRoot.setBackgroundColor(palette.bgCanvas);
+        mainRoot.setBackgroundColor(palette.bgAppBar);
         topBar.setBackgroundColor(palette.bgAppBar);
+        rebuildViewSwitcher();
         topMonthTitle.setTextColor(palette.textPrimary);
         topLunarSubtitle.setTextColor(palette.textSecondary);
         drawerScroll.setBackgroundColor(palette.drawerBg);
@@ -803,9 +823,9 @@ public class MainActivity extends Activity {
         shortcutModeStrip.addView(badgeTv, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        shortcutModeStrip.addView(makeStripActionChip("📅 勾選清單", true,
+        shortcutModeStrip.addView(makeStripActionChip("勾選清單", true,
                 () -> drawerLayout.openDrawer()));
-        shortcutModeStrip.addView(makeStripActionChip("✏️", false, () ->
+        shortcutModeStrip.addView(makeStripActionChip("編輯", false, () ->
                 ShortcutProfileManager.showCreateOrEditDialog(this, palette, prof, (saved, isNew) -> {
                     refreshShortcutModeStrip();
                     rebuildDrawerContent();
@@ -849,14 +869,14 @@ public class MainActivity extends Activity {
             syncStatusStrip.setBackgroundColor(palette.chipBg);
             syncStatusLabel.setTextColor(palette.textPrimary);
         } else if (state == CalendarSyncEngine.STATE_SYNCING) {
-            syncStatusStrip.setBackgroundColor(palette.isDark ? 0xFF1A273B : 0xFFE8F0FE);
-            syncStatusLabel.setTextColor(palette.isDark ? 0xFF8AB4F8 : 0xFF1967D2);
+            syncStatusStrip.setBackgroundColor(palette.chipBg);
+            syncStatusLabel.setTextColor(palette.textSecondary);
         } else if (state == CalendarSyncEngine.STATE_SYNCED) {
-            syncStatusStrip.setBackgroundColor(palette.isDark ? 0xFF162B20 : 0xFFE6F4EA);
-            syncStatusLabel.setTextColor(palette.isDark ? 0xFF81C995 : 0xFF137333);
+            syncStatusStrip.setBackgroundColor(palette.isDark ? 0xFF2C3226 : 0xFFEBEFDF);
+            syncStatusLabel.setTextColor(palette.isDark ? 0xFFB4C79A : 0xFF4F6330);
         } else {
-            syncStatusStrip.setBackgroundColor(palette.isDark ? 0xFF3A2410 : 0xFFFEF7E0);
-            syncStatusLabel.setTextColor(palette.isDark ? 0xFFFDD663 : 0xFFB06000);
+            syncStatusStrip.setBackgroundColor(palette.isDark ? 0xFF3B2E1E : 0xFFF8EBD7);
+            syncStatusLabel.setTextColor(AppTheme.warningText(palette));
         }
         syncStatusStrip.setVisibility(View.VISIBLE);
     }
@@ -923,6 +943,11 @@ public class MainActivity extends Activity {
         if (permissionBanner.getVisibility() == View.VISIBLE) {
             permissionBanner.setBackgroundColor(palette.chipBg);
             ((TextView) permissionBanner.getChildAt(0)).setTextColor(palette.textPrimary);
+            GradientDrawable permBg = new GradientDrawable();
+            permBg.setCornerRadius(dp(10));
+            permBg.setColor(palette.todayFill);
+            permissionBtn.setBackground(permBg);
+            permissionBtn.setTextColor(palette.todayText);
         }
 
         final int mode = viewMode;
@@ -1016,6 +1041,7 @@ public class MainActivity extends Activity {
     }
 
     private void rebuildDrawerContent() {
+        rebuildViewSwitcher();
         if (drawerContent == null) return;
         drawerContent.removeAllViews();
 
@@ -1032,15 +1058,10 @@ public class MainActivity extends Activity {
         if (activeShortcut != null) {
             brandTv.setText(activeShortcut.displayTitle());
         } else {
-            SpannableString brandSpan = new SpannableString("KM 行事曆");
-            if (!palette.isMonochrome) {
-                brandSpan.setSpan(new ForegroundColorSpan(0xFF4285F4), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                brandSpan.setSpan(new ForegroundColorSpan(0xFFEA4335), 1, 2, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            }
-            brandTv.setText(brandSpan);
+            brandTv.setText("KM 行事曆");
         }
-        brandTv.setTextSize(19.5f);
-        brandTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        brandTv.setTextSize(23f);
+        brandTv.setTypeface(AppTheme.titleTypeface());
         brandTv.setTextColor(palette.textPrimary);
         brandTv.setMaxLines(1);
         brandTv.setEllipsize(TextUtils.TruncateAt.END);
@@ -1071,7 +1092,7 @@ public class MainActivity extends Activity {
 
         if (activeShortcut != null) {
             TextView scSub = new TextView(this);
-            scSub.setText("📌 專屬桌面捷徑模式 · 此處勾選清單不會影響主行事曆");
+            scSub.setText("專屬桌面捷徑模式 · 此處勾選清單不會影響主行事曆");
             scSub.setTextSize(11.3f);
             scSub.setTextColor(palette.isMonochrome ? palette.textSecondary : palette.selectedStroke);
             scSub.setPadding(dp(12), 0, dp(8), dp(8));
@@ -1096,7 +1117,7 @@ public class MainActivity extends Activity {
             triggerManualInstantSync();
         });
         addSegmentPill(quickRow,
-                hasAvailableUpdate ? "⚙️ 設定中心 🎉" : "⚙️ 設定中心",
+                hasAvailableUpdate ? "設定中心 · 有新版" : "設定中心",
                 true,
                 () -> {
                     drawerLayout.closeDrawer();
@@ -1107,7 +1128,7 @@ public class MainActivity extends Activity {
         LinearLayout quickSubRow = new LinearLayout(this);
         quickSubRow.setOrientation(LinearLayout.HORIZONTAL);
         quickSubRow.setPadding(dp(4), dp(2), dp(4), dp(2));
-        addSegmentPill(quickSubRow, "📌 建立桌面捷徑", false, () -> {
+        addSegmentPill(quickSubRow, "建立桌面捷徑", false, () -> {
             drawerLayout.closeDrawer();
             ShortcutProfileManager.showCreateOrEditDialog(this, palette, null, (saved, isNew) -> {
                 Toast.makeText(this,
@@ -1116,7 +1137,7 @@ public class MainActivity extends Activity {
                 ShortcutProfileManager.openShortcutPreview(this, saved.id);
             });
         });
-        addSegmentPill(quickSubRow, "🧩 桌面小工具", false, () -> {
+        addSegmentPill(quickSubRow, "桌面小工具", false, () -> {
             drawerLayout.closeDrawer();
             startActivity(new Intent(this, WidgetConfigActivity.class)
                     .putExtra(WidgetConfigActivity.EXTRA_INITIAL_TAB, WidgetConfigActivity.TAB_WIDGETS));
@@ -1128,14 +1149,14 @@ public class MainActivity extends Activity {
         cloudDirectRow.setPadding(dp(4), dp(4), dp(4), dp(2));
         boolean googleDirectOn = GoogleCloudCalendarManager.hasConnectedAccount(this);
         addSegmentPill(cloudDirectRow,
-                googleDirectOn ? "☁️ Google 直連 ✓" : "☁️ Google 直連",
+                googleDirectOn ? "Google 直連 ✓" : "Google 直連",
                 false,
                 () -> {
                     drawerLayout.closeDrawer();
                     startActivity(new Intent(this, WidgetConfigActivity.class)
                             .putExtra(WidgetConfigActivity.EXTRA_INITIAL_TAB, WidgetConfigActivity.TAB_SYNC_UPDATE));
                 });
-        addSegmentPill(cloudDirectRow, "🎛️ 主題·拖曳·提醒", false, () -> {
+        addSegmentPill(cloudDirectRow, "主題·拖曳·提醒", false, () -> {
             drawerLayout.closeDrawer();
             startActivity(new Intent(this, WidgetConfigActivity.class)
                     .putExtra(WidgetConfigActivity.EXTRA_INITIAL_TAB, WidgetConfigActivity.TAB_INTERFACE));
@@ -1151,8 +1172,8 @@ public class MainActivity extends Activity {
 
         TextView calTitle = new TextView(this);
         calTitle.setText(activeShortcut != null
-                ? ("📅 勾選「" + activeShortcut.label + "」顯示清單")
-                : "📅 顯示日曆 ＆ 排序");
+                ? ("勾選「" + activeShortcut.label + "」顯示清單")
+                : "顯示日曆 ＆ 排序");
         calTitle.setTextSize(13.2f);
         calTitle.setTypeface(Typeface.DEFAULT_BOLD);
         calTitle.setTextColor(palette.textPrimary);
@@ -1247,7 +1268,7 @@ public class MainActivity extends Activity {
 
         if (count == 0) {
             TextView emptyTv = new TextView(this);
-            emptyTv.setText("尚未讀取到日曆，請至「⚙️ 設定中心」授權系統日曆或連接 Notion。");
+            emptyTv.setText("尚未讀取到日曆，請至「設定中心」授權系統日曆或連接 Notion。");
             emptyTv.setTextSize(12.5f);
             emptyTv.setTextColor(palette.textSecondary);
             emptyTv.setPadding(dp(8), dp(4), dp(8), dp(8));
@@ -1311,6 +1332,67 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    private void switchViewMode(int targetMode) {
+        viewMode = targetMode;
+        saveActiveViewMode(viewMode);
+        rebuildDrawerContent();
+        if (timelineView != null) {
+            timelineView.scrollToDefaultHour();
+        }
+        reloadCalendarData();
+    }
+
+    private void rebuildViewSwitcher() {
+        if (viewSwitcher == null) return;
+        viewSwitcher.removeAllViews();
+        GradientDrawable track = new GradientDrawable();
+        track.setCornerRadius(dp(12));
+        track.setColor(palette.chipBg);
+        viewSwitcher.setBackground(track);
+        addViewSwitcherTab(AppPrefs.VIEW_MONTH, "月");
+        addViewSwitcherTab(AppPrefs.VIEW_WEEK, "週");
+        addViewSwitcherTab(AppPrefs.VIEW_DAY_3, "3 天");
+        addViewSwitcherTab(AppPrefs.VIEW_DAY_1, "天");
+        addViewSwitcherTab(AppPrefs.VIEW_SCHEDULE, "時間表");
+    }
+
+    private void addViewSwitcherTab(int targetMode, String title) {
+        boolean active = (viewMode == targetMode);
+        TextView tab = new TextView(this);
+        tab.setText(title);
+        tab.setTextSize(13.5f);
+        tab.setSingleLine(true);
+        tab.setGravity(Gravity.CENTER);
+        tab.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        tab.setTextColor(active ? palette.textPrimary : palette.textSecondary);
+        tab.setSelected(active);
+        if (active) {
+            GradientDrawable thumb = new GradientDrawable();
+            thumb.setCornerRadius(dp(9));
+            thumb.setColor(palette.isDark ? 0xFF55544F : palette.bgCell);
+            thumb.setStroke(Math.max(1, dp(1)), palette.gridBorder);
+            if (palette.isMonochrome) {
+                thumb.setColor(palette.drawerActivePill);
+                tab.setTextColor(palette.drawerActiveText);
+            }
+            tab.setBackground(thumb);
+        } else {
+            tab.setOnClickListener(v -> switchViewMode(targetMode));
+            applyPressFeedback(tab, false);
+        }
+        viewSwitcher.addView(tab, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+    }
+
+    private void applyPressFeedback(View v, boolean borderless) {
+        TypedValue tv = new TypedValue();
+        if (getTheme().resolveAttribute(borderless
+                ? android.R.attr.selectableItemBackgroundBorderless
+                : android.R.attr.selectableItemBackground, tv, true)) {
+            v.setForeground(getDrawable(tv.resourceId));
+        }
+    }
+
     private void addDrawerViewModeItem(int targetMode, String iconSymbol, String title) {
         boolean active = (viewMode == targetMode);
         LinearLayout row = new LinearLayout(this);
@@ -1320,7 +1402,7 @@ public class MainActivity extends Activity {
 
         if (active) {
             GradientDrawable pill = new GradientDrawable();
-            pill.setCornerRadius(dp(24));
+            pill.setCornerRadius(dp(12));
             pill.setColor(palette.drawerActivePill);
             row.setBackground(pill);
         }
@@ -1341,14 +1423,8 @@ public class MainActivity extends Activity {
         row.addView(label);
 
         row.setOnClickListener(v -> {
-            viewMode = targetMode;
-            saveActiveViewMode(viewMode);
             drawerLayout.closeDrawer();
-            rebuildDrawerContent();
-            if (timelineView != null) {
-                timelineView.scrollToDefaultHour();
-            }
-            reloadCalendarData();
+            switchViewMode(targetMode);
         });
 
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -1363,10 +1439,10 @@ public class MainActivity extends Activity {
         tv.setTextSize(12.5f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setGravity(Gravity.CENTER);
-        tv.setPadding(dp(8), dp(7), dp(8), dp(7));
+        tv.setPadding(dp(8), dp(10), dp(8), dp(10));
 
         GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(16));
+        bg.setCornerRadius(dp(10));
         bg.setColor(active ? palette.drawerActivePill : palette.chipBg);
         tv.setBackground(bg);
         tv.setTextColor(active ? palette.drawerActiveText : palette.textPrimary);
@@ -1374,7 +1450,8 @@ public class MainActivity extends Activity {
 
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        lp.setMargins(dp(3), 0, dp(3), 0);
+        lp.setMargins(dp(3), 0, dp(3), dp(3));
+        applyPressFeedback(tv, false);
         parent.addView(tv, lp);
     }
 
@@ -1478,7 +1555,7 @@ public class MainActivity extends Activity {
             }
         }
         new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
-                .setTitle("✋ 長按事件拖曳偵測時間")
+                .setTitle("長按事件拖曳偵測時間")
                 .setSingleChoiceItems(labels, checked, (d, which) -> {
                     d.dismiss();
                     if (opts[which] == -99) {
@@ -1518,7 +1595,7 @@ public class MainActivity extends Activity {
         box.addView(input);
 
         new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
-                .setTitle("✏️ 自訂長按拖曳偵測秒數")
+                .setTitle("自訂長按拖曳偵測秒數")
                 .setView(box)
                 .setPositiveButton("儲存", (d, w) -> {
                     String raw = input.getText().toString().trim();
@@ -1849,7 +1926,7 @@ public class MainActivity extends Activity {
             if (showDot) {
                 dotPaint.setColor(palette.bgAppBar);
                 canvas.drawCircle(cx + 8.5f * d, cy - 8.5f * d, 5.2f * d, dotPaint);
-                dotPaint.setColor(palette.isMonochrome ? palette.textPrimary : 0xFFEA4335);
+                dotPaint.setColor(palette.isMonochrome ? palette.textPrimary : 0xFFD97757);
                 canvas.drawCircle(cx + 8.5f * d, cy - 8.5f * d, 3.8f * d, dotPaint);
             }
         }
@@ -1871,7 +1948,7 @@ public class MainActivity extends Activity {
             float d = getResources().getDisplayMetrics().density;
             rect.set(0, 0, getWidth(), getHeight());
             bg.setColor(palette.fabBg);
-            canvas.drawRoundRect(rect, 16f * d, 16f * d, bg);
+            canvas.drawRoundRect(rect, 18f * d, 18f * d, bg);
 
             plus.setColor(palette.fabIcon);
             plus.setStrokeWidth(2.5f * d);

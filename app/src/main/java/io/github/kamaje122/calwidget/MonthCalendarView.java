@@ -59,6 +59,7 @@ public final class MonthCalendarView extends View {
     private final Paint pillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint weekdayPaint = new TextPaint(TEXT_PAINT_FLAGS);
     private final TextPaint dayLabelPaint = new TextPaint(TEXT_PAINT_FLAGS);
+    private final TextPaint lunarPaint = new TextPaint(TEXT_PAINT_FLAGS);
     private final TextPaint pillTextPaint = new TextPaint(TEXT_PAINT_FLAGS);
     private final RectF tmpRect = new RectF();
 
@@ -73,11 +74,13 @@ public final class MonthCalendarView extends View {
         palette = AppTheme.of(context);
         strokePaint.setStyle(Paint.Style.STROKE);
 
-        weekdayPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        weekdayPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         weekdayPaint.setTextAlign(Paint.Align.CENTER);
 
-        dayLabelPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-        dayLabelPaint.setTextAlign(Paint.Align.CENTER);
+        dayLabelPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        dayLabelPaint.setTextAlign(Paint.Align.LEFT);
+
+        lunarPaint.setTextAlign(Paint.Align.LEFT);
 
         pillTextPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
 
@@ -223,7 +226,7 @@ public final class MonthCalendarView extends View {
         // Draw weekday labels
         String[] weekdays = startOnMonday ? WEEKDAYS_MON : WEEKDAYS_SUN;
         weekdayPaint.setTextSize(sp(12f));
-        weekdayPaint.setColor(palette.textPrimary);
+        weekdayPaint.setColor(palette.textSecondary);
         float colW = w / 7f;
         float weekdayBaseline = headerH * 0.66f;
         for (int c = 0; c < 7; c++) {
@@ -241,7 +244,8 @@ public final class MonthCalendarView extends View {
         LocalDate today = LocalDate.now();
         LocalDate gridStart = getGridStartDate();
 
-        dayLabelPaint.setTextSize(sp(10.8f));
+        dayLabelPaint.setTextSize(sp(12.2f));
+        lunarPaint.setTextSize(sp(9.6f));
         pillTextPaint.setTextSize(sp(10.2f));
         float pillH = dp(16.2f);
         float pillGap = dp(2.0f);
@@ -274,16 +278,18 @@ public final class MonthCalendarView extends View {
                     canvas.drawRoundRect(tmpRect, cellRadius, cellRadius, strokePaint);
                 }
 
-                // Day + Lunar text: e.g. "26 (十八)", or "12/1 (廿三)" on month boundary outside currentMonth
+                // Day number with a quieter lunar label beside it: "26 十八", or "12/1 廿三" on a month boundary
                 String dayPrefix = (!inMonth && d.getDayOfMonth() == 1)
                         ? (d.getMonthValue() + "/" + d.getDayOfMonth())
                         : String.valueOf(d.getDayOfMonth());
-                String dayLabel = dayPrefix + " (" + LunarCalendarHelper.getDayShort(d) + ")";
+                String lunarLabel = LunarCalendarHelper.getDayShort(d);
+                float numW = dayLabelPaint.measureText(dayPrefix);
+                float labelGap = dp(3f);
+                float tw = numW + labelGap + lunarPaint.measureText(lunarLabel);
                 float centerX = (left + right) * 0.5f;
                 float textBaseline = top + dp(16.2f);
 
                 if (isToday) {
-                    float tw = dayLabelPaint.measureText(dayLabel);
                     float badgePadX = dp(5f);
                     float badgeTop = top + dp(3.5f);
                     float badgeBottom = badgeTop + dp(17.5f);
@@ -296,12 +302,17 @@ public final class MonthCalendarView extends View {
                     pillPaint.setColor(palette.todayFill);
                     canvas.drawRoundRect(tmpRect, dp(9f), dp(9f), pillPaint);
                     dayLabelPaint.setColor(palette.todayText);
+                    lunarPaint.setColor(palette.todayText);
                 } else if (isPast) {
                     dayLabelPaint.setColor(palette.textDim);
+                    lunarPaint.setColor(palette.textDim);
                 } else {
                     dayLabelPaint.setColor(palette.textPrimary);
+                    lunarPaint.setColor(palette.textSecondary);
                 }
-                canvas.drawText(dayLabel, centerX, textBaseline, dayLabelPaint);
+                float labelX = centerX - tw * 0.5f;
+                canvas.drawText(dayPrefix, labelX, textBaseline, dayLabelPaint);
+                canvas.drawText(lunarLabel, labelX + numW + labelGap, textBaseline - dp(0.4f), lunarPaint);
 
                 // Stacked colored event pills
                 List<CalendarEvent> dayEvents = eventsByDay.get(d.toEpochDay());

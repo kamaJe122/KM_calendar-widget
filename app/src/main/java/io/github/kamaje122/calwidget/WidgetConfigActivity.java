@@ -388,8 +388,9 @@ public class WidgetConfigActivity extends Activity {
 
         TextView titleTv = new TextView(this);
         titleTv.setText("設定中心");
-        titleTv.setTextSize(18.5f);
-        titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        titleTv.setTextSize(22f);
+        titleTv.setIncludeFontPadding(false);
+        titleTv.setTypeface(AppTheme.titleTypeface());
         titleTv.setTextColor(palette.textPrimary);
         titleCol.addView(titleTv);
 
@@ -422,7 +423,7 @@ public class WidgetConfigActivity extends Activity {
         configStickyBar.setBackgroundColor(palette.chipBg);
 
         TextView info = new TextView(this);
-        info.setText("🎯 專屬設定：" + CalendarWidgetProvider.getWidgetName(this, editingProfileId));
+        info.setText("專屬設定：" + CalendarWidgetProvider.getWidgetName(this, editingProfileId));
         info.setTextSize(13f);
         info.setTypeface(Typeface.DEFAULT_BOLD);
         info.setTextColor(palette.textPrimary);
@@ -447,15 +448,15 @@ public class WidgetConfigActivity extends Activity {
     private void addMainTabItem(final int tabId, String label) {
         boolean selected = (activeTab == tabId);
         TextView tab = new TextView(this);
-        tab.setText(label);
-        tab.setTextSize(12.8f);
+        tab.setText(AppTheme.plainLabel(label));
+        tab.setTextSize(13.2f);
         tab.setTypeface(Typeface.DEFAULT_BOLD);
         tab.setGravity(Gravity.CENTER);
         tab.setPadding(dp(4), dp(8), dp(4), dp(8));
         tab.setSingleLine(true);
 
         GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(16));
+        bg.setCornerRadius(dp(10));
         bg.setColor(selected ? palette.drawerActivePill : palette.chipBg);
         tab.setBackground(bg);
         tab.setTextColor(selected ? palette.drawerActiveText : palette.textPrimary);
@@ -770,10 +771,10 @@ public class WidgetConfigActivity extends Activity {
                     Toast.makeText(this, "📌 已請求將「" + p.label + "」釘選到主畫面", Toast.LENGTH_SHORT).show();
                 }
             });
-            addEqualButton(btnRow, "✏️", false, () ->
+            addEqualButton(btnRow, "編輯", false, () ->
                     ShortcutProfileManager.showCreateOrEditDialog(this, palette, p,
                             (saved, isNew) -> rebuildActiveTabBody()));
-            addEqualButton(btnRow, "🗑️", false, () -> confirmDeleteShortcutProfile(p));
+            addEqualButton(btnRow, "刪除", false, () -> confirmDeleteShortcutProfile(p));
             scCard.addView(btnRow);
         }
 
@@ -852,7 +853,7 @@ public class WidgetConfigActivity extends Activity {
                     ShortcutProfileManager.getProfile(this, targetShortcutId);
             String scName = sp != null ? sp.displayTitle() : "專屬桌面捷徑";
             listCard.addView(makeSubtleNote(
-                    "📌 目前正在設定桌面捷徑「" + scName + "」的獨立顯示清單（不會動到「📱 App 主畫面」平常的規則）！"));
+                    "📌 目前正在設定桌面捷徑「" + scName + "」的獨立顯示清單（不會動到「App 主畫面」平常的規則）！"));
             LinearLayout scQuick = makeEqualRow();
             scQuick.setPadding(0, dp(4), 0, dp(2));
             addEqualButton(scQuick, "🚀 立即開啟此捷徑畫面", true,
@@ -983,7 +984,7 @@ public class WidgetConfigActivity extends Activity {
                 });
 
         if (count == 0) {
-            rowsContainer.addView(makeSubtleNote("目前沒有日曆。請先授權系統行事曆，或切換至「☁️ 同步更新」串接 Notion。"));
+            rowsContainer.addView(makeSubtleNote("目前沒有日曆。請先授權系統行事曆，或切換至「同步更新」串接 Notion。"));
         }
         listCard.addView(rowsContainer);
         bodyContent.addView(listCard);
@@ -1325,13 +1326,13 @@ public class WidgetConfigActivity extends Activity {
                         if (isFinishing()) return;
                         AlertDialog.Builder b = new AlertDialog.Builder(
                                 WidgetConfigActivity.this, AppTheme.dialogTheme(palette))
-                                .setTitle("☁️ Google 雲端 API 授權提示")
+                                .setTitle("Google 雲端 API 授權提示")
                                 .setMessage(message)
                                 .setNegativeButton("關閉", null);
                         if (needsGcpSetup) {
-                            b.setPositiveButton("📖 查看 2 分鐘設定教學", (d, w) ->
+                            b.setPositiveButton("查看 2 分鐘設定教學", (d, w) ->
                                     GoogleCloudCalendarManager.showSetupGuideDialog(WidgetConfigActivity.this, palette));
-                            b.setNeutralButton("🖥️ 貼 Desktop JSON", (d, w) ->
+                            b.setNeutralButton("貼 Desktop JSON", (d, w) ->
                                     showDesktopOAuthJsonDialog());
                         }
                         b.show();
@@ -1374,9 +1375,9 @@ public class WidgetConfigActivity extends Activity {
         box.addView(secInput);
 
         new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
-                .setTitle("🖥️ Desktop OAuth 瀏覽器直連授權")
+                .setTitle("Desktop OAuth 瀏覽器直連授權")
                 .setView(box)
-                .setPositiveButton("🌐 開啟瀏覽器授權", (d, w) -> {
+                .setPositiveButton("開啟瀏覽器授權", (d, w) -> {
                     String raw = jsonInput.getText().toString().trim();
                     String sec = secInput.getText().toString().trim();
                     GoogleCloudCalendarManager.startDesktopLoopbackPkceAuth(
@@ -1401,7 +1402,7 @@ public class WidgetConfigActivity extends Activity {
                                 }
                             });
                 })
-                .setNeutralButton("🌐 開啟憑證建立頁", (d, w) ->
+                .setNeutralButton("開啟憑證建立頁", (d, w) ->
                         openUrl(GoogleCloudCalendarManager.URL_GCP_CREDENTIALS))
                 .setNegativeButton("取消", null)
                 .show();
@@ -1433,7 +1434,7 @@ public class WidgetConfigActivity extends Activity {
     private LinearLayout makeCard() {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(14), dp(12), dp(14), dp(12));
+        card.setPadding(dp(16), dp(14), dp(16), dp(14));
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(16));
         bg.setColor(palette.bgCell);
@@ -1448,9 +1449,9 @@ public class WidgetConfigActivity extends Activity {
 
     private TextView makeCardTitle(String title) {
         TextView tv = new TextView(this);
-        tv.setText(title);
-        tv.setTextSize(15f);
-        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tv.setText(AppTheme.plainLabel(title));
+        tv.setTextSize(17f);
+        tv.setTypeface(AppTheme.titleTypeface());
         tv.setTextColor(palette.textPrimary);
         tv.setPadding(0, 0, 0, dp(6));
         return tv;
@@ -1458,8 +1459,8 @@ public class WidgetConfigActivity extends Activity {
 
     private TextView makeSubtleNote(String text) {
         TextView tv = new TextView(this);
-        tv.setText(text);
-        tv.setTextSize(12.2f);
+        tv.setText(AppTheme.plainLabel(text));
+        tv.setTextSize(12.6f);
         tv.setTextColor(palette.textSecondary);
         tv.setLineSpacing(dp(2), 1f);
         tv.setPadding(0, dp(4), 0, dp(2));
@@ -1495,13 +1496,13 @@ public class WidgetConfigActivity extends Activity {
 
     private TextView makePrimaryButton(String label, Runnable onClick) {
         TextView tv = new TextView(this);
-        tv.setText(label);
+        tv.setText(AppTheme.plainLabel(label));
         tv.setTextSize(12.8f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setGravity(Gravity.CENTER);
         tv.setPadding(dp(12), dp(9), dp(12), dp(9));
         GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(12));
+        bg.setCornerRadius(dp(10));
         bg.setColor(palette.todayFill);
         tv.setBackground(bg);
         tv.setTextColor(palette.todayText);
@@ -1511,13 +1512,13 @@ public class WidgetConfigActivity extends Activity {
 
     private TextView makePillButton(String label, boolean active, Runnable onClick) {
         TextView tv = new TextView(this);
-        tv.setText(label);
+        tv.setText(AppTheme.plainLabel(label));
         tv.setTextSize(12.5f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setGravity(Gravity.CENTER);
         tv.setPadding(dp(11), dp(8), dp(11), dp(8));
         GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(14));
+        bg.setCornerRadius(dp(10));
         if (active) {
             bg.setColor(palette.drawerActivePill);
             tv.setTextColor(palette.drawerActiveText);
@@ -1648,7 +1649,8 @@ public class WidgetConfigActivity extends Activity {
         sw.setMinHeight(dp(40));
         sw.setChecked(checked);
         sw.setThumbTintList(ColorStateList.valueOf(checked ? palette.selectedStroke : palette.textDim));
-        sw.setTrackTintList(ColorStateList.valueOf(palette.chipBg));
+        sw.setTrackTintList(ColorStateList.valueOf(
+                AppTheme.blend(palette.textDim, palette.bgCell, 0.45f)));
         sw.setOnCheckedChangeListener((b, chk) -> {
             sw.setThumbTintList(ColorStateList.valueOf(chk ? palette.selectedStroke : palette.textDim));
             onToggle.accept(chk);
@@ -1731,7 +1733,7 @@ public class WidgetConfigActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
-                .setTitle("✏️ 自訂長按拖曳偵測秒數")
+                .setTitle("自訂長按拖曳偵測秒數")
                 .setMessage("輸入按住事件幾秒後啟動拖曳（0.15 ～ 3.0 秒；輸入 0 關閉）：")
                 .setView(wrap)
                 .setPositiveButton("儲存", (d, w) -> {
@@ -1846,7 +1848,7 @@ public class WidgetConfigActivity extends Activity {
 
     private void showNotionGuideDialog() {
         new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
-                .setTitle("📓 Notion 串接三步驟教學")
+                .setTitle("Notion 串接三步驟教學")
                 .setMessage(getString(R.string.notion_guide))
                 .setPositiveButton("前往 Notion 設定頁 ↗", (d, w) -> openUrl(NOTION_INTEGRATIONS_URL))
                 .setNegativeButton("好", null)
@@ -1890,7 +1892,7 @@ public class WidgetConfigActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
-                .setTitle("🔗 貼上資料庫連結／ID 加入")
+                .setTitle("貼上資料庫連結／ID 加入")
                 .setView(wrap)
                 .setPositiveButton("讀取並加入", (d, w) -> {
                     String link = input.getText().toString().trim();

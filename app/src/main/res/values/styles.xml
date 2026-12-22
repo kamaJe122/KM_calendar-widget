@@ -8,10 +8,40 @@
     <style name="Theme.KMCalendar.Light.NoActionBar" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
         <item name="android:windowActionBar">false</item>
         <item name="android:windowNoTitle">true</item>
+        <item name="android:colorAccent">@color/clay_text_light</item>
     </style>
 
     <style name="Theme.KMCalendar.Dark.NoActionBar" parent="@android:style/Theme.DeviceDefault.NoActionBar">
         <item name="android:windowActionBar">false</item>
         <item name="android:windowNoTitle">true</item>
+        <item name="android:colorAccent">@color/clay_text_dark</item>
+    </style>
+
+    <style name="Theme.KMCalendar.Light.NoActionBar.Mono" parent="Theme.KMCalendar.Light.NoActionBar">
+        <item name="android:colorAccent">@android:color/black</item>
+    </style>
+
+    <style name="Theme.KMCalendar.Dialog.Light" parent="@android:style/Theme.DeviceDefault.Light.Dialog.Alert">
+        <item name="android:colorAccent">@color/clay_text_light</item>
+        <item name="android:windowBackground">@drawable/dialog_bg_light</item>
+    </style>
+
+    <style name="Theme.KMCalendar.Dialog.Light.Mono" parent="Theme.KMCalendar.Dialog.Light">
+        <item name="android:colorAccent">@android:color/black</item>
+        <item name="android:windowBackground">@drawable/dialog_bg_light_mono</item>
+    </style>
+
+    <style name="Theme.KMCalendar.Dark.NoActionBar.Mono" parent="Theme.KMCalendar.Dark.NoActionBar">
+        <item name="android:colorAccent">@android:color/white</item>
+    </style>
+
+    <style name="Theme.KMCalendar.Dialog.Dark" parent="@android:style/Theme.DeviceDefault.Dialog.Alert">
+        <item name="android:colorAccent">@color/clay_text_dark</item>
+        <item name="android:windowBackground">@drawable/dialog_bg_dark</item>
+    </style>
+
+    <style name="Theme.KMCalendar.Dialog.Dark.Mono" parent="Theme.KMCalendar.Dialog.Dark">
+        <item name="android:colorAccent">@android:color/white</item>
+        <item name="android:windowBackground">@drawable/dialog_bg_dark_mono</item>
     </style>
 </resources>

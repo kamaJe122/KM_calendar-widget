@@ -1,0 +1,109 @@
+package io.github.kamaje122.calwidget;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.view.View;
+
+/** Single-weight line icons (24-unit grid) used by the event editor instead of emoji. */
+final class LineIconView extends View {
+    static final int NONE = -1;
+    static final int CLOCK = 0;
+    static final int CALENDAR = 1;
+    static final int PIN = 2;
+    static final int NOTE = 3;
+    static final int TAG = 4;
+    static final int LINK = 5;
+    static final int BELL = 6;
+    static final int TRASH = 7;
+
+    private final int icon;
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path path = new Path();
+
+    LineIconView(Context context, int icon, int color) {
+        super(context);
+        this.icon = icon;
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(1.6f);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setStrokeJoin(Paint.Join.ROUND);
+        paint.setColor(color);
+        buildPath();
+    }
+
+    private void buildPath() {
+        switch (icon) {
+            case CLOCK:
+                path.addCircle(12f, 12f, 8f, Path.Direction.CW);
+                line(12f, 7.5f, 12f, 12f, 15f, 13.8f);
+                break;
+            case CALENDAR:
+                path.addRoundRect(4f, 5.5f, 20f, 20f, 2.5f, 2.5f, Path.Direction.CW);
+                line(4f, 10f, 20f, 10f);
+                line(8.5f, 3.5f, 8.5f, 7f);
+                line(15.5f, 3.5f, 15.5f, 7f);
+                break;
+            case PIN:
+                path.moveTo(12f, 21f);
+                path.cubicTo(8f, 16.5f, 5.5f, 13.5f, 5.5f, 10f);
+                path.cubicTo(5.5f, 1.5f, 18.5f, 1.5f, 18.5f, 10f);
+                path.cubicTo(18.5f, 13.5f, 16f, 16.5f, 12f, 21f);
+                path.close();
+                path.addCircle(12f, 10f, 2.4f, Path.Direction.CW);
+                break;
+            case NOTE:
+                line(5f, 6f, 19f, 6f);
+                line(5f, 10f, 19f, 10f);
+                line(5f, 14f, 19f, 14f);
+                line(5f, 18f, 13f, 18f);
+                break;
+            case TAG:
+                line(4f, 4.5f, 11.5f, 4.5f, 20f, 13f, 13f, 20f, 4f, 11.5f);
+                path.close();
+                path.addCircle(8f, 8.5f, 1.1f, Path.Direction.CW);
+                break;
+            case LINK:
+                line(10f, 5.5f, 5f, 5.5f, 5f, 19f, 18.5f, 19f, 18.5f, 14f);
+                line(13.5f, 5f, 19f, 5f, 19f, 10.5f);
+                line(19f, 5f, 11.5f, 12.5f);
+                break;
+            case BELL:
+                path.moveTo(5f, 17f);
+                path.cubicTo(7f, 15f, 6.8f, 13f, 6.8f, 10f);
+                path.cubicTo(6.8f, 3f, 17.2f, 3f, 17.2f, 10f);
+                path.cubicTo(17.2f, 13f, 17f, 15f, 19f, 17f);
+                path.close();
+                line(10f, 20f, 14f, 20f);
+                break;
+            case TRASH:
+                line(5f, 7f, 19f, 7f);
+                line(9f, 7f, 9.5f, 4.5f, 14.5f, 4.5f, 15f, 7f);
+                line(6.5f, 7f, 7.3f, 19.5f, 16.7f, 19.5f, 17.5f, 7f);
+                line(10.3f, 10.5f, 10.5f, 16f);
+                line(13.7f, 10.5f, 13.5f, 16f);
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void line(float... pts) {
+        path.moveTo(pts[0], pts[1]);
+        for (int i = 2; i < pts.length; i += 2) {
+            path.lineTo(pts[i], pts[i + 1]);
+        }
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        float s = 21f / 24f * getResources().getDisplayMetrics().density;
+        canvas.save();
+        canvas.translate((getWidth() - 24f * s) * 0.5f, (getHeight() - 24f * s) * 0.5f);
+        canvas.scale(s, s);
+        canvas.drawPath(path, paint);
+        canvas.restore();
+    }
+}

@@ -198,8 +198,8 @@ public final class CalendarDialogs {
         titleCol.setOrientation(LinearLayout.VERTICAL);
         titleCol.setPadding(dp(activity, 2), 0, dp(activity, 2), 0);
         TextView titleTv = new TextView(activity);
-        titleTv.setTextSize(19f);
-        titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+        titleTv.setTextSize(17.5f);
+        titleTv.setTypeface(AppTheme.titleTypeface());
         titleTv.setTextColor(palette.textPrimary);
         titleTv.setSingleLine(true);
         TextView lunarTv = new TextView(activity);
@@ -727,7 +727,9 @@ public final class CalendarDialogs {
             topBar.addView(copyBtn, cpLp);
         }
 
-        TextView deleteBtn = makeIconButton(activity, "🗑", palette.textPrimary, 18f);
+        View deleteBtn = new LineIconView(activity, LineIconView.TRASH, palette.textPrimary);
+        deleteBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(activity, 42), dp(activity, 42)));
+        applyRipple(deleteBtn, true);
         deleteBtn.setContentDescription("刪除");
         if (isEdit && !readOnly) {
             topBar.addView(deleteBtn);
@@ -751,7 +753,7 @@ public final class CalendarDialogs {
 
         if (readOnly) {
             TextView ro = new TextView(activity);
-            ro.setText(readOnlyReason);
+            ro.setText(AppTheme.plainLabel(readOnlyReason));
             ro.setTextSize(12.5f);
             ro.setTextColor(palette.textSecondary);
             ro.setBackground(roundedBg(palette.chipBg, dp(activity, 10)));
@@ -779,6 +781,7 @@ public final class CalendarDialogs {
         EditText titleInput = new EditText(activity);
         titleInput.setHint("新增標題");
         titleInput.setTextSize(24f);
+        titleInput.setTypeface(AppTheme.titleTypeface());
         titleInput.setTextColor(palette.textPrimary);
         titleInput.setHintTextColor(palette.textDim);
         titleInput.setBackground(null);
@@ -813,7 +816,7 @@ public final class CalendarDialogs {
         timeContent.addView(arrowTv);
         timeContent.addView(endTimeTv);
         timeContent.addView(durationTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        LinearLayout timeRow = makeSheetRow(activity, palette, "🕒", timeContent);
+        LinearLayout timeRow = makeSheetRow(activity, palette, LineIconView.CLOCK, timeContent);
         body.addView(timeRow);
 
         // ---- Date row: 📅 11月28日 週六 → 11月28日 週六 (+ lunar)
@@ -836,7 +839,7 @@ public final class CalendarDialogs {
         lunarDateTv.setTextColor(palette.textSecondary);
         dateCol.addView(dateLine);
         dateCol.addView(lunarDateTv);
-        body.addView(makeSheetRow(activity, palette, "📅", dateCol));
+        body.addView(makeSheetRow(activity, palette, LineIconView.CALENDAR, dateCol));
 
         // ---- Chips: 全天 · 時區 · 重複
         LinearLayout chipRow = new LinearLayout(activity);
@@ -846,14 +849,14 @@ public final class CalendarDialogs {
         allDayChip.setPadding(dp(activity, 12), 0, dp(activity, 12), 0);
         chipRow.addView(allDayChip, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 32)));
         TextView tzChip = makeChipButton(activity,
-                "🌐 " + shortTzName(),
+                shortTzName(),
                 palette.textSecondary, palette.chipBg, 12.5f);
         tzChip.setPadding(dp(activity, 12), 0, dp(activity, 12), 0);
         LinearLayout.LayoutParams tzLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 32));
         tzLp.setMarginStart(dp(activity, 8));
         chipRow.addView(tzChip, tzLp);
         if (isRecurring) {
-            TextView repChip = makeChipButton(activity, "🔁 " + sysMeta.recurrenceLabel(),
+            TextView repChip = makeChipButton(activity, "重複：" + sysMeta.recurrenceLabel(),
                     palette.textSecondary, palette.chipBg, 12.5f);
             repChip.setPadding(dp(activity, 12), 0, dp(activity, 12), 0);
             LinearLayout.LayoutParams rpLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 32));
@@ -863,12 +866,12 @@ public final class CalendarDialogs {
         HorizontalScrollView chipScroll = new HorizontalScrollView(activity);
         chipScroll.setHorizontalScrollBarEnabled(false);
         chipScroll.addView(chipRow);
-        body.addView(makeSheetRow(activity, palette, "", chipScroll));
+        body.addView(makeSheetRow(activity, palette, LineIconView.NONE, chipScroll));
 
         TextView computedDateHint = new TextView(activity);
         computedDateHint.setText("⚠️ 此 Notion 檢視的日期來自公式／關聯欄位（僅可修改標題、狀態與備註）");
         computedDateHint.setTextSize(12f);
-        computedDateHint.setTextColor(palette.isMonochrome ? palette.textSecondary : 0xFFE65100);
+        computedDateHint.setTextColor(AppTheme.warningText(palette));
         computedDateHint.setPadding(dp(activity, 56), dp(activity, 2), 0, dp(activity, 4));
         computedDateHint.setVisibility(View.GONE);
         body.addView(computedDateHint);
@@ -900,7 +903,7 @@ public final class CalendarDialogs {
             } catch (ActivityNotFoundException ignored) {
             }
         });
-        LinearLayout locRow = makeSheetRow(activity, palette, "📍", locContent);
+        LinearLayout locRow = makeSheetRow(activity, palette, LineIconView.PIN, locContent);
         body.addView(locRow);
 
         // ---- 📝 Description / Notion note
@@ -917,7 +920,7 @@ public final class CalendarDialogs {
             descInput.setText(existingEvent.description);
         }
         descInput.addTextChangedListener(new SimpleWatcher(() -> userEditedDesc[0] = true));
-        body.addView(makeSheetRow(activity, palette, "📝", descInput));
+        body.addView(makeSheetRow(activity, palette, LineIconView.NOTE, descInput));
 
         // ---- 🏷️ Notion status (shown when schema has status/select)
         LinearLayout statusCol = new LinearLayout(activity);
@@ -931,7 +934,7 @@ public final class CalendarDialogs {
         statusCol.addView(statusLabel);
         statusCol.addView(statusSpinner, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        LinearLayout statusRow = makeSheetRow(activity, palette, "🏷️", statusCol);
+        LinearLayout statusRow = makeSheetRow(activity, palette, LineIconView.TAG, statusCol);
         statusRow.setVisibility(View.GONE);
         body.addView(statusRow);
 
@@ -943,7 +946,7 @@ public final class CalendarDialogs {
             linkTv.setTextColor(palette.selectedStroke);
             linkTv.setPadding(0, dp(activity, 10), 0, dp(activity, 10));
             linkTv.setOnClickListener(v -> openExternal(activity, existingEvent));
-            body.addView(makeSheetRow(activity, palette, "🔗", linkTv));
+            body.addView(makeSheetRow(activity, palette, LineIconView.LINK, linkTv));
         }
 
         body.addView(makeDivider(activity, palette));
@@ -1157,7 +1160,7 @@ public final class CalendarDialogs {
         LinearLayout reminderList = new LinearLayout(activity);
         reminderList.setOrientation(LinearLayout.VERTICAL);
         reminderSection.addView(reminderList);
-        LinearLayout reminderRow = makeSheetRow(activity, palette, "🔔", reminderSection);
+        LinearLayout reminderRow = makeSheetRow(activity, palette, LineIconView.BELL, reminderSection);
         body.addView(reminderRow);
 
         final Runnable[] renderReminders = new Runnable[1];
@@ -1237,7 +1240,7 @@ public final class CalendarDialogs {
             }
             allDayChip.setText(ad ? "✓ 全天" : "全天");
             allDayChip.setTextColor(ad ? palette.todayText : palette.textPrimary);
-            allDayChip.setBackground(roundedBg(ad ? palette.todayFill : palette.chipBg, dp(activity, 16)));
+            allDayChip.setBackground(roundedBg(ad ? palette.todayFill : palette.chipBg, dp(activity, 10)));
         };
 
         final Runnable applyTargetMode = () -> {
@@ -1306,7 +1309,7 @@ public final class CalendarDialogs {
             if (!notion) computedDateHint.setVisibility(View.GONE);
             descInput.setHint(notion ? "Notion 備註／說明（若資料庫有文字欄位將同步）" : "新增說明");
             boolean google = acctType != null && acctType.contains("google");
-            String chipBase = notion ? "📓 Notion" : (google ? "📅 Google 活動" : "📅 活動");
+            String chipBase = notion ? "Notion" : (google ? "Google 活動" : "活動");
             sourceChip.setText(canOpenExternal ? (chipBase + " ↗") : chipBase);
             calSubTv.setText(notion ? "Notion 資料庫 · 儲存後直接寫回 Notion"
                     : "忙碌 · 預設瀏覽權限" + (isRecurring ? " · 重複活動" : ""));
@@ -2112,13 +2115,8 @@ public final class CalendarDialogs {
         return n == null ? "" : n;
     }
 
-    private static LinearLayout makeSheetRow(Context ctx, AppTheme.Palette palette, String icon, View content) {
-        TextView iconTv = new TextView(ctx);
-        iconTv.setText(icon);
-        iconTv.setTextSize(17f);
-        iconTv.setTextColor(palette.textSecondary);
-        iconTv.setGravity(Gravity.CENTER);
-        return makeSheetRowWithIconView(ctx, iconTv, content);
+    private static LinearLayout makeSheetRow(Context ctx, AppTheme.Palette palette, int icon, View content) {
+        return makeSheetRowWithIconView(ctx, new LineIconView(ctx, icon, palette.textSecondary), content);
     }
 
     private static LinearLayout makeSheetRowWithIconView(Context ctx, View iconView, View content) {
@@ -2127,10 +2125,11 @@ public final class CalendarDialogs {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(dp(ctx, 48));
         row.setPadding(0, dp(ctx, 3), 0, dp(ctx, 3));
-        boolean isDot = !(iconView instanceof TextView);
+        boolean isDot = !(iconView instanceof TextView) && !(iconView instanceof LineIconView);
         LinearLayout.LayoutParams iLp = isDot
                 ? new LinearLayout.LayoutParams(dp(ctx, 14), dp(ctx, 14))
-                : new LinearLayout.LayoutParams(dp(ctx, 44), ViewGroup.LayoutParams.WRAP_CONTENT);
+                : new LinearLayout.LayoutParams(dp(ctx, 44),
+                iconView instanceof LineIconView ? dp(ctx, 24) : ViewGroup.LayoutParams.WRAP_CONTENT);
         if (isDot) {
             iLp.setMarginStart(dp(ctx, 15));
             iLp.setMarginEnd(dp(ctx, 15));
@@ -2191,7 +2190,7 @@ public final class CalendarDialogs {
         t.setGravity(Gravity.CENTER);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setSingleLine(true);
-        t.setBackground(roundedBg(bgColor, dp(ctx, 16)));
+        t.setBackground(roundedBg(bgColor, dp(ctx, 10)));
         return t;
     }
 
@@ -2497,12 +2496,12 @@ public final class CalendarDialogs {
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(activity, 18), dp(activity, 16), dp(activity, 18), dp(activity, 12));
-        root.setBackgroundColor(palette.cardElevated);
+        root.setBackground(roundedBg(palette.cardElevated, dp(activity, 24)));
 
         TextView title = new TextView(activity);
-        title.setText("🔍 搜尋行程（Google ＋ Notion）");
-        title.setTextSize(18f);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setText("搜尋行程（Google ＋ Notion）");
+        title.setTextSize(21f);
+        title.setTypeface(AppTheme.titleTypeface());
         title.setTextColor(palette.textPrimary);
         root.addView(title);
 
@@ -2619,7 +2618,7 @@ public final class CalendarDialogs {
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(activity, 18), dp(activity, 16), dp(activity, 18), dp(activity, 16));
-        root.setBackgroundColor(palette.cardElevated);
+        root.setBackground(roundedBg(palette.cardElevated, dp(activity, 24)));
 
         LinearLayout yearRow = new LinearLayout(activity);
         yearRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -2629,8 +2628,8 @@ public final class CalendarDialogs {
         Button nextY = makeFlatButton(activity, "▶", palette.textPrimary, palette.chipBg);
         TextView yearLabel = new TextView(activity);
         yearLabel.setText(yearHolder[0] + " 年");
-        yearLabel.setTextSize(19f);
-        yearLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        yearLabel.setTextSize(22f);
+        yearLabel.setTypeface(AppTheme.titleTypeface());
         yearLabel.setTextColor(palette.textPrimary);
         yearLabel.setGravity(Gravity.CENTER);
 
@@ -2679,7 +2678,7 @@ public final class CalendarDialogs {
             root.addView(mRow);
         }
 
-        Button exactDateBtn = makeFlatButton(activity, "📅 自由選定指定日期（跳至任意起始日）",
+        Button exactDateBtn = makeFlatButton(activity, "選定指定日期（跳至任意起始日）",
                 palette.selectedStroke, palette.chipBg);
         LinearLayout.LayoutParams edLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -2724,7 +2723,7 @@ public final class CalendarDialogs {
         b.setMinHeight(dp(ctx, 40));
         b.setPadding(dp(ctx, 14), dp(ctx, 6), dp(ctx, 14), dp(ctx, 6));
         GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(ctx, 20));
+        bg.setCornerRadius(dp(ctx, 12));
         bg.setColor(bgColor);
         b.setBackground(bg);
         return b;

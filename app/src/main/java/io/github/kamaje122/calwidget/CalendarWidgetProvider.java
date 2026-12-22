@@ -501,6 +501,9 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         boolean mono = AppPrefs.isMonochromeMode(context);
 
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_calendar);
+        views.setInt(android.R.id.background, "setBackgroundResource",
+                mono ? R.drawable.widget_bg_mono : R.drawable.widget_bg);
+        views.setImageViewResource(R.id.add, mono ? R.drawable.fab_plus_mono : R.drawable.fab_plus);
         views.setTextViewText(R.id.month_title, context.getString(R.string.month_title, selected.getMonthValue()));
         views.setColor(R.id.month_title, "setTextColor", mono ? R.color.text_primary : R.color.accent);
         views.setTextViewText(R.id.week_title, context.getString(R.string.week_title, weekNumber(selected)));

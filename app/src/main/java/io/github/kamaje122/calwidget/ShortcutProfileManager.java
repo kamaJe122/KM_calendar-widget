@@ -627,9 +627,9 @@ public final class ShortcutProfileManager {
         refreshPreview.run();
 
         AlertDialog dialog = new AlertDialog.Builder(activity, AppTheme.dialogTheme(palette))
-                .setTitle(isNew ? "📌 新增專屬桌面捷徑 Icon" : "✏️ 編輯桌面捷徑分身")
+                .setTitle(isNew ? "新增專屬桌面捷徑 Icon" : "編輯桌面捷徑分身")
                 .setView(scroll)
-                .setPositiveButton(isNew ? "📌 建立並加到主畫面" : "💾 儲存變更", null)
+                .setPositiveButton(isNew ? "建立並加到主畫面" : "儲存變更", null)
                 .setNegativeButton("取消", null)
                 .create();
 
