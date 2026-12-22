@@ -303,7 +303,7 @@ public final class ShortcutProfileManager {
     }
 
     public static int countVisibleCalendars(Context context, String profileId) {
-        List<ReorderableCalendarList.CalendarRow> all = ReorderableCalendarList.loadOrderedCalendars(context);
+        List<ReorderableCalendarList.CalendarRow> all = ReorderableCalendarList.loadListedCalendars(context);
         Set<String> hidden = getHiddenCalendars(context, profileId);
         int vis = 0;
         for (ReorderableCalendarList.CalendarRow r : all) {

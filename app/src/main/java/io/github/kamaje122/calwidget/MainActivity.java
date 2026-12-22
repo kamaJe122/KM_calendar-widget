@@ -1266,15 +1266,30 @@ public class MainActivity extends Activity {
                     }
                 });
 
+        final int unlistedCount = ReorderableCalendarList.countUnlisted(this);
         if (count == 0) {
             TextView emptyTv = new TextView(this);
-            emptyTv.setText("尚未讀取到日曆，請至「設定中心」授權系統日曆或連接 Notion。");
+            emptyTv.setText(unlistedCount > 0 ? "所有日曆都已從清單隱藏。" : "尚未讀取到日曆，請至「設定中心」授權系統日曆或連接 Notion。");
             emptyTv.setTextSize(12.5f);
             emptyTv.setTextColor(palette.textSecondary);
             emptyTv.setPadding(dp(8), dp(4), dp(8), dp(8));
             calListBox.addView(emptyTv);
         }
         drawerContent.addView(calListBox);
+
+        TextView manageTv = new TextView(this);
+        manageTv.setText(unlistedCount > 0
+                ? "管理清單（已隱藏 " + unlistedCount + " 個）›" : "管理清單中要出現的日曆 ›");
+        manageTv.setTextSize(12.5f);
+        manageTv.setTextColor(palette.textSecondary);
+        manageTv.setPadding(dp(12), dp(10), dp(12), dp(14));
+        applyPressFeedback(manageTv, false);
+        manageTv.setOnClickListener(v -> {
+            drawerLayout.closeDrawer();
+            startActivity(new Intent(this, WidgetConfigActivity.class)
+                    .putExtra(WidgetConfigActivity.EXTRA_INITIAL_TAB, WidgetConfigActivity.TAB_CALENDARS));
+        });
+        drawerContent.addView(manageTv);
     }
 
     private void changeTheme(int nextTheme) {

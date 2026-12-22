@@ -550,8 +550,9 @@ public final class CalendarDataRepository {
             Context context,
             LocalDate startDate,
             LocalDate endDate,
-            Set<String> hiddenCalendars) {
+            Set<String> checkedOffCalendars) {
 
+        final Set<String> hiddenCalendars = AppPrefs.withUnlisted(context, checkedOffCalendars);
         ZoneId zone = ZoneId.systemDefault();
         List<CalendarEvent> all = new ArrayList<>();
         long minEpochDay = startDate.toEpochDay();
@@ -596,7 +597,7 @@ public final class CalendarDataRepository {
                         }
                         long calId = c.getLong(11);
                         String calKey = String.valueOf(calId);
-                        if (hiddenCalendars != null && hiddenCalendars.contains(calKey)) {
+                        if (hiddenCalendars.contains(calKey)) {
                             continue;
                         }
 

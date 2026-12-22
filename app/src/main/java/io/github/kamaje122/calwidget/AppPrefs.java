@@ -338,6 +338,43 @@ public final class AppPrefs {
         return map;
     }
 
+    // ===================== Default Calendar for New Events =====================
+
+    private static final String KEY_DEFAULT_CREATE_CALENDAR = "defaultCreateCalendarKey";
+
+    /** Calendar id or Notion source key preselected for new events; "" = first one in the list. */
+    public static String getDefaultCreateCalendar(Context context) {
+        String key = sp(context).getString(KEY_DEFAULT_CREATE_CALENDAR, "");
+        return key == null ? "" : key;
+    }
+
+    public static void setDefaultCreateCalendar(Context context, String key) {
+        sp(context).edit().putString(KEY_DEFAULT_CREATE_CALENDAR, key == null ? "" : key).apply();
+    }
+
+    // ===================== Calendars Removed From the Calendar List =====================
+
+    private static final String KEY_UNLISTED_CALENDARS = "unlistedCalendars";
+
+    /**
+     * Calendars removed from every in-app list. This is a layer above the per-target checkboxes:
+     * their events are not displayed either, but the checkboxes keep their state for when it returns.
+     */
+    public static Set<String> getUnlistedCalendars(Context context) {
+        return new HashSet<>(sp(context).getStringSet(KEY_UNLISTED_CALENDARS, Collections.emptySet()));
+    }
+
+    public static void setUnlistedCalendars(Context context, Set<String> keys) {
+        sp(context).edit().putStringSet(KEY_UNLISTED_CALENDARS, new HashSet<>(keys)).apply();
+    }
+
+    /** Hidden set to use when displaying events: checkbox state plus unlisted calendars. */
+    public static Set<String> withUnlisted(Context context, Set<String> hidden) {
+        Set<String> all = getUnlistedCalendars(context);
+        if (hidden != null) all.addAll(hidden);
+        return all;
+    }
+
     // ===================== Notion Database Group Detach & Collapse State =====================
 
     private static final String KEY_NOTION_DETACHED_SOURCES = "notionDetachedSources";
