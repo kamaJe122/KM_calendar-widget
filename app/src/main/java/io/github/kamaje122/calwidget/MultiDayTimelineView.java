@@ -117,6 +117,10 @@ public final class MultiDayTimelineView extends View {
 
     private float hourHeightDp = -1f;
     private float scrollYOffset = -1f;
+    /** Minute of the day the user left at the top; survives size changes and is saved per view type. */
+    private float topMinute = 0f;
+    private boolean viewportDirty = false;
+    private final Runnable saveViewportRunnable = this::flushViewport;
     private final OverScroller scroller;
 
     // Continuous horizontal scrolling state (positive horizScrollPx = scrolled toward future days on the right)
@@ -208,11 +212,13 @@ public final class MultiDayTimelineView extends View {
                 if (lastTouchY > pinnedH && lastTouchY < pinnedH + edgeZone && scrollYOffset > 0f) {
                     float factor = 1f - Math.max(0f, (lastTouchY - pinnedH) / edgeZone);
                     scrollYOffset = clampScroll(scrollYOffset - dp(8.5f) * (0.35f + factor));
+                    rememberViewport();
                     updateDragTargetFromPoint(lastTouchX, lastTouchY);
                     needsNextTick = true;
                 } else if (lastTouchY > h - edgeZone && scrollYOffset < getMaxVerticalScroll()) {
                     float factor = Math.min(1f, (lastTouchY - (h - edgeZone)) / edgeZone);
                     scrollYOffset = clampScroll(scrollYOffset + dp(8.5f) * (0.35f + factor));
+                    rememberViewport();
                     updateDragTargetFromPoint(lastTouchX, lastTouchY);
                     needsNextTick = true;
                 }
@@ -256,7 +262,6 @@ public final class MultiDayTimelineView extends View {
     public MultiDayTimelineView(Context context) {
         super(context);
         palette = AppTheme.of(context);
-        hourHeightDp = AppPrefs.getHourHeightDp(context);
         scroller = new OverScroller(context);
         horizScroller = new OverScroller(context);
 
@@ -360,9 +365,7 @@ public final class MultiDayTimelineView extends View {
                 scrollYOffset = clampScroll(focusInTimeline * ratio - focusInView);
             }
         }
-        if (!floatingMode) {
-            AppPrefs.setHourHeightDp(getContext(), hourHeightDp);
-        }
+        rememberViewport();
         invalidate();
     }
 
@@ -379,9 +382,7 @@ public final class MultiDayTimelineView extends View {
         }
         hourHeightDp = -1f;
         scrollYOffset = 0f;
-        if (!floatingMode) {
-            AppPrefs.setHourHeightDp(getContext(), -1f);
-        }
+        rememberViewport();
         invalidate();
     }
 
@@ -391,10 +392,6 @@ public final class MultiDayTimelineView extends View {
 
     public void setFloatingMode(boolean floating) {
         this.floatingMode = floating;
-        if (floating) {
-            this.hourHeightDp = -1f;
-            this.scrollYOffset = 0f;
-        }
     }
 
     public void setListener(Listener listener) {
@@ -415,11 +412,13 @@ public final class MultiDayTimelineView extends View {
         }
         horizAnimating = false;
         horizScrollPx = 0f;
+        flushViewport(); // belongs to the previous column count
         this.startDate = periodStart;
         this.columnCount = Math.max(1, Math.min(7, cols));
         this.palette = themePalette;
         this.events = rangeEvents != null ? rangeEvents : Collections.emptyList();
         rebuildEventGeometry();
+        restoreViewport();
         if (scrollYOffset < 0f || isFullDayFit()) {
             scrollYOffset = 0f;
         } else if (getHeight() > 0) {
@@ -439,20 +438,56 @@ public final class MultiDayTimelineView extends View {
         invalidate();
     }
 
-    public void scrollToDefaultHour() {
-        if (isFullDayFit()) {
-            scrollYOffset = 0f;
-        } else {
-            scrollYOffset = clampScroll(0f);
+    private boolean isSingleDay() {
+        return columnCount == 1;
+    }
+
+    /** Shows the zoom and time range last used, unless this view is already showing them. */
+    private void restoreViewport() {
+        flushViewport();
+        float zoom = AppPrefs.getHourHeightDp(getContext(), isSingleDay());
+        float top = AppPrefs.getTimelineTopMinute(getContext(), isSingleDay());
+        if (scrollYOffset >= 0f && zoom == hourHeightDp && top == topMinute) return;
+        scroller.abortAnimation();
+        hourHeightDp = zoom;
+        topMinute = top;
+        applyTopMinute();
+    }
+
+    private void applyTopMinute() {
+        scrollYOffset = 0f;
+        // Without a size yet, onSizeChanged() places it.
+        if (!isFullDayFit() && getHeight() > 0) {
+            scrollYOffset = clampScroll(topMinute / 60f * getEffectiveHourPx());
         }
-        invalidate();
+    }
+
+    /** Call after the user zoomed or scrolled; written to storage once the movement settles. */
+    private void rememberViewport() {
+        topMinute = isFullDayFit() ? 0f : Math.max(0f, scrollYOffset) / getEffectiveHourPx() * 60f;
+        viewportDirty = true;
+        removeCallbacks(saveViewportRunnable);
+        postDelayed(saveViewportRunnable, 250L);
+    }
+
+    private void flushViewport() {
+        removeCallbacks(saveViewportRunnable);
+        if (!viewportDirty) return;
+        viewportDirty = false;
+        AppPrefs.setTimelineViewport(getContext(), isSingleDay(), hourHeightDp, topMinute);
+    }
+
+    @Override
+    protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        if (visibility != VISIBLE) flushViewport();
     }
 
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
         if (h > 0) {
-            scrollYOffset = isFullDayFit() ? 0f : clampScroll(Math.max(0f, scrollYOffset));
+            applyTopMinute();
         }
     }
 
@@ -460,6 +495,7 @@ public final class MultiDayTimelineView extends View {
     protected void onDetachedFromWindow() {
         cancelPendingLongPress();
         removeCallbacks(dragAutoScrollRunnable);
+        flushViewport();
         recycleVelocityTracker();
         super.onDetachedFromWindow();
     }
@@ -469,6 +505,7 @@ public final class MultiDayTimelineView extends View {
         boolean needsInvalidate = false;
         if (scroller.computeScrollOffset()) {
             scrollYOffset = clampScroll(scroller.getCurrY());
+            rememberViewport();
             needsInvalidate = true;
         }
         if (horizAnimating) {
@@ -898,8 +935,9 @@ public final class MultiDayTimelineView extends View {
     // ===================== Geometry & Layout =====================
 
     private void scrollByVertical(float dy) {
-        if (isFullDayFit()) return;
+        if (getMaxVerticalScroll() <= 0) return;
         scrollYOffset = clampScroll(scrollYOffset + dy);
+        rememberViewport();
         invalidate();
     }
 

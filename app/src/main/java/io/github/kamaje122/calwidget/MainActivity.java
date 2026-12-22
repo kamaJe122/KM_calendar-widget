@@ -209,9 +209,6 @@ public class MainActivity extends Activity {
                 saveActiveViewMode(viewMode);
                 rebuildDrawerContent();
             }
-            if (timelineView != null) {
-                timelineView.scrollToDefaultHour();
-            }
             reloadCalendarData();
         }
 
@@ -552,9 +549,6 @@ public class MainActivity extends Activity {
         todayBadgeBtn.setContentDescription("回到今天");
         todayBadgeBtn.setOnClickListener(v -> {
             anchorDate = LocalDate.now();
-            if (timelineView != null) {
-                timelineView.scrollToDefaultHour();
-            }
             reloadCalendarData();
         });
         topBar.addView(todayBadgeBtn, new LinearLayout.LayoutParams(dp(36), dp(42)));
@@ -1315,9 +1309,6 @@ public class MainActivity extends Activity {
         viewMode = targetMode;
         saveActiveViewMode(viewMode);
         rebuildDrawerContent();
-        if (timelineView != null) {
-            timelineView.scrollToDefaultHour();
-        }
         reloadCalendarData();
     }
 
