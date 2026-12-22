@@ -39,6 +39,9 @@ public final class AppPrefs {
     private static final String KEY_START_MONDAY = "startMonday";
     private static final String KEY_APP_HIDDEN_CALS = "appHiddenCalendars";
     private static final String KEY_HOUR_HEIGHT_DP = "hourHeightDp_v2";
+    private static final String KEY_DAY_HOUR_HEIGHT_DP = "dayHourHeightDp";
+    private static final String KEY_DAY_TOP_MINUTE = "dayTopMinute";
+    private static final String KEY_MULTI_TOP_MINUTE = "multiDayTopMinute";
 
     private static final String KEY_NOTIF_MODE = "notifMode";
     private static final String KEY_NOTION_DEFAULT_REMINDER_MIN = "notionDefaultReminderMin";
@@ -114,16 +117,30 @@ public final class AppPrefs {
         sp(context).edit().putStringSet(KEY_APP_HIDDEN_CALS, set).apply();
     }
 
-    /** Returns <= 0f when in full 00:00–24:00 fit mode (default), or explicit zoomed dp (..140f). */
-    public static float getHourHeightDp(Context context) {
-        float v = sp(context).getFloat(KEY_HOUR_HEIGHT_DP, -1f);
+    /**
+     * Timeline zoom: <= 0f when in full 00:00–24:00 fit mode (default), or explicit zoomed dp (..140f).
+     * The single-day view (full screen and pop-up) is remembered separately from the 3-day / week view.
+     */
+    public static float getHourHeightDp(Context context, boolean singleDay) {
+        float shared = sp(context).getFloat(KEY_HOUR_HEIGHT_DP, -1f);
+        float v = singleDay ? sp(context).getFloat(KEY_DAY_HOUR_HEIGHT_DP, shared) : shared;
         if (v <= 0f) return -1f;
         return Math.min(140f, v);
     }
 
-    public static void setHourHeightDp(Context context, float dp) {
-        float stored = (dp <= 0f) ? -1f : Math.min(140f, dp);
-        sp(context).edit().putFloat(KEY_HOUR_HEIGHT_DP, stored).apply();
+    /** Minute of the day last shown at the top of the timeline. */
+    public static float getTimelineTopMinute(Context context, boolean singleDay) {
+        float v = sp(context).getFloat(singleDay ? KEY_DAY_TOP_MINUTE : KEY_MULTI_TOP_MINUTE, 0f);
+        return Math.max(0f, Math.min(1440f, v));
+    }
+
+    public static void setTimelineViewport(
+            Context context, boolean singleDay, float hourHeightDp, float topMinute) {
+        sp(context).edit()
+                .putFloat(singleDay ? KEY_DAY_HOUR_HEIGHT_DP : KEY_HOUR_HEIGHT_DP,
+                        hourHeightDp <= 0f ? -1f : Math.min(140f, hourHeightDp))
+                .putFloat(singleDay ? KEY_DAY_TOP_MINUTE : KEY_MULTI_TOP_MINUTE, topMinute)
+                .apply();
     }
 
     // ===================== Event Notification Preferences =====================
