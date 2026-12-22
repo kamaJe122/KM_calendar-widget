@@ -1258,6 +1258,19 @@ public class WidgetConfigActivity extends Activity {
             notifCard.addView(btnRow);
         }
         bodyContent.addView(notifCard);
+
+        // 4. Event Alarm Card
+        LinearLayout alarmCard = makeCard();
+        alarmCard.addView(makeCardTitle("⏰ 行程鬧鐘"));
+        alarmCard.addView(makeSubtleNote("在行程編輯頁打開「鬧鐘」後，時間一到會持續響鈴並唸出行程名稱，直到按停止。"
+                + "使用手機的鬧鐘音量與鬧鐘鈴聲。\n"
+                + "通知：" + (EventReminderManager.canPostNotifications(this) ? "已允許" : "未允許")
+                + "　鎖定畫面全螢幕：" + (EventAlarmManager.canShowFullScreen(this) ? "已允許" : "未允許")));
+        LinearLayout alarmBtnRow = makeEqualRow();
+        alarmBtnRow.setPadding(0, dp(8), 0, 0);
+        addEqualButton(alarmBtnRow, "⏰ 測試鬧鐘", true, this::testEventAlarm);
+        alarmCard.addView(alarmBtnRow);
+        bodyContent.addView(alarmCard);
     }
 
     // =========================================================================
@@ -1961,6 +1974,14 @@ public class WidgetConfigActivity extends Activity {
                 })
                 .setNegativeButton("取消", null)
                 .show();
+    }
+
+    private void testEventAlarm() {
+        if (!EventAlarmManager.ensurePermissions(this)) return;
+        EventAlarmManager.Ring ring = new EventAlarmManager.Ring();
+        ring.titles.add("測試行程鬧鐘");
+        ring.details.add("聽得到鈴聲和行程名稱就代表正常");
+        EventAlarmService.ring(this, ring);
     }
 
     private void triggerTestNotifPreview() {

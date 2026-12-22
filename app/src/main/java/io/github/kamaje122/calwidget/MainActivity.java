@@ -368,6 +368,7 @@ public class MainActivity extends Activity {
         rebuildDrawerContent();
         reloadCalendarData();
         EventReminderManager.scheduleAsync(this);
+        EventAlarmActivity.openIfRinging(this);
         // Immediately pull latest Google Calendar updates & flush any pending local changes!
         CalendarSyncEngine.syncOnForegroundResume(this);
         // Pull fresh Notion updates within <1s when returning to the app
