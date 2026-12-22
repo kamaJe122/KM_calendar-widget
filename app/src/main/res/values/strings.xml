@@ -69,4 +69,8 @@
     <string name="add_event">新增行程</string>
 
     <string name="main_tips">小工具操作：\n• 桌面可同時放多個「全月曆（最高 10×10）」或「5×2 清單」小工具，每個小工具都有完全獨立的顯示設定與日曆清單\n• 在桌面「長按任一小工具 → 點設定（鉛筆圖示）」，或點小工具右上角「⚙」，即可直接開啟該小工具的專屬設定頁\n• 全月曆小工具支援「＜」「＞」直接在桌面翻看上／下個月，點左上角月份即可回到本月\n• 長按小工具拖拉邊框即可自由調整大小（最高支援 10×10 格，拉越大每格自動顯示越多筆行程）</string>
+    <string name="month_prev">上個月</string>
+    <string name="month_next">下個月</string>
+    <string name="year_title">%1$d年</string>
+    <string name="month_day_title">%1$d月%2$d日</string>
 </resources>

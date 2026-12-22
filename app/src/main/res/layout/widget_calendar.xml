@@ -6,8 +6,7 @@
     android:background="@drawable/widget_bg"
     android:clipToOutline="true"
     android:paddingStart="10dp"
-    android:paddingTop="10dp"
-    android:paddingEnd="14dp"
+    android:paddingEnd="10dp"
     android:paddingBottom="10dp">
 
     <LinearLayout
@@ -16,21 +15,28 @@
         android:baselineAligned="false"
         android:orientation="horizontal">
 
-        <!-- Left: 6x7 Month Grid + ISO Week Numbers -->
+        <!-- Left: 6x7 Month Grid + ISO Week Numbers. CalendarWidgetProvider sizes it to a square. -->
         <LinearLayout
-            android:layout_width="0dp"
+            android:id="@+id/month_panel"
+            android:layout_width="162dp"
             android:layout_height="match_parent"
-            android:layout_weight="11"
             android:orientation="vertical">
+
+            <!-- The 10dp top margin of the card is inside the header so the arrows get a taller touch area. -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="35dp"
+                android:orientation="horizontal">
 
             <LinearLayout
                 android:id="@+id/month_header"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="bottom"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingStart="6dp"
-                android:paddingBottom="2dp">
+                android:paddingStart="4dp"
+                android:paddingTop="10dp">
 
                 <TextView
                     android:id="@+id/month_title"
@@ -46,13 +52,34 @@
                     android:id="@+id/week_title"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
+                    android:layout_marginStart="5dp"
                     android:includeFontPadding="false"
-                    android:paddingBottom="1dp"
+                    android:maxLines="1"
                     android:text="第 47 週"
                     android:textColor="@color/text_muted"
                     android:textSize="11dp"
                     android:textStyle="bold" />
+            </LinearLayout>
+
+                <ImageView
+                    android:id="@+id/month_prev"
+                    android:layout_width="30dp"
+                    android:layout_height="match_parent"
+                    android:contentDescription="@string/month_prev"
+                    android:paddingHorizontal="5dp"
+                    android:paddingTop="10dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_mg_chevron_left" />
+
+                <ImageView
+                    android:id="@+id/month_next"
+                    android:layout_width="30dp"
+                    android:layout_height="match_parent"
+                    android:contentDescription="@string/month_next"
+                    android:paddingHorizontal="5dp"
+                    android:paddingTop="10dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_mg_chevron_right" />
             </LinearLayout>
 
             <!-- Weekday Headers -->
@@ -154,8 +181,9 @@
             android:id="@+id/agenda"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_weight="10"
+            android:layout_weight="1"
             android:orientation="vertical"
+            android:paddingTop="11dp"
             android:paddingStart="12dp">
 
             <LinearLayout
