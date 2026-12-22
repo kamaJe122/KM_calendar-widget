@@ -654,6 +654,12 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                 ? context.getString(R.string.day_title, selected.getDayOfMonth())
                 : context.getString(R.string.month_day_title, selected.getMonthValue(), selected.getDayOfMonth()));
         views.setColor(R.id.day_title, "setTextColor", mono ? R.color.text_primary : R.color.accent);
+        // On narrow widgets the date shrinks to fit next to the add button instead of being cut off.
+        float headerW = size.getWidth() - 20f - side - 12f - 28f;
+        float neededW = selectedShown ? 80f : 122f;
+        float headerText = Math.max(8f, Math.min(18f, 18f * headerW / neededW));
+        views.setTextViewTextSize(R.id.weekday_title, TypedValue.COMPLEX_UNIT_DIP, headerText);
+        views.setTextViewTextSize(R.id.day_title, TypedValue.COMPLEX_UNIT_DIP, headerText);
 
         int reqBase = appWidgetId * 16;
         Intent openDayApp = new Intent(context, MainActivity.class)

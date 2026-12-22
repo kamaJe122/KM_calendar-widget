@@ -190,7 +190,10 @@
                 android:id="@+id/day_header"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:minHeight="33dp"
                 android:orientation="horizontal"
+                android:paddingEnd="28dp"
                 android:paddingBottom="6dp">
 
                 <TextView
@@ -209,6 +212,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginStart="4dp"
                     android:includeFontPadding="false"
+                    android:maxLines="1"
                     android:text="26日"
                     android:textColor="@color/accent"
                     android:textSize="18dp"
@@ -219,10 +223,8 @@
                 android:id="@+id/agenda_list"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:clipToPadding="false"
                 android:divider="@null"
                 android:dividerHeight="0dp"
-                android:paddingBottom="40dp"
                 android:scrollbars="none" />
 
             <TextView
@@ -231,7 +233,6 @@
                 android:layout_height="wrap_content"
                 android:includeFontPadding="false"
                 android:lineSpacingExtra="3dp"
-                android:paddingEnd="40dp"
                 android:text="@string/no_events"
                 android:textColor="@color/text_muted"
                 android:textSize="13dp"
@@ -239,12 +240,15 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Bottom-Right Add Event Button -->
+    <!-- Add button in the day header: a 22dp circle as tall as the date, with a larger touch area. -->
     <ImageView
         android:id="@+id/add"
-        android:layout_width="38dp"
-        android:layout_height="38dp"
-        android:layout_gravity="bottom|end"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:layout_gravity="top|end"
         android:contentDescription="@string/add_event"
+        android:paddingStart="22dp"
+        android:paddingTop="13dp"
+        android:paddingBottom="9dp"
         android:src="@drawable/fab_plus" />
 </FrameLayout>
