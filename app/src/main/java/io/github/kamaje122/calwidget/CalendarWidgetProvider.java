@@ -98,6 +98,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         long startEpochDay;
         long endEpochDay;
         boolean allDay;
+        int calendarColor = 0;
         boolean hasExplicitEnd = true;
         int color;
     }
@@ -652,6 +653,11 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                     ce.statusLabel = ev.statusLabel == null ? "" : ev.statusLabel;
                     ce.notionUrl = ev.notionUrl == null ? "" : ev.notionUrl;
                     ce.color = ev.color | 0xFF000000;
+                    ce.calendarColor = ev.calendarColor;
+                    if (ce.hasOwnColor() && !mono) {
+                        row.setViewVisibility(R.id.item_calendar_bar, View.VISIBLE);
+                        row.setInt(R.id.item_calendar_bar, "setColorFilter", ev.calendarColor | 0xFF000000);
+                    }
                     ce.allDay = ev.allDay;
                     ce.startEpochDay = ev.startEpochDay != 0 ? ev.startEpochDay : day.toEpochDay();
                     ce.endEpochDay = ev.endEpochDay != 0 ? ev.endEpochDay : ce.startEpochDay;
@@ -717,7 +723,9 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                     CalendarContract.Instances.CALENDAR_ID,
                     CalendarContract.Instances.DESCRIPTION,
                     CalendarContract.Instances.CALENDAR_DISPLAY_NAME,
-                    CalendarContract.Calendars.ACCOUNT_NAME
+                    CalendarContract.Calendars.ACCOUNT_NAME,
+                    CalendarContract.Instances.EVENT_COLOR,
+                    CalendarContract.Instances.CALENDAR_COLOR
             };
 
             try (Cursor c = context.getContentResolver().query(
@@ -765,7 +773,8 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
 
                         String rawTitle = c.getString(1);
                         ev.title = TextUtils.isEmpty(rawTitle) ? context.getString(R.string.untitled) : rawTitle;
-                        ev.color = c.getInt(8);
+                        ev.calendarColor = AppPrefs.resolveCalendarColor(context, calId, c.getInt(15));
+                        ev.color = c.isNull(14) ? ev.calendarColor : c.getInt(8);
                         ev.location = c.getString(7) == null ? "" : c.getString(7);
                         ev.description = c.getString(11) == null ? "" : c.getString(11);
                         ev.calendarName = c.getString(12) == null ? "" : c.getString(12);

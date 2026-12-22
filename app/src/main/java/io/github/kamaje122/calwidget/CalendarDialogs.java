@@ -24,6 +24,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.database.ContentObserver;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -881,11 +883,19 @@ public final class CalendarDialogs {
         mapBtn.setPadding(dp(activity, 12), 0, dp(activity, 12), 0);
         locContent.addView(locInput, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         locContent.addView(mapBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 30)));
-        Runnable refreshMapBtn = () -> mapBtn.setVisibility(
-                locInput.getText().toString().trim().isEmpty() ? View.GONE : View.VISIBLE);
+        EventLinks.attach(activity, locInput, palette.selectedStroke);
+        Runnable refreshMapBtn = () -> {
+            mapBtn.setText(EventLinks.firstUrl(locInput.getText()).isEmpty() ? "地圖" : "開啟連結");
+            mapBtn.setVisibility(locInput.getText().toString().trim().isEmpty() ? View.GONE : View.VISIBLE);
+        };
         locInput.addTextChangedListener(new SimpleWatcher(refreshMapBtn));
         refreshMapBtn.run();
         mapBtn.setOnClickListener(v -> {
+            String url = EventLinks.firstUrl(locInput.getText());
+            if (!url.isEmpty()) {
+                EventLinks.open(activity, url);
+                return;
+            }
             try {
                 Uri geo = Uri.parse("geo:0,0?q=" + Uri.encode(locInput.getText().toString().trim()));
                 activity.startActivity(new Intent(Intent.ACTION_VIEW, geo));
@@ -908,6 +918,7 @@ public final class CalendarDialogs {
         } else if (isEdit && !editingNotion) {
             descInput.setText(existingEvent.description);
         }
+        EventLinks.attach(activity, descInput, palette.selectedStroke);
         descInput.addTextChangedListener(new SimpleWatcher(() -> userEditedDesc[0] = true));
         body.addView(makeSheetRow(activity, palette, LineIconView.NOTE, descInput));
 
@@ -1065,7 +1076,9 @@ public final class CalendarDialogs {
 
         renderColorPicker[0] = () -> {
             int effective = customColorEnabled[0] ? chosenCustomColor[0] : baseCalColor[0];
-            colorSquare.setBackground(roundedBg(effective, dp(activity, 6)));
+            colorSquare.setBackground(customColorEnabled[0] && baseCalColor[0] != effective
+                    ? twoToneSwatch(baseCalColor[0], effective, dp(activity, 20), dp(activity, 6))
+                    : roundedBg(effective, dp(activity, 6)));
             eventColorDot.setBackground(roundedBg(effective, dp(activity, 7)));
             calDot.setBackground(roundedBg(baseCalColor[0], dp(activity, 7)));
 
@@ -1473,8 +1486,12 @@ public final class CalendarDialogs {
 
         if (readOnly) {
             titleInput.setEnabled(false);
-            locInput.setEnabled(false);
-            descInput.setEnabled(false);
+            // Not setEnabled(false): links in a read-only event must stay tappable.
+            for (EditText field : new EditText[]{locInput, descInput}) {
+                field.setKeyListener(null);
+                field.setFocusable(false);
+                field.setCursorVisible(false);
+            }
             startTimeTv.setEnabled(false);
             endTimeTv.setEnabled(false);
             startDateTv.setEnabled(false);
@@ -2087,6 +2104,70 @@ public final class CalendarDialogs {
         }
     }
 
+    /** Lets the user pick the color of one calendar or Notion source; stored in this app only. */
+    static void showCalendarColorPicker(Activity activity, AppTheme.Palette palette,
+            ReorderableCalendarList.CalendarRow row, Runnable onChanged) {
+        final boolean system = row.sysCal != null;
+        final boolean overridden = system && AppPrefs.hasCalendarColor(activity, row.sysCal.id);
+        showColorChoiceDialog(activity, palette, "「" + row.title + "」的顏色",
+                overridden || !system ? row.rawColor : 0, system, color -> {
+                    if (!system) NotionManager.setSourceColor(activity, row.key, color);
+                    else if (color == 0) AppPrefs.clearCalendarColor(activity, row.sysCal.id);
+                    else AppPrefs.setCalendarColor(activity, row.sysCal.id, color);
+                    onChanged.run();
+                });
+    }
+
+    static void showNotionGroupColorPicker(Activity activity, AppTheme.Palette palette,
+            String groupKey, String groupTitle,
+            List<ReorderableCalendarList.CalendarRow> groupRows, Runnable onChanged) {
+        showColorChoiceDialog(activity, palette, "整組「" + groupTitle + "」的顏色",
+                groupRows.isEmpty() ? 0 : groupRows.get(0).rawColor, false, color -> {
+                    List<NotionManager.NotionSource> srcs = new ArrayList<>(groupRows.size());
+                    for (ReorderableCalendarList.CalendarRow r : groupRows) {
+                        if (r.notionSrc != null) srcs.add(r.notionSrc);
+                    }
+                    NotionManager.setDatabaseGroupColor(activity, groupKey, srcs, color);
+                    onChanged.run();
+                });
+    }
+
+    /** @param withDefault offers "原本的日曆顏色", reported as color 0. */
+    private static void showColorChoiceDialog(Activity activity, AppTheme.Palette palette, String title,
+            int currentColor, boolean withDefault, java.util.function.IntConsumer onPick) {
+        List<CalendarDataRepository.EventColorOption> choices = CalendarDataRepository.calendarColorChoices();
+        int first = withDefault ? 1 : 0;
+        CharSequence[] items = new CharSequence[choices.size() + first];
+        if (withDefault) items[0] = "原本的日曆顏色";
+        int checked = withDefault && currentColor == 0 ? 0 : -1;
+        for (int i = 0; i < choices.size(); i++) {
+            CalendarDataRepository.EventColorOption o = choices.get(i);
+            SpannableString s = new SpannableString("●  " + o.name);
+            s.setSpan(new ForegroundColorSpan(palette.isMonochrome ? palette.textPrimary : o.color),
+                    0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            items[i + first] = s;
+            if (currentColor != 0 && o.color == (currentColor | 0xFF000000)) checked = i + first;
+        }
+        new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
+                .setTitle(title)
+                .setSingleChoiceItems(items, checked, (d, which) -> {
+                    d.dismiss();
+                    onPick.accept(which < first ? 0 : choices.get(which - first).color);
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** Left half = calendar color, right half = the event's own color. */
+    private static Drawable twoToneSwatch(int calendarColor, int ownColor, int sizePx, int radiusPx) {
+        GradientDrawable right = roundedBg(ownColor, radiusPx);
+        GradientDrawable left = roundedBg(calendarColor, 0);
+        left.setCornerRadii(new float[]{radiusPx, radiusPx, 0, 0, 0, 0, radiusPx, radiusPx});
+        LayerDrawable both = new LayerDrawable(new Drawable[]{right, left});
+        both.setLayerInset(1, 0, 0, sizePx / 2, 0);
+        return both;
+    }
+
     /** Writable calendars + Notion databases for new events, ordered by the user's 日曆排序. */
     static List<TargetDestination> loadCreateDestinations(Activity activity) {
         List<TargetDestination> out = new ArrayList<>();
@@ -2690,7 +2771,16 @@ public final class CalendarDialogs {
                 GradientDrawable bg = new GradientDrawable();
                 bg.setCornerRadius(dp(activity, 10));
                 bg.setColor(dispColor);
-                card.setBackground(bg);
+                if (ev.hasOwnColor() && !palette.isMonochrome) {
+                    GradientDrawable cal = roundedBg(
+                            AppTheme.displayEventColor(ev.calendarColor, palette), dp(activity, 10));
+                    LayerDrawable both = new LayerDrawable(new Drawable[]{cal, bg});
+                    both.setLayerInset(1, dp(activity, 6), 0, 0, 0);
+                    card.setPadding(dp(activity, 18), dp(activity, 8), dp(activity, 12), dp(activity, 8));
+                    card.setBackground(both);
+                } else {
+                    card.setBackground(bg);
+                }
 
                 TextView t = new TextView(activity);
                 t.setText(ev.title);

@@ -352,6 +352,27 @@ public final class AppPrefs {
         sp(context).edit().putString(KEY_DEFAULT_CREATE_CALENDAR, key == null ? "" : key).apply();
     }
 
+    // ===================== Per-Calendar Color (Google / system calendars) =====================
+
+    private static final String PREFIX_CALENDAR_COLOR = "calendarColor_";
+
+    public static boolean hasCalendarColor(Context context, long calendarId) {
+        return sp(context).contains(PREFIX_CALENDAR_COLOR + calendarId);
+    }
+
+    /** The color chosen in this app, else the calendar's own. Never written back to the calendar source. */
+    public static int resolveCalendarColor(Context context, long calendarId, int sourceColor) {
+        return sp(context).getInt(PREFIX_CALENDAR_COLOR + calendarId, sourceColor) | 0xFF000000;
+    }
+
+    public static void setCalendarColor(Context context, long calendarId, int color) {
+        sp(context).edit().putInt(PREFIX_CALENDAR_COLOR + calendarId, color | 0xFF000000).apply();
+    }
+
+    public static void clearCalendarColor(Context context, long calendarId) {
+        sp(context).edit().remove(PREFIX_CALENDAR_COLOR + calendarId).apply();
+    }
+
     // ===================== Calendars Removed From the Calendar List =====================
 
     private static final String KEY_UNLISTED_CALENDARS = "unlistedCalendars";

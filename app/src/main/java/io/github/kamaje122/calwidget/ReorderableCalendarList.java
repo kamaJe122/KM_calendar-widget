@@ -20,6 +20,7 @@ import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.widget.CheckBox;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -159,7 +160,7 @@ public final class ReorderableCalendarList {
         void onRowCheckedChanged(CalendarRow row, boolean checked);
         void onGroupCheckedChanged(List<CalendarRow> groupRows, boolean checked);
         void onOrderChanged();
-        void onNotionColorClick(CalendarRow row);
+        void onCalendarColorClick(CalendarRow row);
         void onNotionGroupColorClick(String groupKey, String groupTitle, List<CalendarRow> groupRows);
         void onNotionRemoveClick(CalendarRow row);
     }
@@ -566,8 +567,9 @@ public final class ReorderableCalendarList {
             item.addView(grip, new LinearLayout.LayoutParams(dp(28), dp(36)));
 
             View colorChip = buildColorChip(row.rawColor);
-            if (row.isNotion && callbacks != null) {
-                colorChip.setOnClickListener(v -> callbacks.onNotionColorClick(row));
+            if (callbacks != null) {
+                colorChip.setContentDescription("更改「" + row.title + "」的顏色");
+                colorChip.setOnClickListener(v -> callbacks.onCalendarColorClick(row));
             }
             item.addView(colorChip);
 
@@ -728,7 +730,7 @@ public final class ReorderableCalendarList {
 
             View colorChip = buildColorChip(row.rawColor);
             if (callbacks != null) {
-                colorChip.setOnClickListener(v -> callbacks.onNotionColorClick(row));
+                colorChip.setOnClickListener(v -> callbacks.onCalendarColorClick(row));
             }
             item.addView(colorChip);
 
@@ -812,10 +814,13 @@ public final class ReorderableCalendarList {
                 chipBg.setStroke(dp(1), palette.divider);
             }
             colorChip.setBackground(chipBg);
-            LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(dp(15), dp(15));
-            chipLp.setMarginEnd(dp(8));
-            colorChip.setLayoutParams(chipLp);
-            return colorChip;
+            // Finger-sized touch target around the small swatch
+            FrameLayout box = new FrameLayout(activity);
+            box.addView(colorChip, new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER));
+            LinearLayout.LayoutParams boxLp = new LinearLayout.LayoutParams(dp(34), dp(40));
+            boxLp.setMarginEnd(dp(2));
+            box.setLayoutParams(boxLp);
+            return box;
         }
 
         private TextView makeMiniActionBadge(String text, String contentDesc) {

@@ -23,10 +23,7 @@ import android.os.Looper;
 import android.provider.CalendarContract;
 import android.provider.Settings;
 import android.text.InputType;
-import android.text.SpannableString;
-import android.text.Spanned;
 import android.text.TextUtils;
-import android.text.style.ForegroundColorSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -1181,8 +1178,8 @@ public class MainActivity extends Activity {
 
         TextView calHint = new TextView(this);
         calHint.setText(activeShortcut != null
-                ? "此處勾選僅套用於這顆桌面捷徑 Icon；按住「≡」可調整月視曆全天行程順序"
-                : "按住「≡」或長按列上下拖曳，直接調整月視曆全天行程順序");
+                ? "此處勾選僅套用於這顆桌面捷徑 Icon；點色塊換顏色；按住「≡」可調整月視曆全天行程順序"
+                : "點色塊換顏色；按住「≡」上下拖曳，調整月視曆全天行程順序");
         calHint.setTextSize(11f);
         calHint.setTextColor(palette.textSecondary);
         calHeader.addView(calHint);
@@ -1247,15 +1244,17 @@ public class MainActivity extends Activity {
                     }
 
                     @Override
-                    public void onNotionColorClick(ReorderableCalendarList.CalendarRow row) {
-                        showNotionColorPickerFromDrawer(row);
+                    public void onCalendarColorClick(ReorderableCalendarList.CalendarRow row) {
+                        CalendarDialogs.showCalendarColorPicker(
+                                MainActivity.this, palette, row, MainActivity.this::onCalendarColorChanged);
                     }
 
                     @Override
                     public void onNotionGroupColorClick(
                             String groupKey, String groupTitle,
                             List<ReorderableCalendarList.CalendarRow> groupRows) {
-                        showNotionGroupColorPickerFromDrawer(groupKey, groupTitle, groupRows);
+                        CalendarDialogs.showNotionGroupColorPicker(MainActivity.this, palette,
+                                groupKey, groupTitle, groupRows, MainActivity.this::onCalendarColorChanged);
                     }
 
                     @Override
@@ -1306,45 +1305,10 @@ public class MainActivity extends Activity {
         reloadCalendarData();
     }
 
-    private CharSequence[] buildNotionPaletteMenuItems() {
-        CharSequence[] items = new CharSequence[NotionManager.NOTION_PALETTE.length];
-        for (int i = 0; i < NotionManager.NOTION_PALETTE.length; i++) {
-            SpannableString s = new SpannableString("●  " + NotionManager.NOTION_PALETTE_NAMES[i]);
-            int c = palette.isMonochrome ? palette.textPrimary : NotionManager.NOTION_PALETTE[i];
-            s.setSpan(new ForegroundColorSpan(c), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            items[i] = s;
-        }
-        return items;
-    }
-
-    private void showNotionColorPickerFromDrawer(ReorderableCalendarList.CalendarRow row) {
-        new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
-                .setTitle("自訂「" + row.title + "」顏色")
-                .setItems(buildNotionPaletteMenuItems(), (d, which) -> {
-                    NotionManager.setSourceColor(this, row.key, NotionManager.NOTION_PALETTE[which]);
-                    CalendarWidgetProvider.updateAll(this);
-                    rebuildDrawerContent();
-                    reloadCalendarData();
-                })
-                .show();
-    }
-
-    private void showNotionGroupColorPickerFromDrawer(
-            String groupKey, String groupTitle, List<ReorderableCalendarList.CalendarRow> groupRows) {
-        new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
-                .setTitle("套用整組「" + groupTitle + "」顏色")
-                .setItems(buildNotionPaletteMenuItems(), (d, which) -> {
-                    List<NotionManager.NotionSource> srcs = new ArrayList<>(groupRows.size());
-                    for (ReorderableCalendarList.CalendarRow r : groupRows) {
-                        if (r.notionSrc != null) srcs.add(r.notionSrc);
-                    }
-                    NotionManager.setDatabaseGroupColor(
-                            this, groupKey, srcs, NotionManager.NOTION_PALETTE[which]);
-                    CalendarWidgetProvider.updateAll(this);
-                    rebuildDrawerContent();
-                    reloadCalendarData();
-                })
-                .show();
+    private void onCalendarColorChanged() {
+        CalendarWidgetProvider.updateAll(this);
+        rebuildDrawerContent();
+        reloadCalendarData();
     }
 
     private void switchViewMode(int targetMode) {

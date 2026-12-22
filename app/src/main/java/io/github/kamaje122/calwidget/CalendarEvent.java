@@ -27,6 +27,7 @@ public final class CalendarEvent {
     public static final String EXTRA_STATUS_LABEL = "km_status_label";
     public static final String EXTRA_NOTION_URL = "km_notion_url";
     public static final String EXTRA_COLOR = "km_color";
+    public static final String EXTRA_CALENDAR_COLOR = "km_calendar_color";
     public static final String EXTRA_ALL_DAY = "km_all_day";
     public static final String EXTRA_START_EPOCH_DAY = "km_start_epoch_day";
     public static final String EXTRA_END_EPOCH_DAY = "km_end_epoch_day";
@@ -46,6 +47,8 @@ public final class CalendarEvent {
     public String statusLabel = "";
     public String notionUrl = "";
     public int color = 0xFF4285F4;
+    /** Color of the calendar / Notion database this event belongs to; 0 = unknown. */
+    public int calendarColor = 0;
     public boolean allDay;
     public long startEpochDay;
     public long endEpochDay;
@@ -58,6 +61,11 @@ public final class CalendarEvent {
         return !TextUtils.isEmpty(notionPageId)
                 || !TextUtils.isEmpty(notionUrl)
                 || (sourceKey != null && sourceKey.startsWith("notion:"));
+    }
+
+    /** True when this event was given a color different from its calendar's. */
+    public boolean hasOwnColor() {
+        return calendarColor != 0 && (calendarColor | 0xFF000000) != (color | 0xFF000000);
     }
 
     public boolean isMultiDay() {
@@ -118,6 +126,7 @@ public final class CalendarEvent {
                 .putExtra(EXTRA_STATUS_LABEL, statusLabel)
                 .putExtra(EXTRA_NOTION_URL, notionUrl)
                 .putExtra(EXTRA_COLOR, color)
+                .putExtra(EXTRA_CALENDAR_COLOR, calendarColor)
                 .putExtra(EXTRA_ALL_DAY, allDay)
                 .putExtra(EXTRA_START_EPOCH_DAY, startEpochDay)
                 .putExtra(EXTRA_END_EPOCH_DAY, endEpochDay)
@@ -142,6 +151,7 @@ public final class CalendarEvent {
         ev.statusLabel = nonNull(intent.getStringExtra(EXTRA_STATUS_LABEL));
         ev.notionUrl = nonNull(intent.getStringExtra(EXTRA_NOTION_URL));
         ev.color = intent.getIntExtra(EXTRA_COLOR, 0xFF4285F4);
+        ev.calendarColor = intent.getIntExtra(EXTRA_CALENDAR_COLOR, 0);
         ev.allDay = intent.getBooleanExtra(EXTRA_ALL_DAY, false);
         ev.startEpochDay = intent.getLongExtra(EXTRA_START_EPOCH_DAY, LocalDate.now().toEpochDay());
         ev.endEpochDay = intent.getLongExtra(EXTRA_END_EPOCH_DAY, ev.startEpochDay);

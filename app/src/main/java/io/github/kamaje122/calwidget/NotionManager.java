@@ -1860,6 +1860,7 @@ public final class NotionManager {
             ev.end = nev.allDay ? dayEndMillis : nev.endMillis;
             int baseColor = sourceColors.getOrDefault(nev.sourceKey, NOTION_PALETTE[0]);
             ev.color = AppPrefs.resolveNotionEventColor(context, nev.pageId, baseColor);
+            ev.calendarColor = baseColor;
             ev.title = TextUtils.isEmpty(nev.title) ? context.getString(R.string.untitled) : nev.title;
 
             StringBuilder sub = new StringBuilder();
@@ -1936,6 +1937,7 @@ public final class NotionManager {
             int baseColor = sourceColors.getOrDefault(nev.sourceKey, NOTION_PALETTE[0]);
             ce.color = AppTheme.normalizePillColor(
                     AppPrefs.resolveNotionEventColor(context, nev.pageId, baseColor));
+            ce.calendarColor = AppTheme.normalizePillColor(baseColor);
             ce.allDay = nev.allDay;
             ce.startEpochDay = nev.startEpochDay;
             ce.endEpochDay = Math.max(nev.startEpochDay, nev.endEpochDay);

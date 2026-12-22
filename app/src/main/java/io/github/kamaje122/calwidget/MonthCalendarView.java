@@ -340,8 +340,10 @@ public final class MonthCalendarView extends View {
                             : AppTheme.displayEventColor(ev.color, palette);
                     pillPaint.setColor(pColor);
                     canvas.drawRoundRect(tmpRect, dp(3.6f), dp(3.6f), pillPaint);
+                    float stripeW = continuesLeft ? 0f : AppTheme.drawCalendarStripe(
+                            canvas, tmpRect, dp(3.6f), ev, palette, isPast, dp(1f), pillPaint);
 
-                    float textAvailW = (pRight - pLeft) - dp(5f);
+                    float textAvailW = (pRight - pLeft) - dp(5f) - stripeW;
                     if (textAvailW > dp(6f)) {
                         pillTextPaint.setColor(isPast
                                 ? AppTheme.pastTextColorOnPill(ev.color, palette)
@@ -350,7 +352,7 @@ public final class MonthCalendarView extends View {
                                 ev.title, pillTextPaint, textAvailW, TextUtils.TruncateAt.END);
                         Paint.FontMetrics fm = pillTextPaint.getFontMetrics();
                         float baseline = yCursor + (pillH - fm.bottom - fm.top) * 0.5f;
-                        canvas.drawText(ellip, 0, ellip.length(), pLeft + dp(2.8f), baseline, pillTextPaint);
+                        canvas.drawText(ellip, 0, ellip.length(), pLeft + stripeW + dp(2.8f), baseline, pillTextPaint);
                     }
                     yCursor += pillH + pillGap;
                 }
