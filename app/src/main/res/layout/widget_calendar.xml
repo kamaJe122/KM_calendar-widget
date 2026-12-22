@@ -40,7 +40,7 @@
                     android:text="11月"
                     android:textColor="@color/accent"
                     android:textSize="18dp"
-                    android:textStyle="bold" />
+                    android:fontFamily="serif" />
 
                 <TextView
                     android:id="@+id/week_title"
@@ -173,7 +173,7 @@
                     android:text="週三"
                     android:textColor="@color/text_primary"
                     android:textSize="18dp"
-                    android:textStyle="bold" />
+                    android:fontFamily="serif" />
 
                 <TextView
                     android:id="@+id/day_title"
@@ -184,7 +184,7 @@
                     android:text="26日"
                     android:textColor="@color/accent"
                     android:textSize="18dp"
-                    android:textStyle="bold" />
+                    android:fontFamily="serif" />
             </LinearLayout>
 
             <ListView

@@ -4,7 +4,9 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -198,8 +200,8 @@ public final class ScheduleAgendaView extends FrameLayout {
             if (item.type == TYPE_WEEK_HEADER) {
                 TextView tv = convertView instanceof TextView ? (TextView) convertView : new TextView(ctx);
                 tv.setPadding(dp(64), dp(16), dp(16), dp(6));
-                tv.setTextSize(12.5f);
-                tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+                tv.setTextSize(14f);
+                tv.setTypeface(AppTheme.titleTypeface());
                 tv.setTextColor(palette.textSecondary);
                 tv.setText(item.headerText);
                 return tv;
@@ -246,19 +248,27 @@ public final class ScheduleAgendaView extends FrameLayout {
             int dispColor = AppTheme.displayEventColor(ev.color, palette);
             LinearLayout card = new LinearLayout(ctx);
             card.setOrientation(LinearLayout.VERTICAL);
-            card.setPadding(dp(14), dp(9), dp(14), dp(9));
-            GradientDrawable cardBg = new GradientDrawable();
-            cardBg.setCornerRadius(dp(12));
-            cardBg.setColor(dispColor);
+            card.setPadding(dp(18), dp(10), dp(14), dp(10));
+            // Calendar color becomes a spine on a softly tinted card, so long lists stay readable.
+            GradientDrawable spine = new GradientDrawable();
+            spine.setCornerRadius(dp(12));
+            spine.setColor(dispColor);
+            GradientDrawable face = new GradientDrawable();
+            float r = dp(12);
+            float ri = dp(3);
+            face.setCornerRadii(new float[]{ri, ri, r, r, r, r, ri, ri});
+            face.setColor(AppTheme.blend(dispColor, palette.bgCell, palette.isDark ? 0.22f : 0.13f));
+            LayerDrawable cardBg = new LayerDrawable(new Drawable[]{spine, face});
+            cardBg.setLayerInset(1, dp(5), 0, 0, 0);
             card.setBackground(cardBg);
 
-            int mainColor = AppTheme.textColorOnPill(dispColor);
-            int subColor = AppTheme.subTextColorOnPill(dispColor);
+            int mainColor = palette.textPrimary;
+            int subColor = palette.textSecondary;
 
             TextView titleTv = new TextView(ctx);
             titleTv.setText(ev.title);
             titleTv.setTextSize(14.8f);
-            titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             titleTv.setTextColor(mainColor);
             titleTv.setMaxLines(2);
             titleTv.setEllipsize(TextUtils.TruncateAt.END);
@@ -305,15 +315,15 @@ public final class ScheduleAgendaView extends FrameLayout {
             TextView dow = new TextView(ctx);
             dow.setText(DOW_LABELS[date.getDayOfWeek().getValue() - 1]);
             dow.setTextSize(11.5f);
-            dow.setTypeface(Typeface.DEFAULT_BOLD);
-            dow.setTextColor(palette.textPrimary);
+            dow.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            dow.setTextColor(isToday ? palette.selectedStroke : palette.textSecondary);
             dow.setGravity(Gravity.CENTER);
             gutter.addView(dow);
 
             LinearLayout circleBox = new LinearLayout(ctx);
             circleBox.setOrientation(LinearLayout.VERTICAL);
             circleBox.setGravity(Gravity.CENTER);
-            int circleSize = dp(34);
+            int circleSize = dp(37);
             LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(circleSize, circleSize);
             cLp.topMargin = dp(2);
             circleBox.setLayoutParams(cLp);
@@ -327,8 +337,8 @@ public final class ScheduleAgendaView extends FrameLayout {
 
             TextView dayNum = new TextView(ctx);
             dayNum.setText(String.valueOf(date.getDayOfMonth()));
-            dayNum.setTextSize(14.5f);
-            dayNum.setTypeface(Typeface.DEFAULT_BOLD);
+            dayNum.setTextSize(16f);
+            dayNum.setTypeface(AppTheme.titleTypeface());
             dayNum.setIncludeFontPadding(false);
             dayNum.setTextColor(isToday ? palette.todayText : palette.textPrimary);
             dayNum.setGravity(Gravity.CENTER);

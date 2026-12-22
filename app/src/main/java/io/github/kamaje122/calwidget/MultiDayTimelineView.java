@@ -260,10 +260,10 @@ public final class MultiDayTimelineView extends View {
         scroller = new OverScroller(context);
         horizScroller = new OverScroller(context);
 
-        dowPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        dowPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         dowPaint.setTextAlign(Paint.Align.CENTER);
 
-        dayNumPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        dayNumPaint.setTypeface(AppTheme.titleTypeface());
         dayNumPaint.setTextAlign(Paint.Align.CENTER);
 
         lunarPaint.setTextAlign(Paint.Align.CENTER);
@@ -1228,21 +1228,29 @@ public final class MultiDayTimelineView extends View {
         canvas.clipRect(gutterW, pinnedH, gridRightEdge, h);
         canvas.translate(-horizScrollPx, pinnedH - scrollYOffset);
 
-        slotPaint.setColor(palette.bgCell);
-        float slotGap = hourPx < dp(29f) ? dp(1.0f) : dp(1.4f);
-        float slotRadius = dp(5f);
-
-        for (int hr = 0; hr < 24; hr++) {
-            float top = hr * hourPx;
-            float bottom = top + hourPx;
-            if (bottom < scrollYOffset - hourPx || top > scrollYOffset + viewportH + hourPx) {
-                continue;
-            }
-            for (int c = firstVisCol; c <= lastVisCol; c++) {
-                float left = gutterW + c * colW;
-                tmpRect.set(left + slotGap, top + slotGap, left + colW - slotGap, bottom - slotGap);
-                canvas.drawRoundRect(tmpRect, slotRadius, slotRadius, slotPaint);
-            }
+        // Flat day columns with hairline hour rules; today's column carries a faint accent wash.
+        float gridTop = Math.max(0f, scrollYOffset);
+        float gridBottom = Math.min(24f * hourPx, scrollYOffset + viewportH);
+        for (int c = firstVisCol; c <= lastVisCol; c++) {
+            float left = gutterW + c * colW;
+            boolean tintToday = columnCount > 1 && !palette.isMonochrome && startDate.plusDays(c).equals(today);
+            slotPaint.setColor(tintToday
+                    ? AppTheme.blend(palette.nowIndicator, palette.bgCell, 0.07f)
+                    : palette.bgCell);
+            canvas.drawRect(left, gridTop, left + colW, gridBottom, slotPaint);
+        }
+        linePaint.setColor(palette.gridBorder);
+        linePaint.setStrokeWidth(Math.max(1f, dp(0.75f)));
+        for (int c = firstVisCol; c <= lastVisCol; c++) {
+            float x = gutterW + c * colW;
+            canvas.drawLine(x, gridTop, x, gridBottom, linePaint);
+        }
+        float gridLeftX = gutterW + firstVisCol * colW;
+        float gridRightX = gutterW + (lastVisCol + 1) * colW;
+        for (int hr = 1; hr <= 24; hr++) {
+            float y = hr * hourPx;
+            if (y < gridTop || y > gridBottom) continue;
+            canvas.drawLine(gridLeftX, y, gridRightX, y, linePaint);
         }
 
         boolean compactZoom = hourPx < dp(30f);
@@ -1393,7 +1401,7 @@ public final class MultiDayTimelineView extends View {
         canvas.clipRect(gutterW, 0, gridRightEdge, pinnedH);
 
         dowPaint.setTextSize(sp(11.5f));
-        dayNumPaint.setTextSize(sp(15.5f));
+        dayNumPaint.setTextSize(sp(17f));
         lunarPaint.setTextSize(sp(10f));
 
         for (int c = firstVisCol; c <= lastVisCol && !compactDayHeader; c++) {
@@ -1401,7 +1409,7 @@ public final class MultiDayTimelineView extends View {
             boolean isToday = d.equals(today);
             float cx = gutterW + c * colW + colW * 0.5f - horizScrollPx;
 
-            dowPaint.setColor(palette.textPrimary);
+            dowPaint.setColor(isToday ? palette.selectedStroke : palette.textSecondary);
             canvas.drawText(DOW_LABELS[d.getDayOfWeek().getValue() - 1], cx, dp(15f), dowPaint);
 
             float badgeCy = dp(34.5f);
@@ -1554,7 +1562,7 @@ public final class MultiDayTimelineView extends View {
             float bh = dp(22f);
             float left = Math.max(dp(6f), Math.min(w - tw - padX * 2f - dp(6f), badgeCenterX - tw * 0.5f - padX));
             tmpRect.set(left, badgeTopY, left + tw + padX * 2f, badgeTopY + bh);
-            pillPaint.setColor(0xEE1F242D);
+            pillPaint.setColor(palette.isMonochrome ? 0xEE111111 : 0xEE1F1E1D);
             canvas.drawRoundRect(tmpRect, dp(11f), dp(11f), pillPaint);
             dragBadgePaint.setColor(0xFFFFFFFF);
             Paint.FontMetrics bFm = dragBadgePaint.getFontMetrics();

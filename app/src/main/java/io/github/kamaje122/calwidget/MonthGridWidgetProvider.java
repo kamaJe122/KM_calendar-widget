@@ -738,7 +738,7 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
         // 1. Card Background Theme & Opacity
         int cardBgColor = isMono
                 ? (isDark ? 0xFF0A0A0A : 0xFFFFFFFF)
-                : (isDark ? 0xFF181C24 : 0xFFFFFFFF);
+                : (isDark ? 0xFF262624 : 0xFFFAF9F5);
         int alpha255 = Math.round(alphaPct * 2.55f);
         int cardArgb = Color.argb(
                 alpha255,
@@ -753,19 +753,19 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
 
         int titleColor = isMono
                 ? (isDark ? 0xFFFFFFFF : 0xFF000000)
-                : (isDark ? 0xFFF3F4F6 : 0xFF111827);
+                : (isDark ? 0xFFF5F4EE : 0xFF1F1E1D);
         int subColor = isMono
                 ? (isDark ? 0xFFA3A3A3 : 0xFF404040)
-                : (isDark ? 0xFF9CA3AF : 0xFF1F2937);
+                : (isDark ? 0xFFB7B5A9 : 0xFF63615B);
         int gearColor = isMono
                 ? (isDark ? 0xFFA3A3A3 : 0xFF666666)
-                : (isDark ? 0xFF9CA3AF : 0xFF6B7280);
+                : (isDark ? 0xFF9C9A90 : 0xFF7A786F);
         int addBgColor = isMono
                 ? (isDark ? 0xFFFFFFFF : 0xFF000000)
-                : (isDark ? 0xFFE5E7EB : 0xFF0F0F12);
+                : 0xFFD97757;
         int addIconColor = isMono
                 ? (isDark ? 0xFF000000 : 0xFFFFFFFF)
-                : (isDark ? 0xFF111827 : 0xFFFFFFFF);
+                : 0xFFFFFFFF;
 
         String mTitle = (ym.getYear() == today.getYear())
                 ? (ym.getMonthValue() + "月")
@@ -940,25 +940,25 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
 
         int gridLineColor = isMono
                 ? (isDark ? 0xFF262626 : 0xFFE2E2E2)
-                : (isDark ? 0xFF2A3140 : 0xFFE6E8EC);
+                : (isDark ? 0xFF3E3E3A : 0xFFE3E0D5);
         int textPrimary = isMono
                 ? (isDark ? 0xFFFFFFFF : 0xFF000000)
-                : (isDark ? 0xFFF3F4F6 : 0xFF111827);
+                : (isDark ? 0xFFF5F4EE : 0xFF1F1E1D);
         int textOutside = isMono
                 ? (isDark ? 0xFF787878 : 0xFF6E6E6E)
-                : (isDark ? 0xFF7B8393 : 0xFF6B7280);
+                : (isDark ? 0xFF86847B : 0xFF75736A);
         int textPastDim = isMono
                 ? (isDark ? 0xFF5E5E5E : 0xFF999999)
-                : (isDark ? 0xFF666E7D : 0xFF9AA0A6);
+                : (isDark ? 0xFF75736B : 0xFF8F8D84);
         int todayBadgeBg = isMono
                 ? (isDark ? 0xFFFFFFFF : 0xFF000000)
-                : (isDark ? 0xFFA8C7FA : 0xFF111111);
+                : (isDark ? 0xFFD97757 : 0xFFB85535);
         int todayBadgeFg = isMono
                 ? (isDark ? 0xFF000000 : 0xFFFFFFFF)
-                : (isDark ? 0xFF062E6F : 0xFFFFFFFF);
+                : (isDark ? 0xFF1F1E1D : 0xFFFFFFFF);
         int overflowDotColor = isMono
                 ? (isDark ? 0xFFA3A3A3 : 0xFF555555)
-                : (isDark ? 0xFF9CA3AF : 0xFF5F6368);
+                : (isDark ? 0xFF9C9A90 : 0xFF63615B);
 
         float weekdayPx = Math.round(weekdayDp * d);
         float colW = wPx / 7f;

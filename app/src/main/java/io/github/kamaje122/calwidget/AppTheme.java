@@ -3,9 +3,10 @@ package io.github.kamaje122.calwidget;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.Typeface;
 
 /**
- * Material 3 color palettes for Light, Dark, and Pure Monochrome (Black & White) modes,
+ * Warm ivory / clay color palettes for Light, Dark, and Pure Monochrome (Black & White) modes,
  * plus contrast-aware text color helpers for event pills.
  */
 public final class AppTheme {
@@ -67,51 +68,51 @@ public final class AppTheme {
     private static final Palette LIGHT = new Palette(
             false,
             false,
-            0xFFEDEFF3, // bgAppBar
-            0xFFE6E9EF, // bgCanvas
+            0xFFFAF9F5, // bgAppBar
+            0xFFF0EEE6, // bgCanvas
             0xFFFFFFFF, // bgCell
-            0xFFF6F7FA, // bgCellOutsideMonth
-            0xFFDCE0E8, // gridBorder
-            0xFF1F1F1F, // textPrimary
-            0xFF5F6368, // textSecondary
-            0xFF9AA0A6, // textDim
-            0xFF1B1B1F, // todayFill
+            0xFFF6F5EF, // bgCellOutsideMonth
+            0xFFE3E0D5, // gridBorder
+            0xFF1F1E1D, // textPrimary
+            0xFF63615B, // textSecondary
+            0xFF8F8D84, // textDim
+            0xFFB85535, // todayFill
             0xFFFFFFFF, // todayText
-            0xFF1A73E8, // selectedStroke
-            0xFF1B1B1F, // nowIndicator
-            0xFF2D3135, // fabBg
+            0xFFB85535, // selectedStroke
+            0xFFD97757, // nowIndicator
+            0xFFD97757, // fabBg
             0xFFFFFFFF, // fabIcon
-            0xFFF4F6FA, // drawerBg
-            0xFF42454A, // drawerActivePill
-            0xFFFFFFFF, // drawerActiveText
-            0xFFDADCE0, // divider
+            0xFFF5F4ED, // drawerBg
+            0xFF3D3D3A, // drawerActivePill
+            0xFFFAF9F5, // drawerActiveText
+            0xFFE3E0D5, // divider
             0xFFFFFFFF, // cardElevated
-            0xFFE2E6EE  // chipBg
+            0xFFEEECE2  // chipBg
     );
 
     private static final Palette DARK = new Palette(
             true,
             false,
-            0xFF14171F, // bgAppBar
-            0xFF0E1117, // bgCanvas
-            0xFF1B202B, // bgCell
-            0xFF151922, // bgCellOutsideMonth
-            0xFF282F3E, // gridBorder
-            0xFFE8EAED, // textPrimary
-            0xFF9AA0A6, // textSecondary
-            0xFF5F6672, // textDim
-            0xFFA8C7FA, // todayFill
-            0xFF062E6F, // todayText
-            0xFF8AB4F8, // selectedStroke
-            0xFFE8EAED, // nowIndicator
-            0xFF334155, // fabBg
+            0xFF262624, // bgAppBar
+            0xFF1F1E1D, // bgCanvas
+            0xFF30302E, // bgCell
+            0xFF282826, // bgCellOutsideMonth
+            0xFF3E3E3A, // gridBorder
+            0xFFF5F4EE, // textPrimary
+            0xFFB7B5A9, // textSecondary
+            0xFF7F7D75, // textDim
+            0xFFD97757, // todayFill
+            0xFF1F1E1D, // todayText
+            0xFFE08B6D, // selectedStroke
+            0xFFD97757, // nowIndicator
+            0xFFD97757, // fabBg
             0xFFFFFFFF, // fabIcon
-            0xFF181C26, // drawerBg
-            0xFF334155, // drawerActivePill
-            0xFFE8EAED, // drawerActiveText
-            0xFF2A3140, // divider
-            0xFF212735, // cardElevated
-            0xFF262D3D  // chipBg
+            0xFF1F1E1D, // drawerBg
+            0xFFE8E6DC, // drawerActivePill
+            0xFF1F1E1D, // drawerActiveText
+            0xFF3E3E3A, // divider
+            0xFF30302E, // cardElevated
+            0xFF3A3A37  // chipBg
     );
 
     // Pure Black & White Minimalist Palettes (zero chromatic saturation anywhere!)
@@ -190,23 +191,65 @@ public final class AppTheme {
 
     /** Explicit Light/Dark Activity theme so system widgets never invert against in-app theme. */
     public static int activityTheme(Context context) {
-        return resolveIsDark(context)
+        boolean dark = resolveIsDark(context);
+        if (AppPrefs.isMonochromeMode(context)) {
+            return dark
+                    ? R.style.Theme_KMCalendar_Dark_NoActionBar_Mono
+                    : R.style.Theme_KMCalendar_Light_NoActionBar_Mono;
+        }
+        return dark
                 ? R.style.Theme_KMCalendar_Dark_NoActionBar
                 : R.style.Theme_KMCalendar_Light_NoActionBar;
     }
 
     /** Explicit Light/Dark AlertDialog / Picker theme matching the active palette. */
     public static int dialogTheme(Palette palette) {
-        boolean dark = palette != null && palette.isDark;
-        return dark
-                ? android.R.style.Theme_DeviceDefault_Dialog_Alert
-                : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
+        return dialogTheme(palette != null && palette.isDark, palette != null && palette.isMonochrome);
     }
 
     public static int dialogTheme(Context context) {
-        return resolveIsDark(context)
-                ? android.R.style.Theme_DeviceDefault_Dialog_Alert
-                : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
+        return dialogTheme(resolveIsDark(context), AppPrefs.isMonochromeMode(context));
+    }
+
+    private static int dialogTheme(boolean dark, boolean mono) {
+        if (mono) {
+            return dark ? R.style.Theme_KMCalendar_Dialog_Dark_Mono : R.style.Theme_KMCalendar_Dialog_Light_Mono;
+        }
+        return dark ? R.style.Theme_KMCalendar_Dialog_Dark : R.style.Theme_KMCalendar_Dialog_Light;
+    }
+
+    /** Book-style serif used only for large titles and dates; body text stays sans-serif. */
+    public static Typeface titleTypeface() {
+        return Typeface.create(Typeface.SERIF, Typeface.NORMAL);
+    }
+
+    /** Linear blend: {@code amount} of {@code over} on top of {@code base}. */
+    public static int blend(int over, int base, float amount) {
+        float k = 1f - amount;
+        return Color.rgb(
+                Math.round(Color.red(over) * amount + Color.red(base) * k),
+                Math.round(Color.green(over) * amount + Color.green(base) * k),
+                Math.round(Color.blue(over) * amount + Color.blue(base) * k));
+    }
+
+    public static int warningText(Palette palette) {
+        if (palette.isMonochrome) return palette.textSecondary;
+        return palette.isDark ? 0xFFE8B878 : 0xFF8A5316;
+    }
+
+    /** Drops one leading decorative emoji ("📅 日曆排序" → "日曆排序"); emoji-only labels are kept. */
+    public static String plainLabel(String label) {
+        if (label == null || label.isEmpty()) return label;
+        int cp = label.codePointAt(0);
+        boolean decorative = cp >= 0x1F000
+                || (cp >= 0x2600 && cp <= 0x27BF)
+                || (cp >= 0x2B00 && cp <= 0x2BFF)
+                || (cp >= 0x23E9 && cp <= 0x23FF);
+        boolean stateMark = cp >= 0x2713 && cp <= 0x2718; // ✓ ✕ carry meaning
+        if (!decorative || stateMark) return label;
+        int i = Character.charCount(cp);
+        while (i < label.length() && (label.charAt(i) == '\uFE0F' || label.charAt(i) == ' ')) i++;
+        return i < label.length() ? label.substring(i) : label;
     }
 
     /**
@@ -217,7 +260,17 @@ public final class AppTheme {
         if (palette != null && palette.isMonochrome) {
             return palette.isDark ? 0xFFEDEDED : 0xFF141414;
         }
-        return normalizePillColor(rawColor);
+        return softenForDisplay(normalizePillColor(rawColor));
+    }
+
+    /**
+     * Display-only: eases neon calendar colors toward the warm palette while keeping each hue
+     * recognizable. The stored / synced color value is never changed.
+     */
+    private static int softenForDisplay(int color) {
+        int luma = Math.round(0.299f * Color.red(color) + 0.587f * Color.green(color) + 0.114f * Color.blue(color));
+        int calmer = blend(color, Color.rgb(luma, luma, luma), 0.80f);
+        return blend(calmer, 0xFF8A6F5C, 0.93f);
     }
 
     /**
@@ -260,7 +313,7 @@ public final class AppTheme {
         float dg = g * chromaKeep + lum * grayMix;
         float db = b * chromaKeep + lum * grayMix;
 
-        int bg = palette != null ? palette.bgCellOutsideMonth : 0xFFF6F7FA;
+        int bg = palette != null ? palette.bgCellOutsideMonth : 0xFFF6F5EF;
         float cellKeep = (palette != null && palette.isDark) ? 0.80f : 0.84f;
         float cellMix = 1f - cellKeep;
         int outR = Math.round(dr * cellKeep + Color.red(bg) * cellMix);
