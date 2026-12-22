@@ -105,6 +105,8 @@ public final class EventReminderManager {
 
     /** Runs synchronously (for BroadcastReceiver goAsync() workers). */
     public static void evaluateAndScheduleSync(Context context) {
+        // Event alarms are independent of the reminder-notification setting below.
+        EventAlarmManager.scheduleSync(context);
         ensureChannel(context);
         AlarmManager am = context.getSystemService(AlarmManager.class);
         if (am == null) return;
@@ -112,6 +114,8 @@ public final class EventReminderManager {
         int mode = AppPrefs.getNotifMode(context);
         if (mode == AppPrefs.NOTIF_MODE_OFF) {
             cancelScheduledAlarms(context, am);
+            // Alarms further away than the look-ahead window still need the rolling refresh.
+            if (EventAlarmManager.hasAny(context)) schedulePeriodicRefresh(context, am);
             return;
         }
 
@@ -225,14 +229,18 @@ public final class EventReminderManager {
             am.cancel(checkPi);
         }
 
-        // Schedule periodic 3h rolling refresh (also refreshes Notion cache in background)
+        schedulePeriodicRefresh(context, am);
+    }
+
+    /** 3h rolling refresh (also refreshes Notion cache in background). */
+    private static void schedulePeriodicRefresh(Context context, AlarmManager am) {
         PendingIntent refreshPi = PendingIntent.getBroadcast(
                 context,
                 REQ_PERIODIC_REFRESH,
                 new Intent(context, EventReminderReceiver.class)
                         .setAction(EventReminderReceiver.ACTION_PERIODIC_SYNC),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, now + PERIODIC_REFRESH_MS, refreshPi);
+        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + PERIODIC_REFRESH_MS, refreshPi);
     }
 
     /** Posts a single event notification and updates the Notion-Calendar-style group summary. */

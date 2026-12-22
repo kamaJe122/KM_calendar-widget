@@ -19,6 +19,7 @@ final class LineIconView extends View {
     static final int TRASH = 7;
     static final int SHARE = 8;
     static final int COPY = 9;
+    static final int ALARM = 10;
 
     private final int icon;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -96,6 +97,14 @@ final class LineIconView extends View {
             case COPY:
                 path.addRoundRect(8.5f, 8.5f, 20f, 20f, 2f, 2f, Path.Direction.CW);
                 line(5.5f, 15.5f, 4f, 15.5f, 4f, 4f, 15.5f, 4f, 15.5f, 5.5f);
+                break;
+            case ALARM:
+                path.addCircle(12f, 13f, 7f, Path.Direction.CW);
+                line(12f, 9f, 12f, 13f, 14.6f, 14.8f);
+                line(3.8f, 7.2f, 7f, 4.2f);
+                line(17f, 4.2f, 20.2f, 7.2f);
+                line(7.2f, 18.2f, 5.6f, 20.2f);
+                line(16.8f, 18.2f, 18.4f, 20.2f);
                 break;
             default:
                 break;

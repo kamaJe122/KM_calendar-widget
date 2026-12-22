@@ -163,6 +163,14 @@ public final class AppPrefs {
         sp(context).edit().putInt(KEY_NOTION_DEFAULT_REMINDER_MIN, minutes).apply();
     }
 
+    static boolean wasAlarmPermissionAsked(Context context) {
+        return sp(context).getBoolean("alarmPermissionAsked", false);
+    }
+
+    static void setAlarmPermissionAsked(Context context) {
+        sp(context).edit().putBoolean("alarmPermissionAsked", true).apply();
+    }
+
     /** Snooze duration in minutes when tapping 「延後」 on a notification (default 10). */
     public static int getSnoozeMinutes(Context context) {
         int m = sp(context).getInt(KEY_SNOOZE_MINUTES, 10);

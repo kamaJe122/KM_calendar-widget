@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Event ids differ between phones, so restored alarms could ring for the wrong event. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="km_event_alarms.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="km_event_alarms.xml" />
+    </device-transfer>
+</data-extraction-rules>

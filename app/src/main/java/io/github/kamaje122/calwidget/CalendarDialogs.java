@@ -22,6 +22,7 @@ import android.content.ActivityNotFoundException;
 import android.content.ContentUris;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.database.ContentObserver;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
@@ -110,6 +111,7 @@ public final class CalendarDialogs {
         int chosenCustomColor;
         String chosenColorName = "";
         final List<Integer> reminders = new ArrayList<>();
+        boolean alarmOn;
     }
 
     static final class TargetDestination {
@@ -648,6 +650,10 @@ public final class CalendarDialogs {
             if (defMin >= 0) reminders.add(defMin);
             originalReminders.addAll(reminders);
         }
+
+        final boolean[] alarmOn = {isCopyDraft ? draft.alarmOn
+                : isEdit && EventAlarmManager.isOn(activity, existingEvent, sysMeta)};
+        final boolean[] baseAlarmOn = {alarmOn[0]};
 
         // ================= Floating card skeleton (guarded against accidental Back / tap-out) =================
         final GuardedSheetDialog dialog = new GuardedSheetDialog(activity);
@@ -1221,6 +1227,57 @@ public final class CalendarDialogs {
         };
         renderReminders[0].run();
 
+        // ---- ⏰ Alarm (kept on this device only; also available for read-only calendars)
+        LinearLayout alarmTexts = new LinearLayout(activity);
+        alarmTexts.setOrientation(LinearLayout.VERTICAL);
+        TextView alarmLabel = new TextView(activity);
+        alarmLabel.setText("鬧鐘");
+        alarmLabel.setTextSize(15f);
+        alarmLabel.setTextColor(palette.textPrimary);
+        alarmTexts.addView(alarmLabel);
+        TextView alarmHint = new TextView(activity);
+        alarmHint.setTextSize(12f);
+        alarmHint.setTextColor(palette.textSecondary);
+        alarmTexts.addView(alarmHint);
+        Switch alarmSwitch = new Switch(activity);
+        alarmSwitch.setContentDescription("行程鬧鐘");
+        alarmSwitch.setChecked(alarmOn[0]);
+        LinearLayout alarmContent = new LinearLayout(activity);
+        alarmContent.setOrientation(LinearLayout.HORIZONTAL);
+        alarmContent.setGravity(Gravity.CENTER_VERTICAL);
+        alarmContent.addView(alarmTexts,
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        alarmContent.addView(alarmSwitch);
+        LinearLayout alarmRow = makeSheetRow(activity, palette, LineIconView.ALARM, alarmContent);
+        alarmRow.setOnClickListener(v -> {
+            if (alarmSwitch.isEnabled()) alarmSwitch.performClick();
+        });
+        if (!isEdit || EventAlarmManager.canHaveAlarm(existingEvent)) {
+            body.addView(makeDivider(activity, palette));
+            body.addView(alarmRow);
+        }
+        final Runnable refreshAlarm = () -> {
+            boolean timed = !allDay[0];
+            alarmSwitch.setEnabled(timed);
+            alarmRow.setAlpha(timed ? 1f : 0.5f);
+            alarmSwitch.setThumbTintList(ColorStateList.valueOf(
+                    alarmOn[0] ? palette.selectedStroke : palette.textDim));
+            alarmSwitch.setTrackTintList(ColorStateList.valueOf(
+                    AppTheme.blend(palette.textDim, palette.bgCell, 0.45f)));
+            alarmHint.setText(!timed ? "全天行程沒有開始時間，不會響鈴"
+                    : alarmOn[0] ? "開始時持續響鈴並唸出名稱，直到按停止" : "開始時響鈴並唸出行程名稱");
+        };
+        alarmSwitch.setOnCheckedChangeListener((b, on) -> {
+            alarmOn[0] = on;
+            refreshAlarm.run();
+            if (on) EventAlarmManager.ensurePermissions(activity);
+            if (readOnly) {
+                // There is no save button for a read-only event, and nothing leaves the phone.
+                saveEventAlarm(activity, existingEvent, sysMeta, on);
+                EventReminderManager.scheduleAsync(activity);
+            }
+        });
+
         // ================= Dynamic refreshers =================
         final Runnable refreshTime = () -> {
             boolean ad = allDay[0];
@@ -1232,6 +1289,7 @@ public final class CalendarDialogs {
             endDateTv.setTextColor(sameDay ? palette.textSecondary : palette.textPrimary);
             lunarDateTv.setText(LunarCalendarHelper.getFullDateLabel(startDate[0]));
             timeRow.setVisibility(ad ? View.GONE : View.VISIBLE);
+            refreshAlarm.run();
             if (ad) {
                 long days = endDate[0].toEpochDay() - startDate[0].toEpochDay() + 1;
                 durationTv.setText(days + " 天");
@@ -1547,6 +1605,7 @@ public final class CalendarDialogs {
                 copied.chosenCustomColor = chosenCustomColor[0];
                 copied.chosenColorName = chosenColorName[0] != null ? chosenColorName[0] : "";
                 copied.reminders.addAll(reminders);
+                copied.alarmOn = alarmOn[0];
 
                 dialog.dismiss();
                 Toast.makeText(activity, "📋 已複製整個事件，確認或修改後按「儲存」即可新增", Toast.LENGTH_SHORT).show();
@@ -1591,6 +1650,8 @@ public final class CalendarDialogs {
                                         @Override
                                         public void onSuccess() {
                                             AppPrefs.clearCustomNotionEventColor(activity, existingEvent.notionPageId);
+                                            EventAlarmManager.clear(activity, existingEvent);
+                                            EventReminderManager.scheduleAsync(activity);
                                             dialog.dismiss();
                                             Toast.makeText(activity, "✅ 已從 Notion 移至垃圾桶", Toast.LENGTH_SHORT).show();
                                             callbacks.onEventsMutated();
@@ -1623,6 +1684,7 @@ public final class CalendarDialogs {
                         .setMessage("確定要刪除「" + existingEvent.title + "」並同步回來源日曆嗎？")
                         .setPositiveButton("刪除", (d, w) -> {
                             boolean ok = CalendarDataRepository.deleteSystemEvent(activity, existingEvent.eventId);
+                            if (ok) EventAlarmManager.clear(activity, existingEvent);
                             afterSystemDelete(activity, dialog, callbacks, ok);
                         })
                         .setNegativeButton("取消", null)
@@ -1667,6 +1729,7 @@ public final class CalendarDialogs {
                             if (userTouchedReminders[0]) {
                                 AppPrefs.setCustomNotionReminders(activity, existingEvent.notionPageId, reminders);
                             }
+                            saveEventAlarm(activity, existingEvent, null, alarmOn[0]);
                             if (customColorEnabled[0]) {
                                 AppPrefs.setCustomNotionEventColor(
                                         activity, existingEvent.notionPageId, chosenCustomColor[0]);
@@ -1689,6 +1752,7 @@ public final class CalendarDialogs {
                             if (userTouchedReminders[0]) {
                                 AppPrefs.setCustomNotionReminders(activity, pageId, reminders);
                             }
+                            EventAlarmManager.set(activity, EventAlarmManager.notionKey(pageId), alarmOn[0], false);
                             if (customColorEnabled[0]) {
                                 AppPrefs.setCustomNotionEventColor(activity, pageId, chosenCustomColor[0]);
                             }
@@ -1750,6 +1814,7 @@ public final class CalendarDialogs {
                     if (!reminders.isEmpty()) {
                         CalendarDataRepository.saveEventReminders(activity, newId, reminders);
                     }
+                    EventAlarmManager.set(activity, EventAlarmManager.systemKey(newId), alarmOn[0], false);
                     EventReminderManager.scheduleAsync(activity);
                     dialog.dismiss();
                     Toast.makeText(activity, "✅ 已新增並同步回 Google 日曆", Toast.LENGTH_SHORT).show();
@@ -1773,6 +1838,11 @@ public final class CalendarDialogs {
                     boolean newRow = resultId != existingEvent.eventId;
                     if (remindersChanged || (newRow && !reminders.isEmpty())) {
                         CalendarDataRepository.saveEventReminders(activity, resultId, reminders);
+                    }
+                    EventAlarmManager.set(activity, EventAlarmManager.systemKey(resultId), alarmOn[0], isRecurring);
+                    if (newRow && scope == CalendarDataRepository.EDIT_SCOPE_ALL) {
+                        // Opened from a changed occurrence: "all events" covers that one as well.
+                        saveEventAlarm(activity, existingEvent, sysMeta, alarmOn[0]);
                     }
                     EventReminderManager.scheduleAsync(activity);
                     dialog.dismiss();
@@ -1838,6 +1908,7 @@ public final class CalendarDialogs {
                     return true;
                 }
             }
+            if (alarmOn[0] != baseAlarmOn[0]) return true;
             return !new HashSet<>(reminders).equals(baseReminders);
         };
 
@@ -1995,6 +2066,7 @@ public final class CalendarDialogs {
                 ? CalendarDataRepository.EventColorSelection.custom(
                 sysMeta.eventColorKey, sysMeta.eventColor != 0 ? sysMeta.eventColor : ev.color)
                 : CalendarDataRepository.EventColorSelection.calendarDefault();
+        final boolean alarmWasOn = EventAlarmManager.isOn(activity, ev, sysMeta);
         final List<Integer> existingRems =
                 CalendarDataRepository.loadEventReminders(activity, ev.eventId);
 
@@ -2007,6 +2079,9 @@ public final class CalendarDialogs {
             if (resId >= 0) {
                 if (resId != ev.eventId && !existingRems.isEmpty()) {
                     CalendarDataRepository.saveEventReminders(activity, resId, existingRems);
+                }
+                if (resId != ev.eventId) {
+                    EventAlarmManager.set(activity, EventAlarmManager.systemKey(resId), alarmWasOn, true);
                 }
                 EventReminderManager.scheduleAsync(activity);
                 String summary;
@@ -2062,6 +2137,14 @@ public final class CalendarDialogs {
                 })
                 .setNegativeButton("取消", null)
                 .show();
+    }
+
+    private static void saveEventAlarm(Activity activity, CalendarEvent ev,
+                                       CalendarDataRepository.SystemEventMeta meta, boolean on) {
+        String key = !TextUtils.isEmpty(ev.notionPageId)
+                ? EventAlarmManager.notionKey(ev.notionPageId)
+                : EventAlarmManager.systemKey(ev.eventId);
+        EventAlarmManager.set(activity, key, on, meta != null && meta.recurring);
     }
 
     private static void afterSystemDelete(Activity activity, Dialog dialog, Callbacks callbacks, boolean ok) {
