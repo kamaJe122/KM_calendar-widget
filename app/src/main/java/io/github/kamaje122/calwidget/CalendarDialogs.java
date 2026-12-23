@@ -917,6 +917,11 @@ public final class CalendarDialogs {
         } else if (isEdit && !editingNotion) {
             descInput.setText(existingEvent.description);
         }
+        // Show the note from the last sync at once; the live page replaces it when it arrives.
+        final String cachedNote = editingNotion
+                ? NotionManager.cachedNote(activity, existingEvent.notionPageId) : null;
+        final boolean[] noteKnown = {!editingNotion || cachedNote != null};
+        if (cachedNote != null) descInput.setText(cachedNote);
         EventLinks.attach(activity, descInput, palette.selectedStroke);
         descInput.addTextChangedListener(new SimpleWatcher(() -> userEditedDesc[0] = true));
         body.addView(makeSheetRow(activity, palette, LineIconView.NOTE, descInput));
@@ -1452,11 +1457,17 @@ public final class CalendarDialogs {
                         userEditedTitle[0] = false;
                         baseTitle[0] = schema.livePlainTitle.trim();
                     }
-                    if (editingNotion && !userEditedDesc[0] && !TextUtils.isEmpty(schema.liveNoteText)
-                            && descInput.getText().toString().isEmpty()) {
-                        descInput.setText(schema.liveNoteText);
-                        userEditedDesc[0] = false;
-                        baseDesc[0] = schema.liveNoteText.trim();
+                    if (editingNotion && schema.pageLoaded) {
+                        noteKnown[0] = true;
+                        if (!userEditedDesc[0]) {
+                            if (!descInput.getText().toString().equals(schema.liveNoteText)) {
+                                descInput.setText(schema.liveNoteText);
+                            }
+                            userEditedDesc[0] = false;
+                            baseDesc[0] = schema.liveNoteText.trim();
+                        }
+                    } else if (!noteKnown[0] && !TextUtils.isEmpty(schema.notePropName)) {
+                        descInput.setHint("讀不到 Notion 備註，請同步後再開一次");
                     }
                     boolean dateOk = schema.dateEditable && !readOnly;
                     computedDateHint.setVisibility(schema.dateEditable ? View.GONE : View.VISIBLE);
@@ -1728,7 +1739,15 @@ public final class CalendarDialogs {
                 if (!movedLocation.isEmpty()) {
                     noteText = ("地點：" + movedLocation + "\n" + noteText).trim();
                 }
-                final String noteVal = noteText;
+                if (editingNotion && !noteKnown[0] && !noteText.isEmpty()
+                        && (activeNotionSchema[0] == null
+                        || !TextUtils.isEmpty(activeNotionSchema[0].notePropName))) {
+                    showError(activity, "還沒讀到原本的備註",
+                            "現在儲存會蓋掉 Notion 原有的備註。請先清空備註欄再儲存，或關閉後重新同步再編輯。");
+                    return;
+                }
+                // Untouched notes are left out, so saving never overwrites what is in Notion.
+                final String noteVal = editingNotion && noteText.equals(baseDesc[0]) ? null : noteText;
                 NotionManager.MutationCallback mutCb = new NotionManager.MutationCallback() {
                     @Override
                     public void onSuccess() {
@@ -2055,7 +2074,7 @@ public final class CalendarDialogs {
                                     : Instant.ofEpochMilli(newEndMillis).atZone(zone);
                             NotionManager.updateNotionEventAsync(activity, ev.sourceKey, ev.notionPageId,
                                     schema, plainTitle, allDay, newStartDate, newEndDate,
-                                    bZdt, eZdt, statusOpt, schema.liveNoteText,
+                                    bZdt, eZdt, statusOpt, null,
                                     new NotionManager.MutationCallback() {
                                         @Override
                                         public void onSuccess() {

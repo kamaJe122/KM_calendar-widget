@@ -334,6 +334,8 @@ public final class NotionManager {
         public final long beginMillis;
         public final long endMillis;
         public final boolean hasExplicitEnd;
+        /** Text of the note column; null when it has not been read yet or the database has none. */
+        String note;
 
         NotionCachedEvent(String sourceKey, String pageId, String title, String statusLabel,
                           String notionUrl, boolean allDay, long startEpochDay, long endEpochDay,
@@ -2161,7 +2163,7 @@ public final class NotionManager {
             if (eArr != null) {
                 for (int i = 0; i < eArr.length(); i++) {
                     JSONObject e = eArr.getJSONObject(i);
-                    events.add(new NotionCachedEvent(
+                    NotionCachedEvent cached = new NotionCachedEvent(
                             e.optString("sourceKey"),
                             e.optString("pageId"),
                             e.optString("title"),
@@ -2173,7 +2175,9 @@ public final class NotionManager {
                             e.optLong("beginMillis"),
                             e.optLong("endMillis"),
                             e.optBoolean("hasExplicitEnd", false)
-                    ));
+                    );
+                    cached.note = e.has("note") ? e.optString("note") : null;
+                    events.add(cached);
                 }
             }
 
@@ -2269,6 +2273,7 @@ public final class NotionManager {
                 o.put("beginMillis", e.beginMillis);
                 o.put("endMillis", e.endMillis);
                 o.put("hasExplicitEnd", e.hasExplicitEnd);
+                if (e.note != null) o.put("note", e.note);
                 eArr.put(o);
             }
             root.put("events", eArr);
@@ -3178,6 +3183,10 @@ public final class NotionManager {
             titleText = titleText.isEmpty() ? pageEmoji : (pageEmoji + " " + titleText);
         }
 
+        String noteProp = findNoteProp(props);
+        String noteText = noteProp.isEmpty() ? null
+                : extractPlainText(props.optJSONObject(noteProp).optJSONArray("rich_text")).trim();
+
         String url = optCleanString(page, "url");
         boolean isAllDay = !startStr.contains("T") && startStr.length() >= 10;
         try {
@@ -3188,9 +3197,11 @@ public final class NotionManager {
                     LocalDate parsedEnd = LocalDate.parse(endStr.substring(0, 10));
                     if (!parsedEnd.isBefore(startDay)) endDay = parsedEnd;
                 }
-                return new NotionCachedEvent(
+                NotionCachedEvent ev = new NotionCachedEvent(
                         src.sourceKey, page.optString("id"), titleText, statusText, url,
                         true, startDay.toEpochDay(), endDay.toEpochDay(), 0L, 0L, false);
+                ev.note = noteText;
+                return ev;
             } else {
                 long beginMillis = parseIsoToMillis(startStr, zone);
                 boolean hasExplicitEnd = !TextUtils.isEmpty(endStr);
@@ -3210,10 +3221,12 @@ public final class NotionManager {
                 }
                 LocalDate startDay = Instant.ofEpochMilli(beginMillis).atZone(zone).toLocalDate();
                 LocalDate endDay = Instant.ofEpochMilli(endMillis).atZone(zone).toLocalDate();
-                return new NotionCachedEvent(
+                NotionCachedEvent ev = new NotionCachedEvent(
                         src.sourceKey, page.optString("id"), titleText, statusText, url,
                         false, startDay.toEpochDay(), Math.max(startDay.toEpochDay(), endDay.toEpochDay()),
                         beginMillis, endMillis, hasExplicitEnd);
+                ev.note = noteText;
+                return ev;
             }
         } catch (Exception e) {
             return null;
@@ -3469,11 +3482,14 @@ public final class NotionManager {
         public final String livePlainTitle;
         public final String liveStatus;
         public final String liveNoteText;
+        /** False when the page itself could not be read, so the live* values are unknown, not empty. */
+        public final boolean pageLoaded;
 
         NotionEditableSchema(String titlePropName, boolean dateEditable, String datePropName,
                              String endDatePropName, String statusPropName, String statusPropType,
                              List<String> statusOptions, String notePropName,
-                             String livePlainTitle, String liveStatus, String liveNoteText) {
+                             String livePlainTitle, String liveStatus, String liveNoteText,
+                             boolean pageLoaded) {
             this.titlePropName = titlePropName;
             this.dateEditable = dateEditable;
             this.datePropName = datePropName;
@@ -3485,6 +3501,7 @@ public final class NotionManager {
             this.livePlainTitle = livePlainTitle;
             this.liveStatus = liveStatus;
             this.liveNoteText = liveNoteText;
+            this.pageLoaded = pageLoaded;
         }
     }
 
@@ -3548,6 +3565,37 @@ public final class NotionManager {
         });
     }
 
+    private static final String[] NOTE_PROP_KEYWORDS = {
+            "備註", "說明", "描述", "內容", "note", "desc", "地點", "location"};
+
+    /** Name of the text column that holds an event's note, or "" when the database has none. */
+    private static String findNoteProp(JSONObject props) {
+        if (props == null) return "";
+        for (String keyword : NOTE_PROP_KEYWORDS) {
+            Iterator<String> it = props.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                JSONObject p = props.optJSONObject(k);
+                if (p != null && "rich_text".equals(p.optString("type"))
+                        && k.toLowerCase(Locale.ROOT).contains(keyword)) {
+                    return k;
+                }
+            }
+        }
+        return "";
+    }
+
+    /** The note saved by the last sync, or null when it is not known. */
+    static String cachedNote(Context context, String pageId) {
+        CachedWorkspace ws = loadCache(context);
+        String target = pageId == null ? "" : normalizeUuid(pageId);
+        if (ws == null || target.isEmpty()) return null;
+        for (NotionCachedEvent ev : ws.events) {
+            if (ev.note != null && normalizeUuid(ev.pageId).equals(target)) return ev.note;
+        }
+        return null;
+    }
+
     private static NotionEditableSchema resolveSchemaBlocking(
             String token, NotionSource src, String optionalPageId) throws Exception {
         JSONObject propsSchema = DS_SCHEMA_MEM_CACHE.get(src.dataSourceId);
@@ -3576,10 +3624,10 @@ public final class NotionManager {
         String statusProp = "";
         String statusType = "";
         List<String> statusOpts = new ArrayList<>();
-        String noteProp = "";
+        String noteProp = findNoteProp(propsSchema);
 
         if (propsSchema != null) {
-            // Pass 1: find title, status, and note-like rich_text
+            // Pass 1: find title and status
             Iterator<String> it = propsSchema.keys();
             while (it.hasNext()) {
                 String k = it.next();
@@ -3600,13 +3648,6 @@ public final class NotionManager {
                                 if (!n.isEmpty()) statusOpts.add(n);
                             }
                         }
-                    }
-                } else if ("rich_text".equals(t) && noteProp.isEmpty()) {
-                    String lower = k.toLowerCase(Locale.ROOT);
-                    if (lower.contains("備註") || lower.contains("說明") || lower.contains("描述")
-                            || lower.contains("地點") || lower.contains("內容")
-                            || lower.contains("note") || lower.contains("desc") || lower.contains("location")) {
-                        noteProp = k;
                     }
                 }
             }
@@ -3641,6 +3682,7 @@ public final class NotionManager {
         String liveTitle = "";
         String liveStatus = "";
         String liveNote = "";
+        boolean pageLoaded = false;
 
         if (!TextUtils.isEmpty(optionalPageId)) {
             HttpResult pageRes = requestNotion(
@@ -3649,6 +3691,7 @@ public final class NotionManager {
                 JSONObject pageJson = new JSONObject(pageRes.body);
                 JSONObject pageProps = pageJson.optJSONObject("properties");
                 if (pageProps != null) {
+                    pageLoaded = true;
                     Iterator<String> pk = pageProps.keys();
                     while (pk.hasNext()) {
                         String k = pk.next();
@@ -3683,7 +3726,8 @@ public final class NotionManager {
                 noteProp,
                 liveTitle,
                 liveStatus,
-                liveNote
+                liveNote,
+                pageLoaded
         );
     }
 
