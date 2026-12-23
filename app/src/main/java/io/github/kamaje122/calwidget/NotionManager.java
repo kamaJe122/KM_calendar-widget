@@ -69,6 +69,9 @@ public final class NotionManager {
     private static final String KEY_WORKSPACE_NAME = "workspace_name";
     private static final String KEY_OWNER_USER_ID = "owner_user_id";
     private static final String KEY_LAST_SYNC_MS = "last_sync_ms";
+    private static final String KEY_LAST_VIEW_FILTER_SYNC_MS = "last_view_filter_sync_ms";
+    /** Background refreshes re-read view filters at most this often; manual refreshes always do. */
+    private static final long VIEW_FILTER_SYNC_INTERVAL_MS = 10L * 60_000L;
     private static final String KEY_COLOR_PREFIX = "color_";
     private static final String KEY_DISCOVERY_SCHEMA_VER = "discovery_schema_ver";
     private static final int CURRENT_DISCOVERY_SCHEMA_VER = 4;
@@ -993,6 +996,7 @@ public final class NotionManager {
                         .putString(KEY_OWNER_USER_ID, ownerUserId)
                         .putInt(KEY_DISCOVERY_SCHEMA_VER, CURRENT_DISCOVERY_SCHEMA_VER)
                         .putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis())
+                        .putLong(KEY_LAST_VIEW_FILTER_SYNC_MS, System.currentTimeMillis())
                         .apply();
                 if (prevSchemaVer < 4) {
                     resetNotionLeafOrderToNativeViewOrder(appContext, oldCache, discoveredSources);
@@ -1731,9 +1735,15 @@ public final class NotionManager {
                     return;
                 }
                 String ownerUserId = prefs(appContext).getString(KEY_OWNER_USER_ID, "");
-                QueryBatchResult qRes = queryEventsForSources(appContext, token, ownerUserId, ws.sources);
+                List<NotionSource> sources = ws.sources;
+                long sinceFilters = System.currentTimeMillis()
+                        - prefs(appContext).getLong(KEY_LAST_VIEW_FILTER_SYNC_MS, 0L);
+                if (minIntervalMs <= 0L || sinceFilters < 0L || sinceFilters >= VIEW_FILTER_SYNC_INTERVAL_MS) {
+                    sources = refreshViewFilters(appContext, token, ws.sources);
+                }
+                QueryBatchResult qRes = queryEventsForSources(appContext, token, ownerUserId, sources);
                 CachedWorkspace updated = new CachedWorkspace(
-                        ws.workspaceName, ws.sources, ws.databases, qRes.events, qRes.diagnosticNote);
+                        ws.workspaceName, sources, ws.databases, qRes.events, qRes.diagnosticNote);
                 saveCache(appContext, updated);
                 prefs(appContext).edit().putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis()).apply();
                 CalendarWidgetProvider.updateAll(appContext);
@@ -1749,6 +1759,77 @@ public final class NotionManager {
                 SYNC_IN_PROGRESS.set(false);
             }
         });
+    }
+
+    /**
+     * Re-reads the current filter of every visible 瀏覽模式, so a filter edited in Notion after the last
+     * full scan takes effect on an ordinary refresh. Any view that cannot be read keeps its known filter.
+     */
+    private static List<NotionSource> refreshViewFilters(
+            Context context, String token, List<NotionSource> sources) {
+        DiscoveryCtx ctx = new DiscoveryCtx(new HashMap<>(), new HashMap<>());
+        Map<String, JSONObject> viewById = new HashMap<>();
+        List<NotionSource> out = new ArrayList<>(sources.size());
+        boolean anyRead = false;
+        for (NotionSource s : sources) {
+            NotionSource current = s;
+            if (!TextUtils.isEmpty(s.viewId) && !s.hasNoDateColumn()
+                    && !CalendarWidgetProvider.isHiddenInAllProfiles(context, s.sourceKey)) {
+                try {
+                    if (!viewById.containsKey(s.viewId)) {
+                        HttpResult res = requestView(token, s.viewId);
+                        viewById.put(s.viewId, res.code == 200 ? new JSONObject(res.body) : null);
+                    }
+                    JSONObject view = viewById.get(s.viewId);
+                    if (view != null) {
+                        current = withCurrentFilter(token, s, view, ctx);
+                        anyRead = true;
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            out.add(current);
+        }
+        if (anyRead) {
+            prefs(context).edit().putLong(KEY_LAST_VIEW_FILTER_SYNC_MS, System.currentTimeMillis()).apply();
+        }
+        return out;
+    }
+
+    private static NotionSource withCurrentFilter(
+            String token, NotionSource s, JSONObject view, DiscoveryCtx ctx) {
+        JSONObject filter = view.optJSONObject("filter");
+        JSONObject quickFilters = view.optJSONObject("quick_filters");
+        String filterJson = "";
+        if ((filter != null && filter.length() > 0) || (quickFilters != null && quickFilters.length() > 0)) {
+            SchemaInfo schema = getSchemaForDataSource(token, s.dataSourceId, ctx);
+            if (schema == null) return s;
+            filterJson = combineViewFilterAndQuickFilters(filter, quickFilters, schema.propIdToName);
+        }
+        if (filterJson.equals(s.filterJson == null ? "" : s.filterJson)) return s;
+
+        String summary = "";
+        String detail = "";
+        if (!filterJson.isEmpty()) {
+            resolveFilterEntityNames(token, filterJson, ctx.entityNameCache);
+            summary = summarizeFilterWithEntities(filterJson, ctx.entityNameCache);
+            detail = summarizeFilterDetailedWithEntities(filterJson, ctx.entityNameCache);
+        }
+        return new NotionSource(
+                s.sourceKey, s.dataSourceId, s.databaseId, s.viewId,
+                s.viewType, s.viewEmoji, s.displayName, s.shortLabel,
+                s.iconEmoji, s.datePropId, s.datePropName, s.datePropType,
+                s.endDatePropName, filterJson, summary, detail, s.layoutHint,
+                s.defaultColorIndex, s.customAdded);
+    }
+
+    private static HttpResult requestView(String token, String viewId) {
+        HttpResult res = requestNotion(token, "GET", "/views/" + viewId, null, BETA_STATUS_GROUP);
+        if (res.code == 400) {
+            // Some views (e.g. legacy status filters) reject the beta header — retry plain.
+            res = requestNotion(token, "GET", "/views/" + viewId, null, null);
+        }
+        return res;
     }
 
     private static List<NotionCachedEvent> sortCachedEventsBySourcePriority(
@@ -2253,11 +2334,7 @@ public final class NotionManager {
                 String viewId = optCleanString(stub, "id");
                 if (viewId.isEmpty() || dedup.containsKey(viewId)) continue;
 
-                HttpResult vRes = requestNotion(token, "GET", "/views/" + viewId, null, BETA_STATUS_GROUP);
-                if (vRes.code == 400) {
-                    // Some views (e.g. legacy status filters) reject the beta header — retry plain.
-                    vRes = requestNotion(token, "GET", "/views/" + viewId, null, null);
-                }
+                HttpResult vRes = requestView(token, viewId);
                 JSONObject vObj = vRes.code == 200 ? new JSONObject(vRes.body) : stub;
 
                 // Skip internal sub-widget views inside a dashboard
