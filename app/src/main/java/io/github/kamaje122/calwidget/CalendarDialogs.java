@@ -509,15 +509,8 @@ public final class CalendarDialogs {
 
         // ---- Destinations (writable Google calendars + writable Notion databases, ordered by user's 日曆排序)
         final List<TargetDestination> destinations = new ArrayList<>();
-        if (!readOnly && editingSystem && !isRecurring) {
-            for (CalendarDataRepository.SystemCalendarItem c : CalendarDataRepository.loadSystemCalendars(activity)) {
-                if (c.writable) destinations.add(new TargetDestination(c));
-            }
-        }
-        if (!isEdit) {
+        if (!isEdit || (!readOnly && editingSystem && !isRecurring)) {
             destinations.addAll(loadCreateDestinations(activity));
-        } else {
-            sortDestinations(activity, destinations);
         }
         // Editing keeps the event's own calendar; a duplicate keeps the original's calendar.
         final String keepDestKey = isEdit
@@ -1370,8 +1363,13 @@ public final class CalendarDialogs {
             descInput.setHint(notion ? "Notion 備註／說明（若資料庫有文字欄位將同步）" : "新增說明");
             boolean google = acctType != null && acctType.contains("google");
             String chipBase = notion ? "Notion" : (google ? "Google" : "活動");
-            sourceChip.setText(canOpenExternal ? (chipBase + " ↗") : chipBase);
-            calSubTv.setText(notion ? "Notion 資料庫 · 儲存後直接寫回 Notion"
+            // Until it is saved, an event being moved to Notion still opens in Google.
+            if (!(notion && editingSystem)) {
+                sourceChip.setText(canOpenExternal ? (chipBase + " ↗") : chipBase);
+            }
+            calSubTv.setText(notion ? (editingSystem
+                    ? "儲存後搬到 Notion，並從 Google 日曆移除"
+                    : "Notion 資料庫 · 儲存後直接寫回 Notion")
                     : "忙碌 · 預設瀏覽權限" + (isRecurring ? " · 重複活動" : ""));
         };
 
@@ -1714,14 +1712,23 @@ public final class CalendarDialogs {
                     ? destinations.get(Math.max(0, destSpinner.getSelectedItemPosition())) : null;
 
             if (targetNotion[0]) {
-                String chosenStatus = "";
-                int sp = statusSpinner.getSelectedItemPosition();
-                if (statusRow.getVisibility() == View.VISIBLE && sp > 0 && sp < statusValues.size()) {
-                    chosenStatus = statusValues.get(sp);
+                // A Google event switched to a Notion database: create the page first, and remove the
+                // original only once Notion has confirmed it.
+                final boolean movingToNotion = editingSystem;
+                if (movingToNotion && !CalendarDataRepository.hasWritePermission(activity)) {
+                    callbacks.onRequestWritePermission();
+                    return;
                 }
-                String noteVal = descInput.getText().toString().trim();
-                saveBtn.setEnabled(false);
-                saveBtn.setText("同步中…");
+                int sp = statusSpinner.getSelectedItemPosition();
+                final String chosenStatus = statusRow.getVisibility() == View.VISIBLE
+                        && sp > 0 && sp < statusValues.size() ? statusValues.get(sp) : "";
+                String noteText = descInput.getText().toString().trim();
+                final String movedLocation = movingToNotion ? locInput.getText().toString().trim() : "";
+                if (movingToNotion) noteText = EventShareHelper.toPlainText(noteText);
+                if (!movedLocation.isEmpty()) {
+                    noteText = ("地點：" + movedLocation + "\n" + noteText).trim();
+                }
+                final String noteVal = noteText;
                 NotionManager.MutationCallback mutCb = new NotionManager.MutationCallback() {
                     @Override
                     public void onSuccess() {
@@ -1737,19 +1744,30 @@ public final class CalendarDialogs {
                                 AppPrefs.clearCustomNotionEventColor(activity, existingEvent.notionPageId);
                             }
                         }
+                        boolean originalRemoved = true;
+                        if (movingToNotion) {
+                            originalRemoved = CalendarDataRepository.deleteSystemEvent(
+                                    activity, existingEvent.eventId);
+                            if (originalRemoved) EventAlarmManager.clear(activity, existingEvent);
+                        }
                         CalendarWidgetProvider.updateAll(activity);
                         EventReminderManager.scheduleAsync(activity);
                         dialog.dismiss();
-                        Toast.makeText(activity,
-                                editingNotion ? "✅ 已儲存並同步回 Notion" : "✅ 已新增至 Notion",
-                                Toast.LENGTH_SHORT).show();
+                        if (originalRemoved) {
+                            Toast.makeText(activity, movingToNotion ? "✅ 已搬到 Notion"
+                                            : (editingNotion ? "✅ 已儲存並同步回 Notion" : "✅ 已新增至 Notion"),
+                                    Toast.LENGTH_SHORT).show();
+                        } else {
+                            showError(activity, "原本的 Google 行程還在",
+                                    "已經在 Notion 建立好了，但刪不掉原本的 Google 行程，請手動刪除。");
+                        }
                         callbacks.onEventsMutated();
                     }
 
                     @Override
                     public void onCreatedPage(String pageId) {
                         if (!TextUtils.isEmpty(pageId)) {
-                            if (userTouchedReminders[0]) {
+                            if (userTouchedReminders[0] || movingToNotion) {
                                 AppPrefs.setCustomNotionReminders(activity, pageId, reminders);
                             }
                             EventAlarmManager.set(activity, EventAlarmManager.notionKey(pageId), alarmOn[0], false);
@@ -1767,15 +1785,31 @@ public final class CalendarDialogs {
                         showError(activity, "寫入 Notion 失敗", message);
                     }
                 };
-                if (editingNotion) {
-                    NotionManager.updateNotionEventAsync(activity, existingEvent.sourceKey,
-                            existingEvent.notionPageId, activeNotionSchema[0], title, ad,
-                            startDate[0], endDate[0], finalBegin, finalEnd, chosenStatus, noteVal, mutCb);
-                } else if (chosenDest != null && chosenDest.notionSrc != null) {
-                    NotionManager.createNotionEventAsync(activity, chosenDest.notionSrc.sourceKey,
-                            activeNotionSchema[0], title, ad, startDate[0], endDate[0],
-                            finalBegin, finalEnd, chosenStatus, noteVal, mutCb);
+                final Runnable writeToNotion = () -> {
+                    saveBtn.setEnabled(false);
+                    saveBtn.setText("同步中…");
+                    if (editingNotion) {
+                        NotionManager.updateNotionEventAsync(activity, existingEvent.sourceKey,
+                                existingEvent.notionPageId, activeNotionSchema[0], title, ad,
+                                startDate[0], endDate[0], finalBegin, finalEnd, chosenStatus, noteVal, mutCb);
+                    } else if (chosenDest != null && chosenDest.notionSrc != null) {
+                        NotionManager.createNotionEventAsync(activity, chosenDest.notionSrc.sourceKey,
+                                activeNotionSchema[0], title, ad, startDate[0], endDate[0],
+                                finalBegin, finalEnd, chosenStatus, noteVal, mutCb);
+                    }
+                };
+                if (!movingToNotion) {
+                    writeToNotion.run();
+                    return;
                 }
+                new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
+                        .setTitle("搬到 Notion")
+                        .setMessage("會先在 Notion 建立「" + title + "」，成功後再從 Google 日曆刪除原本的行程。"
+                                + (movedLocation.isEmpty() ? "" : "\n\n地點會寫進 Notion 備註。")
+                                + "\n\n如果這個行程有邀請其他人，他們的行程也會一起取消。")
+                        .setPositiveButton("搬移", (d, w) -> writeToNotion.run())
+                        .setNegativeButton("取消", null)
+                        .show();
                 return;
             }
 

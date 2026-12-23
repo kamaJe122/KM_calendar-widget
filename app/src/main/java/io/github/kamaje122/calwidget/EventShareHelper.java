@@ -19,6 +19,8 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.Base64;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Builds shareable links / plain text for one event. Read-only: never writes to any calendar source. */
 final class EventShareHelper {
@@ -44,6 +46,10 @@ final class EventShareHelper {
 
     private EventShareHelper() {
     }
+
+    private static final Pattern ANCHOR = Pattern.compile(
+            "<a\\s[^>]*?href\\s*=\\s*[\"']([^\"']+)[\"'][^>]*>(.*?)</a>",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
     static String buildPlainText(Snapshot s) {
         StringBuilder sb = new StringBuilder(displayTitle(s));
@@ -160,6 +166,20 @@ final class EventShareHelper {
 
     private static String formatTime(LocalTime t) {
         return String.format(Locale.US, "%02d:%02d", t.getHour(), t.getMinute());
+    }
+
+    /** Plain text for storing elsewhere: like {@link #stripHtml}, but keeps the address behind each link. */
+    static String toPlainText(String raw) {
+        if (raw == null) return "";
+        Matcher m = ANCHOR.matcher(raw);
+        StringBuffer sb = new StringBuffer();
+        while (m.find()) {
+            String url = m.group(1);
+            String label = m.group(2);
+            m.appendReplacement(sb, Matcher.quoteReplacement(
+                    label.trim().isEmpty() || label.contains(url) ? url : label + " " + url));
+        }
+        return stripHtml(m.appendTail(sb).toString());
     }
 
     /** Google stores rich descriptions as HTML; shared text should not contain raw tags. */
