@@ -986,7 +986,9 @@ public final class NotionManager {
                 }
 
                 // 3. Query events for all NotionSources visible on at least one widget
-                QueryBatchResult qRes = queryEventsForSources(appContext, token, ownerUserId, discoveredSources);
+                QueryBatchResult qRes = queryEventsForSources(
+                        appContext, token, ownerUserId, discoveredSources,
+                        oldCache != null ? oldCache.events : Collections.emptyList());
 
                 CachedWorkspace newWs = new CachedWorkspace(
                         workspaceName, discoveredSources, discoveredDbs, qRes.events, qRes.diagnosticNote);
@@ -1155,7 +1157,9 @@ public final class NotionManager {
                 }
 
                 String ownerUserId = prefs(appContext).getString(KEY_OWNER_USER_ID, "");
-                QueryBatchResult qRes = queryEventsForSources(appContext, token, ownerUserId, sources);
+                QueryBatchResult qRes = queryEventsForSources(
+                        appContext, token, ownerUserId, sources,
+                        ws != null ? ws.events : Collections.emptyList());
                 CachedWorkspace updated = new CachedWorkspace(wsName, sources, dbs, qRes.events, qRes.diagnosticNote);
                 saveCache(appContext, updated);
                 prefs(appContext).edit().putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis()).apply();
@@ -1741,7 +1745,8 @@ public final class NotionManager {
                 if (minIntervalMs <= 0L || sinceFilters < 0L || sinceFilters >= VIEW_FILTER_SYNC_INTERVAL_MS) {
                     sources = refreshViewFilters(appContext, token, ws.sources);
                 }
-                QueryBatchResult qRes = queryEventsForSources(appContext, token, ownerUserId, sources);
+                QueryBatchResult qRes = queryEventsForSources(
+                        appContext, token, ownerUserId, sources, ws.events);
                 CachedWorkspace updated = new CachedWorkspace(
                         ws.workspaceName, sources, ws.databases, qRes.events, qRes.diagnosticNote);
                 saveCache(appContext, updated);
@@ -2669,8 +2674,13 @@ public final class NotionManager {
         }
     }
 
+    /**
+     * @param previousEvents events from the last sync. A source that cannot be read this time keeps them,
+     *                       so a dropped connection never looks like an empty calendar.
+     */
     private static QueryBatchResult queryEventsForSources(
-            Context context, String token, String ownerUserId, List<NotionSource> sources) {
+            Context context, String token, String ownerUserId, List<NotionSource> sources,
+            List<NotionCachedEvent> previousEvents) {
         List<NotionCachedEvent> allEvents = new ArrayList<>();
         String lastWarning = "";
         ZoneId zone = ZoneId.systemDefault();
@@ -2701,8 +2711,12 @@ public final class NotionManager {
                         queryMemo.put(memoKey, outcome);
                     }
                 }
-                if (!outcome.errorHint.isEmpty() && lastWarning.isEmpty()) {
-                    lastWarning = outcome.errorHint;
+                if (!outcome.errorHint.isEmpty()) {
+                    if (lastWarning.isEmpty()) lastWarning = outcome.errorHint;
+                    if (!outcome.accessLost) {
+                        keepPreviousEvents(previousEvents, src.sourceKey, allEvents);
+                    }
+                    continue;
                 }
                 Set<String> seenPages = new HashSet<>();
                 for (JSONObject page : outcome.pages) {
@@ -2726,18 +2740,40 @@ public final class NotionManager {
                 if (lastWarning.isEmpty() && e.getMessage() != null) {
                     lastWarning = e.getMessage();
                 }
+                keepPreviousEvents(previousEvents, src.sourceKey, allEvents);
             }
         }
         return new QueryBatchResult(allEvents, lastWarning);
     }
 
+    /** Replaces whatever was collected for this source with its events from the last sync. */
+    private static void keepPreviousEvents(
+            List<NotionCachedEvent> previousEvents, String sourceKey, List<NotionCachedEvent> out) {
+        out.removeIf(e -> e.sourceKey.equals(sourceKey));
+        for (NotionCachedEvent e : previousEvents) {
+            if (e.sourceKey.equals(sourceKey)) out.add(e);
+        }
+    }
+
     private static final class SingleQueryOutcome {
         final List<JSONObject> pages;
         final String errorHint;
+        /** Notion says this database is no longer available to the Integration, unlike a passing failure. */
+        final boolean accessLost;
 
         SingleQueryOutcome(List<JSONObject> pages, String errorHint) {
+            this(pages, errorHint, false);
+        }
+
+        SingleQueryOutcome(List<JSONObject> pages, String errorHint, boolean accessLost) {
             this.pages = pages;
             this.errorHint = errorHint;
+            this.accessLost = accessLost;
+        }
+
+        static SingleQueryOutcome failure(String errorHint, int httpCode) {
+            return new SingleQueryOutcome(Collections.emptyList(), errorHint,
+                    httpCode == 401 || httpCode == 403 || httpCode == 404);
         }
     }
 
@@ -2763,8 +2799,8 @@ public final class NotionManager {
                     return new SingleQueryOutcome(t1a.pages, "");
                 }
                 if (t1a.httpCode == 403) {
-                    return new SingleQueryOutcome(Collections.emptyList(),
-                            "權限不足 (HTTP 403)：請確認 Notion Integration 已勾選「Read content（讀取內容）」！");
+                    return SingleQueryOutcome.failure(
+                            "權限不足 (HTTP 403)：請確認 Notion Integration 已勾選「Read content（讀取內容）」！", 403);
                 }
 
                 // Tier 1b: View Filter alone (avoids exceeding Notion's 2-level compound filter depth
@@ -2784,6 +2820,10 @@ public final class NotionManager {
                             return new SingleQueryOutcome(Collections.emptyList(), "");
                         }
                         List<JSONObject> pool = fetchDateWindowOrRecentPages(token, src, dateBounds);
+                        if (pool == null) {
+                            return SingleQueryOutcome.failure(
+                                    "檢視篩選查詢失敗 (" + src.shortLabel + ")：" + t1b.errMsg, t1b.httpCode);
+                        }
                         List<JSONObject> filtered = new ArrayList<>();
                         for (JSONObject p : pool) {
                             String pid = normalizeUuid(optCleanString(p, "id"));
@@ -2795,8 +2835,8 @@ public final class NotionManager {
                     }
                 }
 
-                return new SingleQueryOutcome(Collections.emptyList(),
-                        "檢視篩選查詢失敗 (" + src.shortLabel + ")：" + t1b.errMsg);
+                return SingleQueryOutcome.failure(
+                        "檢視篩選查詢失敗 (" + src.shortLabel + ")：" + t1b.errMsg, t1b.httpCode);
             }
         }
 
@@ -2808,8 +2848,8 @@ public final class NotionManager {
                 return new SingleQueryOutcome(t2.pages, "");
             }
             if (t2.httpCode == 403) {
-                return new SingleQueryOutcome(Collections.emptyList(),
-                        "權限不足 (HTTP 403)：請確認 Notion Integration 已勾選「Read content（讀取內容）」！");
+                return SingleQueryOutcome.failure(
+                        "權限不足 (HTTP 403)：請確認 Notion Integration 已勾選「Read content（讀取內容）」！", 403);
             }
         }
 
@@ -2825,14 +2865,15 @@ public final class NotionManager {
             if (t4.ok) {
                 return new SingleQueryOutcome(t4.pages, "");
             }
-            return new SingleQueryOutcome(Collections.emptyList(),
-                    "查詢「" + src.shortLabel + "」失敗 (HTTP " + t4.httpCode + ")：" + t4.errMsg);
+            return SingleQueryOutcome.failure(
+                    "查詢「" + src.shortLabel + "」失敗 (HTTP " + t4.httpCode + ")：" + t4.errMsg, t3.httpCode);
         }
 
-        return new SingleQueryOutcome(Collections.emptyList(),
-                "查詢「" + src.shortLabel + "」失敗 (HTTP " + t3.httpCode + ")：" + t3.errMsg);
+        return SingleQueryOutcome.failure(
+                "查詢「" + src.shortLabel + "」失敗 (HTTP " + t3.httpCode + ")：" + t3.errMsg, t3.httpCode);
     }
 
+    /** Returns null when the pages cannot be read. */
     private static List<JSONObject> fetchDateWindowOrRecentPages(
             String token, NotionSource src, JSONArray dateBounds) throws Exception {
         if (dateBounds != null) {
@@ -2841,7 +2882,7 @@ public final class NotionManager {
             if (t2.ok) return t2.pages;
         }
         QueryAttempt t3 = executeDataSourceQuery(token, src.dataSourceId, null, null);
-        return t3.ok ? t3.pages : Collections.emptyList();
+        return t3.ok ? t3.pages : null;
     }
 
     /** Executes Notion's native View Query (`POST /views/{viewId}/queries`) and returns matched page UUIDs. */
@@ -2852,6 +2893,7 @@ public final class NotionManager {
                     token, "POST", "/views/" + viewId + "/queries", body.toString(), BETA_STATUS_GROUP);
             if (res.code != 200) return null;
             JSONObject json = new JSONObject(res.body);
+            if (json.optJSONArray("results") == null) return null;
             Set<String> ids = new HashSet<>();
             collectPageIdsFromResults(json.optJSONArray("results"), ids);
 
@@ -2864,7 +2906,7 @@ public final class NotionManager {
                         token, "GET",
                         "/views/" + viewId + "/queries/" + qId + "?page_size=100&start_cursor=" + nextCursor,
                         null, BETA_STATUS_GROUP);
-                if (pageRes.code != 200) break;
+                if (pageRes.code != 200) return null;
                 JSONObject pJson = new JSONObject(pageRes.body);
                 collectPageIdsFromResults(pJson.optJSONArray("results"), ids);
                 hasMore = pJson.optBoolean("has_more", false);
@@ -3876,24 +3918,30 @@ public final class NotionManager {
 
         // 4. Optional Rich-Text Note property
         if (!TextUtils.isEmpty(schema.notePropName) && noteText != null) {
-            JSONArray rt = new JSONArray();
-            if (!noteText.trim().isEmpty()) {
-                rt.put(new JSONObject()
-                        .put("type", "text")
-                        .put("text", new JSONObject().put("content", noteText.trim())));
-            }
-            props.put(schema.notePropName, new JSONObject().put("rich_text", rt));
+            props.put(schema.notePropName, new JSONObject().put("rich_text", buildRichTextJson(noteText.trim())));
         }
 
         return props;
     }
 
+    /** Notion accepts at most 2000 characters per text object, so longer text is split. */
+    private static JSONArray buildRichTextJson(String text) throws Exception {
+        JSONArray rt = new JSONArray();
+        for (int from = 0; from < text.length(); ) {
+            int to = Math.min(text.length(), from + 2000);
+            if (to < text.length() && Character.isHighSurrogate(text.charAt(to - 1))) to--;
+            rt.put(new JSONObject()
+                    .put("type", "text")
+                    .put("text", new JSONObject().put("content", text.substring(from, to))));
+            from = to;
+        }
+        return rt;
+    }
+
     private static JSONArray buildParagraphBlocksJson(String text) throws Exception {
         JSONArray children = new JSONArray();
         for (String line : text.split("\n")) {
-            JSONArray rt = new JSONArray().put(new JSONObject()
-                    .put("type", "text")
-                    .put("text", new JSONObject().put("content", line)));
+            JSONArray rt = buildRichTextJson(line);
             children.put(new JSONObject()
                     .put("object", "block")
                     .put("type", "paragraph")
