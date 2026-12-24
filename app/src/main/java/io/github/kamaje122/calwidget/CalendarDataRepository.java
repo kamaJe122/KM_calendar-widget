@@ -469,7 +469,8 @@ public final class CalendarDataRepository {
                     CalendarContract.Events.LAST_DATE,
                     CalendarContract.Events.RRULE,
                     CalendarContract.Events.RDATE,
-                    CalendarContract.Events.STATUS
+                    CalendarContract.Events.STATUS,
+                    CalendarContract.Events.DURATION
             };
 
             Map<Long, Long> candidateDtStart = new HashMap<>();
@@ -498,7 +499,7 @@ public final class CalendarDataRepository {
                             continue;
                         }
                         candidateDtStart.put(id, dtStart);
-                        candidateRules.put(id, new String[]{rrule, rdate});
+                        candidateRules.put(id, new String[]{rrule, rdate, nonNull(ec.getString(6))});
                     }
                 }
             }
@@ -543,6 +544,7 @@ public final class CalendarDataRepository {
                 if (!healthySeriesIds.contains(id)) {
                     String[] rules = candidateRules.get(id);
                     ContentValues fix = new ContentValues();
+                    if (!rules[2].isEmpty()) clearStaleDtEnd(fix);
                     fix.put(CalendarContract.Events.DTSTART, e.getValue());
                     fix.put(CalendarContract.Events.RRULE, rules[0]);
                     if (!rules[1].isEmpty()) {
@@ -879,7 +881,6 @@ public final class CalendarDataRepository {
                 ensureSeriesHasDuration(cr, series);
                 ContentValues ex = new ContentValues();
                 ex.put(CalendarContract.Events.ORIGINAL_INSTANCE_TIME, origInstance);
-                ex.put(CalendarContract.Events.ORIGINAL_ALL_DAY, origAllDay ? 1 : 0);
                 ex.put(CalendarContract.Events.STATUS, CalendarContract.Events.STATUS_CONFIRMED);
                 ex.put(CalendarContract.Events.TITLE, title);
                 ex.put(CalendarContract.Events.EVENT_LOCATION, location == null ? "" : location);
@@ -890,6 +891,9 @@ public final class CalendarDataRepository {
                 // CalendarProvider2.handleInsertException computes DTEND from DURATION before stripping DURATION!
                 ex.put(CalendarContract.Events.DURATION,
                         computeDurationString(allDay, startDate, endDate, beginMillis, endMillis));
+                // The provider fills DTEND and ORIGINAL_ALL_DAY itself, and rejects the whole insert
+                // ("Exceptions can't overwrite dtend") when the caller sends either of them.
+                ex.remove(CalendarContract.Events.DTEND);
                 Uri exUri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_EXCEPTION_URI, series.eventId);
                 Uri res = cr.insert(exUri, ex);
                 resultId = parseId(res);
@@ -904,10 +908,26 @@ public final class CalendarDataRepository {
                 }
             } else {
                 // EDIT_SCOPE_ALL (or "this & following" on the very first occurrence == whole series)
-                boolean ok = updateWholeSeries(context, series, origInstance, origAllDay,
+                // An occurrence that was moved on its own must not drag the series to its own time
+                // when only its text changed.
+                boolean keepSeriesTime = meta.isException() && allDay == meta.allDay
+                        && (allDay
+                        ? startDate.toEpochDay() * 86_400_000L == meta.dtStart
+                        && (endDate.toEpochDay() + 1L) * 86_400_000L == meta.dtEnd
+                        : beginMillis == meta.dtStart && endMillis == meta.dtEnd);
+                boolean ok = keepSeriesTime
+                        ? updateSeriesText(context, series, title, location, description, colorSelection)
+                        : updateWholeSeries(context, series, origInstance, origAllDay,
                         title, location, description, allDay, startDate, endDate, beginMillis, endMillis,
                         colorSelection);
                 if (ok && meta.isException()) {
+                    if (!keepSeriesTime) {
+                        // The series now has an occurrence at this very time; keep the row linked to
+                        // that one, or both would show up.
+                        meta.originalAllDay = allDay;
+                        meta.originalInstanceTime = allDay
+                                ? startDate.toEpochDay() * 86_400_000L : beginMillis;
+                    }
                     plainUpdate(context, meta, -1L, title, location, description,
                             allDay, startDate, endDate, beginMillis, endMillis, colorSelection);
                 }
@@ -987,10 +1007,25 @@ public final class CalendarDataRepository {
             }
             if (meta.originalInstanceTime > 0L) {
                 cv.put(CalendarContract.Events.ORIGINAL_INSTANCE_TIME, meta.originalInstanceTime);
+                cv.put(CalendarContract.Events.ORIGINAL_ALL_DAY, meta.originalAllDay ? 1 : 0);
             }
         }
         Uri uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, meta.eventId);
         return context.getContentResolver().update(uri, cv, null, null) > 0;
+    }
+
+    /** "所有活動" when only the text or colour changed: the series keeps its own dates and times. */
+    private static boolean updateSeriesText(
+            Context context, SystemEventMeta series, String title, String location, String description,
+            EventColorSelection colorSelection) {
+        ContentValues cv = new ContentValues();
+        cv.put(CalendarContract.Events.TITLE, title);
+        cv.put(CalendarContract.Events.EVENT_LOCATION, location == null ? "" : location);
+        cv.put(CalendarContract.Events.DESCRIPTION, description == null ? "" : description);
+        applyEventColorValues(cv, colorSelection, false);
+        return context.getContentResolver().update(
+                ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, series.eventId),
+                cv, null, null) > 0;
     }
 
     /** "所有活動": shift the series' DTSTART by the same day offset / new time-of-day as the tapped instance. */
@@ -1049,7 +1084,8 @@ public final class CalendarDataRepository {
                 total = Integer.parseInt(parts.get("COUNT"));
             } catch (NumberFormatException ignored) {
             }
-            int before = countInstancesBefore(context, series.eventId, series.dtStart, origInstance);
+            int before = countInstancesBefore(context, series.eventId, series.dtStart, origInstance)
+                    + detachedExceptionIds(cr, series, " < ?", origInstance).size();
             newParts.put("COUNT", String.valueOf(Math.max(1, total - before)));
         }
         String newRule = joinRRule(newParts);
@@ -1074,6 +1110,8 @@ public final class CalendarDataRepository {
         oldParts.remove("COUNT");
         oldParts.put("UNTIL", formatUntil(origInstance, origAllDay || series.allDay, zone));
         ContentValues ov = new ContentValues();
+        ensureSeriesHasDuration(cr, series);
+        clearStaleDtEnd(ov);
         ov.put(CalendarContract.Events.DTSTART, series.dtStart);
         ov.put(CalendarContract.Events.RRULE, joinRRule(oldParts));
         if (!TextUtils.isEmpty(series.rdate)) {
@@ -1243,7 +1281,7 @@ public final class CalendarDataRepository {
                         ensureSeriesHasDuration(cr, series);
                         ContentValues ex = new ContentValues();
                         ex.put(CalendarContract.Events.ORIGINAL_INSTANCE_TIME, origInstance);
-                        ex.put(CalendarContract.Events.ORIGINAL_ALL_DAY, origAllDay ? 1 : 0);
+                        // No ORIGINAL_ALL_DAY here: the provider sets it and rejects callers that do.
                         ex.put(CalendarContract.Events.STATUS, CalendarContract.Events.STATUS_CANCELED);
                         Uri res = cr.insert(ContentUris.withAppendedId(
                                 CalendarContract.Events.CONTENT_EXCEPTION_URI, meta.eventId), ex);
@@ -1263,6 +1301,8 @@ public final class CalendarDataRepository {
                 parts.remove("COUNT");
                 parts.put("UNTIL", formatUntil(origInstance, origAllDay || series.allDay, ZoneId.systemDefault()));
                 ContentValues ov = new ContentValues();
+                ensureSeriesHasDuration(cr, series);
+                clearStaleDtEnd(ov);
                 ov.put(CalendarContract.Events.DTSTART, series.dtStart);
                 ov.put(CalendarContract.Events.RRULE, joinRRule(parts));
                 if (!TextUtils.isEmpty(series.rdate)) {
@@ -1346,6 +1386,20 @@ public final class CalendarDataRepository {
     private static void deleteDetachedExceptionsAtOrAfter(
             ContentResolver cr, SystemEventMeta series, long minInstanceMs) {
         if (series == null) return;
+        List<Long> ids = minInstanceMs > Long.MIN_VALUE
+                ? detachedExceptionIds(cr, series, " >= ?", minInstanceMs)
+                : detachedExceptionIds(cr, series, null, 0L);
+        for (Long id : ids) {
+            try {
+                cr.delete(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id), null, null);
+            } catch (RuntimeException ignored) {
+            }
+        }
+    }
+
+    /** Rows changed or cancelled on their own, optionally only those whose original time matches `timeTest`. */
+    private static List<Long> detachedExceptionIds(
+            ContentResolver cr, SystemEventMeta series, String timeTest, long instanceMs) {
         StringBuilder sel = new StringBuilder();
         List<String> args = new ArrayList<>();
         if (!TextUtils.isEmpty(series.syncId)) {
@@ -1358,9 +1412,9 @@ public final class CalendarDataRepository {
             args.add(String.valueOf(series.eventId));
         }
         sel.append(" AND ").append(CalendarContract.Events.DELETED).append(" = 0");
-        if (minInstanceMs > Long.MIN_VALUE) {
-            sel.append(" AND ").append(CalendarContract.Events.ORIGINAL_INSTANCE_TIME).append(" >= ?");
-            args.add(String.valueOf(minInstanceMs));
+        if (timeTest != null) {
+            sel.append(" AND ").append(CalendarContract.Events.ORIGINAL_INSTANCE_TIME).append(timeTest);
+            args.add(String.valueOf(instanceMs));
         }
         List<Long> ids = new ArrayList<>();
         try (Cursor c = cr.query(CalendarContract.Events.CONTENT_URI,
@@ -1373,12 +1427,16 @@ public final class CalendarDataRepository {
             }
         } catch (RuntimeException ignored) {
         }
-        for (Long id : ids) {
-            try {
-                cr.delete(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id), null, null);
-            } catch (RuntimeException ignored) {
-            }
-        }
+        return ids;
+    }
+
+    /**
+     * Android rewrites DTEND of every recurring event to 0 when its time zone data is updated. A later
+     * change of the rule then computes LAST_DATE = 0, and the whole series disappears from Instances.
+     * A series is timed by DURATION, so its DTEND must always be empty.
+     */
+    private static void clearStaleDtEnd(ContentValues cv) {
+        cv.putNull(CalendarContract.Events.DTEND);
     }
 
     /**
@@ -1437,6 +1495,7 @@ public final class CalendarDataRepository {
                 .format(Instant.ofEpochMilli(origInstance));
         String updated = TextUtils.isEmpty(series.exdate) ? stamp : (series.exdate + "," + stamp);
         ContentValues cv = new ContentValues();
+        clearStaleDtEnd(cv);
         cv.put(CalendarContract.Events.DTSTART, series.dtStart);
         if (!TextUtils.isEmpty(series.rrule)) {
             cv.put(CalendarContract.Events.RRULE, series.rrule);

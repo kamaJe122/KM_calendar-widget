@@ -2088,7 +2088,7 @@ public final class CalendarDialogs {
                     Toast.makeText(activity, "✅ 已儲存並同步回 Google 日曆", Toast.LENGTH_SHORT).show();
                     callbacks.onEventsMutated();
                 } else {
-                    Toast.makeText(activity, "更新失敗，此活動可能屬於唯讀日曆", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(activity, "更新失敗，行程沒有被修改", Toast.LENGTH_SHORT).show();
                 }
             };
 
