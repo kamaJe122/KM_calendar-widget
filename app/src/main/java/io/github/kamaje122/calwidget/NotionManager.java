@@ -342,6 +342,8 @@ public final class NotionManager {
         public final boolean hasExplicitEnd;
         /** Text of the note column; null when it has not been read yet or the database has none. */
         String note;
+        /** The address column; null when it has not been read yet or the database has none. */
+        NotionAddress address;
 
         NotionCachedEvent(String sourceKey, String pageId, String title, String statusLabel,
                           String notionUrl, boolean allDay, long startEpochDay, long endEpochDay,
@@ -1954,6 +1956,7 @@ public final class NotionManager {
             ev.calendarName = src.fullTitleWithIcon();
             ev.statusLabel = nev.statusLabel == null ? "" : nev.statusLabel;
             ev.statusStage = stageOf(stages, src, ev.statusLabel);
+            ev.location = nev.address == null ? "" : MapLinks.label(nev.address.text);
             ev.begin = nev.allDay ? dayStartMillis : nev.beginMillis;
             ev.end = nev.allDay ? dayEndMillis : nev.endMillis;
             int baseColor = sourceColors.getOrDefault(nev.sourceKey, NOTION_PALETTE[0]);
@@ -1970,6 +1973,9 @@ public final class NotionManager {
                         .append(CalendarWidgetProvider.hm(nev.endMillis, zone));
             } else {
                 sub.append(CalendarWidgetProvider.hm(nev.beginMillis, zone));
+            }
+            if (!ev.location.isEmpty()) {
+                sub.append(" · ").append(ev.location.replaceAll("\\s+", " "));
             }
             if (!TextUtils.isEmpty(src.shortLabel)) {
                 sub.append(" · ").append(src.shortLabel);
@@ -2033,6 +2039,7 @@ public final class NotionManager {
             ce.accountName = accountLabel;
             ce.statusLabel = nev.statusLabel == null ? "" : nev.statusLabel;
             ce.statusStage = stageOf(stages, src, ce.statusLabel);
+            ce.location = nev.address == null ? "" : MapLinks.label(nev.address.text);
             ce.notionUrl = nev.notionUrl == null ? "" : nev.notionUrl;
             int baseColor = sourceColors.getOrDefault(nev.sourceKey, NOTION_PALETTE[0]);
             ce.color = AppTheme.normalizePillColor(
@@ -2189,6 +2196,7 @@ public final class NotionManager {
                             e.optBoolean("hasExplicitEnd", false)
                     );
                     cached.note = e.has("note") ? e.optString("note") : null;
+                    cached.address = NotionAddress.fromCache(e.optJSONObject("address"));
                     events.add(cached);
                 }
             }
@@ -2286,6 +2294,7 @@ public final class NotionManager {
                 o.put("endMillis", e.endMillis);
                 o.put("hasExplicitEnd", e.hasExplicitEnd);
                 if (e.note != null) o.put("note", e.note);
+                if (e.address != null) o.put("address", e.address.toCache());
                 eArr.put(o);
             }
             root.put("events", eArr);
@@ -3247,6 +3256,7 @@ public final class NotionManager {
         String noteProp = findNoteProp(props);
         String noteText = noteProp.isEmpty() ? null
                 : extractPlainText(props.optJSONObject(noteProp).optJSONArray("rich_text")).trim();
+        NotionAddress address = NotionAddress.find(props);
 
         String url = optCleanString(page, "url");
         boolean isAllDay = !startStr.contains("T") && startStr.length() >= 10;
@@ -3262,6 +3272,7 @@ public final class NotionManager {
                         src.sourceKey, page.optString("id"), titleText, statusText, url,
                         true, startDay.toEpochDay(), endDay.toEpochDay(), 0L, 0L, false);
                 ev.note = noteText;
+                ev.address = address;
                 return ev;
             } else {
                 long beginMillis = parseIsoToMillis(startStr, zone);
@@ -3287,6 +3298,7 @@ public final class NotionManager {
                         false, startDay.toEpochDay(), Math.max(startDay.toEpochDay(), endDay.toEpochDay()),
                         beginMillis, endMillis, hasExplicitEnd);
                 ev.note = noteText;
+                ev.address = address;
                 return ev;
             }
         } catch (Exception e) {
@@ -3545,6 +3557,8 @@ public final class NotionManager {
         public final String liveNoteText;
         /** False when the page itself could not be read, so the live* values are unknown, not empty. */
         public final boolean pageLoaded;
+        /** The address column, with this page's text when the page was read; null when there is none. */
+        NotionAddress address;
         /** Status option name -> {@link StatusStage} constant. */
         Map<String, Integer> statusStages = Collections.emptyMap();
 
@@ -3838,7 +3852,122 @@ public final class NotionManager {
     }
 
     private static final String[] NOTE_PROP_KEYWORDS = {
-            "備註", "說明", "描述", "內容", "note", "desc", "地點", "location"};
+            "備註", "說明", "描述", "內容", "note", "desc"};
+
+    private static final String[] ADDRESS_PROP_KEYWORDS = {"地址", "地點", "位置", "address", "location"};
+
+    /** The column that says where an event is: text, a web address, a single choice or Notion's own place type. */
+    static final class NotionAddress {
+        final String prop;
+        final String type;
+        final String text;
+        /** What to look up in Google Maps when it is more exact than the text, otherwise "". */
+        final String map;
+
+        private NotionAddress(String prop, String type, String text, String map) {
+            this.prop = prop;
+            this.type = type;
+            this.text = text;
+            this.map = map;
+        }
+
+        /** Notion needs coordinates for a place, and a choice may only be one of its options. */
+        boolean isWritable() {
+            return "rich_text".equals(type) || "url".equals(type);
+        }
+
+        NotionAddress withText(String newText) {
+            return new NotionAddress(prop, type, newText.trim(), "");
+        }
+
+        private JSONObject toProperty() throws Exception {
+            return "url".equals(type)
+                    ? new JSONObject().put("url", text.isEmpty() ? JSONObject.NULL : text)
+                    : new JSONObject().put("rich_text", buildRichTextJson(text));
+        }
+
+        private JSONObject toCache() throws Exception {
+            return new JSONObject().put("prop", prop).put("type", type).put("text", text).put("map", map);
+        }
+
+        private static NotionAddress fromCache(JSONObject o) {
+            return o == null ? null : new NotionAddress(
+                    o.optString("prop"), o.optString("type"), o.optString("text"), o.optString("map"));
+        }
+
+        /**
+         * Reads page properties or a database schema (whose columns have no text). With several address
+         * columns, one that is filled in comes first, then one that can be edited here.
+         */
+        private static NotionAddress find(JSONObject props) {
+            if (props == null) return null;
+            Map<String, NotionAddress> found = new LinkedHashMap<>();
+            for (String keyword : ADDRESS_PROP_KEYWORDS) {
+                for (Iterator<String> it = props.keys(); it.hasNext(); ) {
+                    String k = it.next();
+                    if (k.toLowerCase(Locale.ROOT).contains(keyword) && !isNoteName(k)) {
+                        NotionAddress a = read(k, props.optJSONObject(k));
+                        if (a != null) found.putIfAbsent(k, a);
+                    }
+                }
+            }
+            for (Iterator<String> it = props.keys(); it.hasNext(); ) {
+                String k = it.next();
+                JSONObject p = props.optJSONObject(k);
+                if (p != null && "place".equals(p.optString("type"))) found.putIfAbsent(k, read(k, p));
+            }
+            NotionAddress best = null;
+            for (NotionAddress a : found.values()) {
+                if (!a.text.isEmpty()) return a;
+                if (best == null || a.isWritable() && !best.isWritable()) best = a;
+            }
+            return best;
+        }
+
+        private static boolean isNoteName(String name) {
+            for (String keyword : NOTE_PROP_KEYWORDS) {
+                if (name.toLowerCase(Locale.ROOT).contains(keyword)) return true;
+            }
+            return false;
+        }
+
+        private static NotionAddress read(String name, JSONObject p) {
+            String type = p == null ? "" : p.optString("type");
+            switch (type) {
+                case "rich_text": {
+                    JSONArray parts = p.optJSONArray("rich_text");
+                    String link = "";
+                    for (int i = 0; parts != null && i < parts.length() && link.isEmpty(); i++) {
+                        link = optCleanString(parts.optJSONObject(i), "href");
+                    }
+                    return new NotionAddress(name, type, extractPlainText(parts).trim(),
+                            link.startsWith("http") ? link : "");
+                }
+                case "url":
+                    return new NotionAddress(name, type,
+                            p.opt("url") instanceof String ? p.optString("url").trim() : "", "");
+                case "select": {
+                    JSONObject option = p.optJSONObject("select");
+                    return new NotionAddress(name, type,
+                            option == null ? "" : optCleanString(option, "name"), "");
+                }
+                case "place": {
+                    JSONObject place = p.optJSONObject("place");
+                    if (place == null) return new NotionAddress(name, type, "", "");
+                    String title = optCleanString(place, "name");
+                    String street = optCleanString(place, "address");
+                    String text = street.contains(title) ? street
+                            : street.isEmpty() ? title : title + "\n" + street;
+                    String point = place.has("lat") && place.has("lon")
+                            ? place.optDouble("lat") + "," + place.optDouble("lon") : "";
+                    return new NotionAddress(name, type, text.isEmpty() ? point : text,
+                            point.isEmpty() || title.isEmpty() ? point : point + "(" + title + ")");
+                }
+                default:
+                    return null;
+            }
+        }
+    }
 
     /** Name of the text column that holds an event's note, or "" when the database has none. */
     private static String findNoteProp(JSONObject props) {
@@ -3855,6 +3984,17 @@ public final class NotionManager {
             }
         }
         return "";
+    }
+
+    /** The address saved by the last sync, or null when it is not known. */
+    static NotionAddress cachedAddress(Context context, String pageId) {
+        CachedWorkspace ws = loadCache(context);
+        String target = pageId == null ? "" : normalizeUuid(pageId);
+        if (ws == null || target.isEmpty()) return null;
+        for (NotionCachedEvent ev : ws.events) {
+            if (ev.address != null && normalizeUuid(ev.pageId).equals(target)) return ev.address;
+        }
+        return null;
     }
 
     /** The note saved by the last sync, or null when it is not known. */
@@ -3954,6 +4094,7 @@ public final class NotionManager {
         String liveTitle = "";
         String liveStatus = "";
         String liveNote = "";
+        NotionAddress address = NotionAddress.find(propsSchema);
         boolean pageLoaded = false;
 
         if (!TextUtils.isEmpty(optionalPageId)) {
@@ -3964,6 +4105,7 @@ public final class NotionManager {
                 JSONObject pageProps = pageJson.optJSONObject("properties");
                 if (pageProps != null) {
                     pageLoaded = true;
+                    address = NotionAddress.find(pageProps);
                     Iterator<String> pk = pageProps.keys();
                     while (pk.hasNext()) {
                         String k = pk.next();
@@ -4002,6 +4144,7 @@ public final class NotionManager {
                 pageLoaded
         );
         schema.statusStages = StatusStage.parse(propsSchema);
+        schema.address = address;
         return schema;
     }
 
@@ -4017,6 +4160,7 @@ public final class NotionManager {
             ZonedDateTime endZdt,
             String statusOption,
             String noteText,
+            String location,
             MutationCallback callback) {
 
         final Context appContext = context.getApplicationContext();
@@ -4037,8 +4181,14 @@ public final class NotionManager {
                         ? schemaOrNull
                         : resolveSchemaBlocking(token, src, null);
 
+                // A database without an address column still keeps the location, in the note.
+                final boolean hasLocation = !TextUtils.isEmpty(location);
+                final boolean ownColumn = schema.address != null && schema.address.isWritable();
+                final String note = hasLocation && !ownColumn
+                        ? ("地點：" + location + "\n" + noteText).trim() : noteText;
                 JSONObject props = buildMutationPropertiesJson(
-                        schema, title, allDay, startDate, endDate, beginZdt, endZdt, statusOption, noteText);
+                        schema, title, allDay, startDate, endDate, beginZdt, endZdt, statusOption, note,
+                        hasLocation && ownColumn ? schema.address.withText(location) : null);
 
                 JSONObject body = new JSONObject();
                 body.put("parent", new JSONObject()
@@ -4047,8 +4197,8 @@ public final class NotionManager {
                 body.put("properties", props);
 
                 // If database has no dedicated note column and user wrote notes, attach as page body blocks
-                if (TextUtils.isEmpty(schema.notePropName) && !TextUtils.isEmpty(noteText)) {
-                    body.put("children", buildParagraphBlocksJson(noteText));
+                if (TextUtils.isEmpty(schema.notePropName) && !TextUtils.isEmpty(note)) {
+                    body.put("children", buildParagraphBlocksJson(note));
                 }
 
                 HttpResult res = requestNotion(token, "POST", "/pages", body.toString(), null);
@@ -4079,7 +4229,7 @@ public final class NotionManager {
         });
     }
 
-    /** Changes only what is given: a null title, start date or note, or an empty status, is left as it is. */
+    /** Changes only what is given: a null title, start date, note or address, or an empty status, stays as it is. */
     public static void updateNotionEventAsync(
             Context context,
             String sourceKey,
@@ -4093,6 +4243,7 @@ public final class NotionManager {
             ZonedDateTime endZdt,
             String statusOption,
             String noteText,
+            NotionAddress address,
             MutationCallback callback) {
 
         final Context appContext = context.getApplicationContext();
@@ -4118,7 +4269,8 @@ public final class NotionManager {
                         : resolveSchemaBlocking(token, src, null);
 
                 JSONObject props = buildMutationPropertiesJson(
-                        schema, title, allDay, startDate, endDate, beginZdt, endZdt, statusOption, noteText);
+                        schema, title, allDay, startDate, endDate, beginZdt, endZdt, statusOption, noteText,
+                        address);
                 if (props.length() == 0) {
                     postMutErr(callback, "這個 Notion 資料庫沒有可以寫入的對應欄位（例如備註），沒有東西存進去。");
                     return;
@@ -4184,7 +4336,8 @@ public final class NotionManager {
             ZonedDateTime beginZdt,
             ZonedDateTime endZdt,
             String statusOption,
-            String noteText) throws Exception {
+            String noteText,
+            NotionAddress address) throws Exception {
 
         JSONObject props = new JSONObject();
 
@@ -4238,6 +4391,11 @@ public final class NotionManager {
         // 4. Optional Rich-Text Note property
         if (!TextUtils.isEmpty(schema.notePropName) && noteText != null) {
             props.put(schema.notePropName, new JSONObject().put("rich_text", buildRichTextJson(noteText.trim())));
+        }
+
+        // 5. Optional address property
+        if (address != null) {
+            props.put(address.prop, address.toProperty());
         }
 
         return props;

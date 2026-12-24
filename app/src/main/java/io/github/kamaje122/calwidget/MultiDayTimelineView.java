@@ -1400,6 +1400,9 @@ public final class MultiDayTimelineView extends View {
                         body = b.event.title + "\n" + b.event.formatTimeRange(zoneForDraw);
                         if (!TextUtils.isEmpty(b.event.location) && boxH > dp(46f)) {
                             body = body + "\n📍 " + b.event.location.trim();
+                            if (b.event.isNotion() && !TextUtils.isEmpty(b.event.statusLabel) && boxH > dp(62f)) {
+                                body = body + "\n" + b.event.statusLabel;
+                            }
                         } else if (b.event.isNotion() && !TextUtils.isEmpty(b.event.statusLabel) && boxH > dp(46f)) {
                             body = body + "\n" + b.event.statusLabel;
                         }

@@ -104,7 +104,8 @@ public final class CalendarEvent {
         if (!TextUtils.isEmpty(location)) {
             if (sb.length() > 0) sb.append(" 於");
             sb.append(location.trim());
-        } else if (isNotion() && !TextUtils.isEmpty(statusLabel)) {
+        }
+        if (isNotion() && !TextUtils.isEmpty(statusLabel)) {
             if (sb.length() > 0) sb.append(" · ");
             sb.append(statusLabel);
         }

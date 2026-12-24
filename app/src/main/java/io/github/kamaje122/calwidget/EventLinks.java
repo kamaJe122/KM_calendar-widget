@@ -68,6 +68,10 @@ final class EventLinks {
                 ? toOpenableUrl(text.subSequence(m.start(), trimmedEnd(text, m.start(), m.end())).toString()) : "";
     }
 
+    static String withoutUrls(String text) {
+        return URL.matcher(text).replaceAll("").replaceAll("\\s+", " ").trim();
+    }
+
     static void open(Activity activity, String url) {
         // Normalised so "HTTPS://…" typed by hand still matches the browser.
         try {

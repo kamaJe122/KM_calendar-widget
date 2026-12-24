@@ -11,6 +11,8 @@ import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.MotionEvent;
 import android.view.Window;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import java.util.Collections;
@@ -888,27 +890,107 @@ public final class CalendarDialogs {
         mapBtn.setPadding(dp(activity, 12), 0, dp(activity, 12), 0);
         locContent.addView(locInput, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         locContent.addView(mapBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 30)));
-        EventLinks.attach(activity, locInput, palette.selectedStroke);
-        Runnable refreshMapBtn = () -> {
-            mapBtn.setText(EventLinks.firstUrl(locInput.getText()).isEmpty() ? "地圖" : "開啟連結");
-            mapBtn.setVisibility(locInput.getText().toString().trim().isEmpty() ? View.GONE : View.VISIBLE);
-        };
-        locInput.addTextChangedListener(new SimpleWatcher(refreshMapBtn));
-        refreshMapBtn.run();
-        mapBtn.setOnClickListener(v -> {
-            String url = EventLinks.firstUrl(locInput.getText());
-            if (!url.isEmpty()) {
-                EventLinks.open(activity, url);
-                return;
-            }
-            try {
-                Uri geo = Uri.parse("geo:0,0?q=" + Uri.encode(locInput.getText().toString().trim()));
-                activity.startActivity(new Intent(Intent.ACTION_VIEW, geo));
-            } catch (ActivityNotFoundException ignored) {
-            }
-        });
-        LinearLayout locRow = makeSheetRow(activity, palette, LineIconView.PIN, locContent);
+        LinearLayout locCol = new LinearLayout(activity);
+        locCol.setOrientation(LinearLayout.VERTICAL);
+        TextView locLabel = new TextView(activity);
+        locLabel.setTextSize(12.5f);
+        locLabel.setTextColor(palette.textSecondary);
+        locCol.addView(locLabel);
+        locCol.addView(locContent, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout locRow = makeSheetRow(activity, palette, LineIconView.PIN, locCol);
         body.addView(locRow);
+
+        // The address of a Notion event is a link to Google Maps until 編輯 is tapped.
+        final NotionManager.NotionAddress[] address = {editingNotion
+                ? NotionManager.cachedAddress(activity, existingEvent.notionPageId) : null};
+        final boolean[] addressKnown = {!editingNotion || address[0] != null};
+        final boolean[] userEditedLoc = {false};
+        final boolean[] locEditing = {false};
+        if (address[0] != null) locInput.setText(address[0].text);
+        final Runnable showAddress = () -> {
+            boolean notion = targetNotion[0];
+            NotionManager.NotionAddress a = address[0];
+            boolean empty = locInput.getText().toString().trim().isEmpty();
+            boolean canEdit = a != null && a.isWritable() && !readOnly;
+            locRow.setVisibility(!notion || canEdit || a != null && editingNotion && !(readOnly && empty)
+                    ? View.VISIBLE : View.GONE);
+            locLabel.setVisibility(notion ? View.VISIBLE : View.GONE);
+            if (editingNotion) {
+                boolean link = !empty && !locEditing[0];
+                locLabel.setText(a == null ? "" : "Notion 欄位：" + a.prop + (link ? " · 點地址開啟 Google 地圖" : ""));
+                locInput.setHint(canEdit ? "新增地址" : "空的，請到 Notion 填寫");
+                locInput.setTextColor(link ? palette.selectedStroke : palette.textPrimary);
+                mapBtn.setText(locEditing[0] ? "完成" : canEdit ? "編輯" : "地圖");
+                mapBtn.setVisibility(empty && !locEditing[0] ? View.GONE : View.VISIBLE);
+            } else {
+                locLabel.setText(a == null ? "" : "Notion 欄位：" + a.prop);
+                mapBtn.setText(EventLinks.firstUrl(locInput.getText()).isEmpty() ? "地圖" : "開啟連結");
+                mapBtn.setVisibility(empty ? View.GONE : View.VISIBLE);
+            }
+        };
+        locInput.addTextChangedListener(new SimpleWatcher(() -> {
+            userEditedLoc[0] = true;
+            showAddress.run();
+        }));
+        final Runnable openMap = () -> {
+            String text = locInput.getText().toString().trim();
+            boolean exact = address[0] != null && !address[0].map.isEmpty() && text.equals(address[0].text);
+            MapLinks.open(activity, exact ? address[0].map : text);
+        };
+        if (editingNotion) {
+            final java.util.function.Consumer<Boolean> editAddress = on -> {
+                locEditing[0] = on;
+                locInput.setSingleLine(on);
+                if (!on) locInput.setMaxLines(4);
+                locInput.setFocusable(on);
+                locInput.setFocusableInTouchMode(on);
+                locInput.setCursorVisible(on);
+                showAddress.run();
+                InputMethodManager imm = activity.getSystemService(InputMethodManager.class);
+                if (on) {
+                    locInput.requestFocus();
+                    locInput.setSelection(locInput.length());
+                    imm.showSoftInput(locInput, 0);
+                } else {
+                    imm.hideSoftInputFromWindow(locInput.getWindowToken(), 0);
+                }
+            };
+            editAddress.accept(false);
+            final java.util.function.BooleanSupplier canEdit = () ->
+                    address[0] != null && address[0].isWritable() && !readOnly;
+            locInput.setImeOptions(EditorInfo.IME_ACTION_DONE);
+            locInput.setOnEditorActionListener((v, action, e) -> {
+                if (action != EditorInfo.IME_ACTION_DONE) return false;
+                editAddress.accept(false);
+                return true;
+            });
+            locInput.setOnFocusChangeListener((v, focused) -> {
+                if (!focused && locEditing[0]) editAddress.accept(false);
+            });
+            locInput.setOnClickListener(v -> {
+                if (locEditing[0]) return;
+                if (!locInput.getText().toString().trim().isEmpty()) {
+                    openMap.run();
+                } else if (canEdit.getAsBoolean()) {
+                    editAddress.accept(true);
+                }
+            });
+            mapBtn.setOnClickListener(v -> {
+                if (locEditing[0]) {
+                    editAddress.accept(false);
+                } else if (canEdit.getAsBoolean()) {
+                    editAddress.accept(true);
+                } else {
+                    openMap.run();
+                }
+            });
+        } else {
+            EventLinks.attach(activity, locInput, palette.selectedStroke);
+            mapBtn.setOnClickListener(v -> openMap.run());
+        }
+        userEditedLoc[0] = false;
+        showAddress.run();
 
         // ---- 📝 Description / Notion note
         final boolean[] userEditedDesc = {false};
@@ -1402,7 +1484,7 @@ public final class CalendarDialogs {
             }
             renderColorPicker[0].run();
 
-            locRow.setVisibility(notion ? View.GONE : View.VISIBLE);
+            showAddress.run();
             reminderRow.setVisibility(View.VISIBLE);
             reminderDivider.setVisibility(View.VISIBLE);
             if (!isEdit && !userTouchedReminders[0]) {
@@ -1492,7 +1574,11 @@ public final class CalendarDialogs {
         final List<String> statusValues = new ArrayList<>();
         final java.util.function.Consumer<String> loadNotionSchema = srcKey -> {
             activeNotionSchema[0] = null;
-            if (!editingNotion) statusRow.setVisibility(View.GONE);
+            if (!editingNotion) {
+                statusRow.setVisibility(View.GONE);
+                address[0] = null;
+                showAddress.run();
+            }
             baseStatusPos[0] = 0;
             String pid = editingNotion ? existingEvent.notionPageId : null;
             NotionManager.fetchEditableSchemaAsync(activity, srcKey, pid, new NotionManager.SchemaCallback() {
@@ -1517,6 +1603,19 @@ public final class CalendarDialogs {
                     } else if (!noteKnown[0] && !TextUtils.isEmpty(schema.notePropName)) {
                         descInput.setHint("讀不到 Notion 備註，請同步後再開一次");
                     }
+                    if (!editingNotion || address[0] == null || schema.pageLoaded && !userEditedLoc[0]) {
+                        address[0] = schema.address;
+                    }
+                    if (editingNotion && schema.pageLoaded) {
+                        addressKnown[0] = true;
+                        if (!userEditedLoc[0]) {
+                            String live = address[0] == null ? "" : address[0].text;
+                            if (!locInput.getText().toString().equals(live)) locInput.setText(live);
+                            userEditedLoc[0] = false;
+                            baseLoc[0] = live.trim();
+                        }
+                    }
+                    showAddress.run();
                     boolean dateOk = schema.dateEditable && !readOnly;
                     computedDateHint.setVisibility(schema.dateEditable ? View.GONE : View.VISIBLE);
                     allDayChip.setEnabled(dateOk);
@@ -1628,7 +1727,7 @@ public final class CalendarDialogs {
             if (descInput.getText().toString().trim().isEmpty()) {
                 descInput.setHint("沒有說明");
             }
-            if (locInput.getText().toString().trim().isEmpty()) {
+            if (!editingNotion && locInput.getText().toString().trim().isEmpty()) {
                 locRow.setVisibility(View.GONE);
             }
         }
@@ -1799,10 +1898,14 @@ public final class CalendarDialogs {
                 final String chosenStatus = !editingNotion && statusRow.getVisibility() == View.VISIBLE
                         && sp > 0 && sp < statusValues.size() ? statusValues.get(sp) : "";
                 String noteText = descInput.getText().toString().trim();
-                final String movedLocation = movingToNotion ? locInput.getText().toString().trim() : "";
+                final String locText = locInput.getText().toString().trim();
                 if (movingToNotion) noteText = EventShareHelper.toPlainText(noteText);
-                if (!movedLocation.isEmpty()) {
-                    noteText = ("地點：" + movedLocation + "\n" + noteText).trim();
+                final NotionManager.NotionAddress addressVal = editingNotion && address[0] != null
+                        && !locText.equals(baseLoc[0]) ? address[0].withText(locText) : null;
+                if (addressVal != null && !addressKnown[0]) {
+                    showError(activity, "還沒讀到原本的地址",
+                            "現在儲存可能會蓋掉 Notion 原有的地址。請先關閉，重新同步後再編輯。");
+                    return;
                 }
                 if (editingNotion && !noteKnown[0] && !noteText.isEmpty()
                         && (activeNotionSchema[0] == null
@@ -1818,7 +1921,8 @@ public final class CalendarDialogs {
                 final boolean dateChanged = !editingNotion || ad != baseAllDay[0]
                         || !startDate[0].equals(baseStartDate[0]) || !endDate[0].equals(baseEndDate[0])
                         || !ad && (!startTime[0].equals(baseStartTime[0]) || !endTime[0].equals(baseEndTime[0]));
-                final boolean writePage = titleVal != null || dateChanged || noteVal != null;
+                final boolean writePage = titleVal != null || dateChanged || noteVal != null
+                        || addressVal != null;
                 NotionManager.MutationCallback mutCb = new NotionManager.MutationCallback() {
                     @Override
                     public void onSuccess() {
@@ -1889,11 +1993,11 @@ public final class CalendarDialogs {
                         NotionManager.updateNotionEventAsync(activity, existingEvent.sourceKey,
                                 existingEvent.notionPageId, activeNotionSchema[0], titleVal, ad,
                                 dateChanged ? startDate[0] : null, endDate[0],
-                                finalBegin, finalEnd, chosenStatus, noteVal, mutCb);
+                                finalBegin, finalEnd, chosenStatus, noteVal, addressVal, mutCb);
                     } else if (chosenDest != null && chosenDest.notionSrc != null) {
                         NotionManager.createNotionEventAsync(activity, chosenDest.notionSrc.sourceKey,
                                 activeNotionSchema[0], title, ad, startDate[0], endDate[0],
-                                finalBegin, finalEnd, chosenStatus, noteVal, mutCb);
+                                finalBegin, finalEnd, chosenStatus, noteVal, locText, mutCb);
                     }
                 };
                 if (!movingToNotion) {
@@ -1903,7 +2007,10 @@ public final class CalendarDialogs {
                 new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
                         .setTitle("搬到 Notion")
                         .setMessage("會先在 Notion 建立「" + title + "」，成功後再從 Google 日曆刪除原本的行程。"
-                                + (movedLocation.isEmpty() ? "" : "\n\n地點會寫進 Notion 備註。")
+                                + (locText.isEmpty() ? "" : activeNotionSchema[0] == null
+                                ? "\n\n地點也會一起搬到 Notion。" : address[0] != null && address[0].isWritable()
+                                ? "\n\n地點會寫進 Notion 的「" + address[0].prop + "」欄位。"
+                                : "\n\n地點會寫進 Notion 備註。")
                                 + "\n\n如果這個行程有邀請其他人，他們的行程也會一起取消。")
                         .setPositiveButton("搬移", (d, w) -> writeToNotion.run())
                         .setNegativeButton("取消", null)
@@ -2326,7 +2433,7 @@ public final class CalendarDialogs {
                                     : Instant.ofEpochMilli(newEndMillis).atZone(zone);
                             NotionManager.updateNotionEventAsync(activity, ev.sourceKey, ev.notionPageId,
                                     schema, null, allDay, newStartDate, newEndDate,
-                                    bZdt, eZdt, "", null,
+                                    bZdt, eZdt, "", null, null,
                                     new NotionManager.MutationCallback() {
                                         @Override
                                         public void onSuccess() {
