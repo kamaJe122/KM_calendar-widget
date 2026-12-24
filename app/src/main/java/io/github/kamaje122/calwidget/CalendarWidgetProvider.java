@@ -103,6 +103,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         String calendarName = "";
         String accountName = "";
         String statusLabel = "";
+        int statusStage = StatusStage.NONE;
         long begin;
         long end;
         long startEpochDay;
@@ -747,6 +748,10 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                             : (ev.color | 0xFF000000);
                     row.setInt(R.id.item_bar, "setColorFilter", barColor);
                     row.setTextViewText(R.id.item_title, ev.title);
+                    if (ev.statusStage != StatusStage.NONE) {
+                        row.setImageViewResource(R.id.item_status, StatusStage.drawableRes(ev.statusStage));
+                        row.setViewVisibility(R.id.item_status, View.VISIBLE);
+                    }
                     row.setTextViewText(R.id.item_time, ev.subtitle);
 
                     CalendarEvent ce = new CalendarEvent();

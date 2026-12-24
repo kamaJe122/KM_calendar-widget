@@ -1346,11 +1346,13 @@ public final class MultiDayTimelineView extends View {
                 int baseTxt = AppTheme.textColorOnPill(dispTimedColor);
                 eventTitlePaint.setColor(isBeingDragged ? ((baseTxt & 0x00FFFFFF) | 0x66000000) : baseTxt);
                 if (visibleH < dp(29f)) {
+                    float iconW = StatusStage.draw(canvas, b.event.statusStage,
+                            textLeft, contentTop + visibleH * 0.5f, eventTitlePaint);
                     CharSequence ellip = TextUtils.ellipsize(
-                            b.event.title, eventTitlePaint, textW, TextUtils.TruncateAt.END);
+                            b.event.title, eventTitlePaint, textW - iconW, TextUtils.TruncateAt.END);
                     Paint.FontMetrics fm = eventTitlePaint.getFontMetrics();
                     float baseline = contentTop + (visibleH - fm.bottom - fm.top) * 0.5f;
-                    canvas.drawText(ellip, 0, ellip.length(), textLeft, baseline, eventTitlePaint);
+                    canvas.drawText(ellip, 0, ellip.length(), textLeft + iconW, baseline, eventTitlePaint);
                 } else {
                     int boxH = (int) (visibleH - dp(4.5f));
                     String body = b.event.title;
@@ -1366,10 +1368,11 @@ public final class MultiDayTimelineView extends View {
                     } else if (b.event.isNotion() && !TextUtils.isEmpty(b.event.statusLabel) && boxH > dp(34f)) {
                         body = b.event.title + "\n" + b.event.statusLabel;
                     }
+                    CharSequence styled = StatusStage.prefix(body, b.event.statusStage);
                     canvas.save();
                     canvas.clipRect(textLeft, contentTop + dp(2.2f), textLeft + textW, bottom - dp(2f));
                     canvas.translate(textLeft, contentTop + dp(2.2f));
-                    StaticLayout sl = StaticLayout.Builder.obtain(body, 0, body.length(), eventTitlePaint, textW)
+                    StaticLayout sl = StaticLayout.Builder.obtain(styled, 0, styled.length(), eventTitlePaint, textW)
                             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
                             .setIncludePad(false)
                             .setMaxLines(Math.max(1, boxH / Math.max(1, Math.round(sp(13f)))))
@@ -1425,11 +1428,14 @@ public final class MultiDayTimelineView extends View {
             float boxH = dBottom - dTop;
             if (textW > dp(8f) && boxH >= dp(12f)) {
                 eventTitlePaint.setColor(AppTheme.textColorOnPill(dispDragColor));
+                float textCenterY = dTop + Math.min(boxH * 0.5f, dp(12f));
+                float iconW = StatusStage.draw(canvas, draggingEvent.statusStage,
+                        dLeft + dragStripeW + dp(4f), textCenterY, eventTitlePaint);
                 CharSequence ellip = TextUtils.ellipsize(
-                        draggingEvent.title, eventTitlePaint, textW, TextUtils.TruncateAt.END);
+                        draggingEvent.title, eventTitlePaint, textW - iconW, TextUtils.TruncateAt.END);
                 Paint.FontMetrics fm = eventTitlePaint.getFontMetrics();
-                float baseline = dTop + Math.min(boxH * 0.5f, dp(12f)) - (fm.bottom + fm.top) * 0.5f;
-                canvas.drawText(ellip, 0, ellip.length(), dLeft + dragStripeW + dp(4f), baseline, eventTitlePaint);
+                float baseline = textCenterY - (fm.bottom + fm.top) * 0.5f;
+                canvas.drawText(ellip, 0, ellip.length(), dLeft + dragStripeW + dp(4f) + iconW, baseline, eventTitlePaint);
             }
         }
 
@@ -1509,11 +1515,13 @@ public final class MultiDayTimelineView extends View {
                 eventTitlePaint.setTextSize(sp(11f));
                 int baseTxt = AppTheme.textColorOnPill(dispSpanColor);
                 eventTitlePaint.setColor(isBeingDragged ? ((baseTxt & 0x00FFFFFF) | 0x66000000) : baseTxt);
+                float iconW = StatusStage.draw(canvas, span.event.statusStage,
+                        textStartX, (top + bottom) * 0.5f, eventTitlePaint);
                 CharSequence ellip = TextUtils.ellipsize(
-                        span.event.title, eventTitlePaint, availW, TextUtils.TruncateAt.END);
+                        span.event.title, eventTitlePaint, availW - iconW, TextUtils.TruncateAt.END);
                 Paint.FontMetrics fm = eventTitlePaint.getFontMetrics();
                 float baseline = top + (dp(19.2f) - fm.bottom - fm.top) * 0.5f;
-                canvas.drawText(ellip, 0, ellip.length(), textStartX, baseline, eventTitlePaint);
+                canvas.drawText(ellip, 0, ellip.length(), textStartX + iconW, baseline, eventTitlePaint);
             }
         }
 

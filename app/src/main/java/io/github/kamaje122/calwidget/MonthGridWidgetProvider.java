@@ -1170,7 +1170,12 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
                         if (clipRight > clipLeft) {
                             canvas.save();
                             canvas.clipRect(clipLeft, pillTop, clipRight, pillBottom);
-                            canvas.drawText(ev.title, pLeft + Math.round(2.5f * d), pBase, pillTextPaint);
+                            float textX = pLeft + Math.round(2.5f * d);
+                            if (!contLeft && pRight - pLeft > 20f * d) {
+                                textX += StatusStage.draw(canvas, ev.statusStage, textX,
+                                        (pillTop + pillBottom) * 0.5f, pillTextPaint);
+                            }
+                            canvas.drawText(ev.title, textX, pBase, pillTextPaint);
                             canvas.restore();
                         }
                     }
