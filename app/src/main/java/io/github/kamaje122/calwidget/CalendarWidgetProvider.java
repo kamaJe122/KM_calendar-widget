@@ -783,6 +783,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                     ce.calendarName = ev.calendarName == null ? "" : ev.calendarName;
                     ce.accountName = ev.accountName == null ? "" : ev.accountName;
                     ce.statusLabel = ev.statusLabel == null ? "" : ev.statusLabel;
+                    ce.statusStage = ev.statusStage;
                     ce.notionUrl = ev.notionUrl == null ? "" : ev.notionUrl;
                     ce.color = ev.color | 0xFF000000;
                     ce.calendarColor = ev.calendarColor;
@@ -800,6 +801,11 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                     Intent fill = new Intent().putExtra(OpenActivity.EXTRA_EPOCH_DAY, day.toEpochDay());
                     ce.writeToIntent(fill);
                     row.setOnClickFillInIntent(R.id.item_root, fill);
+                    if (statusIcon && ev.statusStage != StatusStage.NONE && !ce.notionPageId.isEmpty()) {
+                        row.setViewVisibility(R.id.item_status_tap, View.VISIBLE);
+                        row.setOnClickFillInIntent(R.id.item_status_tap,
+                                new Intent(fill).putExtra(OpenActivity.EXTRA_PICK_STATUS, true));
+                    }
                     builder.addItem(itemId++, row);
                 }
             }

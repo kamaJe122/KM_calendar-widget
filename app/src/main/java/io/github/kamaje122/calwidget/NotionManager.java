@@ -3622,6 +3622,164 @@ public final class NotionManager {
         });
     }
 
+    /** The status column of one event's database, with everything the status menu shows. */
+    static final class StatusField {
+        String propName = "";
+        String propType = ""; // "status" or "select"
+        final List<StatusOption> options = new ArrayList<>();
+    }
+
+    static final class StatusOption {
+        final String name;
+        final String color; // Notion's color name, such as "blue"
+        final int stage;    // a StatusStage constant
+
+        StatusOption(String name, String color, int stage) {
+            this.name = name;
+            this.color = color;
+            this.stage = stage;
+        }
+    }
+
+    interface StatusFieldCallback {
+        void onReady(StatusField field);
+        void onError(String message);
+    }
+
+    /** Not the sync thread: opening the menu or saving a status must not wait for a running sync. */
+    private static final ExecutorService STATUS_IO = Executors.newSingleThreadExecutor();
+
+    private static NotionSource exactSource(Context context, String sourceKey) {
+        CachedWorkspace ws = loadCache(context);
+        if (ws == null) return null;
+        for (NotionSource s : ws.sources) {
+            if (s.sourceKey.equals(sourceKey)) return s;
+        }
+        return null;
+    }
+
+    static void fetchStatusFieldAsync(
+            Context context, String sourceKey, String pageId, StatusFieldCallback callback) {
+        final Context appContext = context.getApplicationContext();
+        STATUS_IO.execute(() -> {
+            StatusField field = null;
+            String error = "";
+            try {
+                String token = getToken(appContext);
+                NotionSource src = exactSource(appContext, sourceKey);
+                if (token.isEmpty()) {
+                    error = "尚未設定 Notion Token";
+                } else if (src == null) {
+                    error = "找不到這個行程的 Notion 資料庫，請先同步一次";
+                } else {
+                    NotionEditableSchema schema = resolveSchemaBlocking(token, src, null);
+                    JSONObject props = DS_SCHEMA_MEM_CACHE.get(src.dataSourceId);
+                    if (props == null) {
+                        error = "讀不到 Notion 的狀態選項，請確認網路後再試一次";
+                    } else if (TextUtils.isEmpty(schema.statusPropName) || schema.statusOptions.isEmpty()) {
+                        error = "這個 Notion 資料庫沒有狀態欄位";
+                    } else {
+                        field = readStatusField(props, statusPropOfPage(token, props, schema, pageId));
+                    }
+                }
+            } catch (Exception e) {
+                error = "讀取 Notion 狀態選項失敗：" + e.getMessage();
+            }
+            final StatusField result = field;
+            final String message = error;
+            MAIN_HANDLER.post(() -> {
+                if (result != null) {
+                    callback.onReady(result);
+                } else {
+                    callback.onError(message);
+                }
+            });
+        });
+    }
+
+    /** With several status columns, the one shown on the calendar is the page's first with a value. */
+    private static String statusPropOfPage(
+            String token, JSONObject props, NotionEditableSchema schema, String pageId) throws Exception {
+        int columns = 0;
+        Iterator<String> keys = props.keys();
+        while (keys.hasNext()) {
+            JSONObject p = props.optJSONObject(keys.next());
+            if (p != null && "status".equals(p.optString("type"))) columns++;
+        }
+        if (columns < 2) return schema.statusPropName;
+        HttpResult res = requestNotion(token, "GET", "/pages/" + formatUuid(pageId), null, null);
+        JSONObject pageProps = res.code == 200 ? new JSONObject(res.body).optJSONObject("properties") : null;
+        if (pageProps == null) throw new Exception("讀不到這個頁面 (HTTP " + res.code + ")");
+        keys = pageProps.keys();
+        while (keys.hasNext()) {
+            String k = keys.next();
+            JSONObject p = pageProps.optJSONObject(k);
+            if (p != null && "status".equals(p.optString("type")) && p.optJSONObject("status") != null
+                    && props.has(k)) {
+                return k;
+            }
+        }
+        return schema.statusPropName;
+    }
+
+    private static StatusField readStatusField(JSONObject props, String propName) throws Exception {
+        JSONObject prop = props.getJSONObject(propName);
+        StatusField field = new StatusField();
+        field.propName = propName;
+        field.propType = prop.optString("type");
+        Map<String, Integer> stages = StatusStage.parse(new JSONObject().put(propName, prop));
+        JSONArray options = prop.getJSONObject(field.propType).optJSONArray("options");
+        for (int i = 0; options != null && i < options.length(); i++) {
+            JSONObject o = options.optJSONObject(i);
+            String name = optCleanString(o, "name");
+            if (!name.isEmpty()) {
+                field.options.add(new StatusOption(name, optCleanString(o, "color"),
+                        stages.getOrDefault(name, StatusStage.NONE)));
+            }
+        }
+        return field;
+    }
+
+    /** Writes only the status column; every other property of the page is left alone. */
+    static void updateStatusAsync(Context context, String sourceKey, String pageId,
+                                  StatusField field, String option, MutationCallback callback) {
+        final Context appContext = context.getApplicationContext();
+        STATUS_IO.execute(() -> {
+            try {
+                NotionSource src = exactSource(appContext, sourceKey);
+                if (src == null || TextUtils.isEmpty(pageId)) {
+                    postMutErr(callback, "找不到這個行程的 Notion 頁面，請先同步一次");
+                    return;
+                }
+                JSONObject props = new JSONObject().put(field.propName, new JSONObject()
+                        .put(field.propType, new JSONObject().put("name", option)));
+                HttpResult res = requestNotion(getToken(appContext), "PATCH", "/pages/" + formatUuid(pageId),
+                        new JSONObject().put("properties", props).toString(), null);
+                if (res.code == 403) {
+                    postMutErr(callback, "Notion 權限不足 (HTTP 403)：\n請到 Notion Integration 設定頁勾選「Update content（更新內容）」並按 Save！");
+                    return;
+                }
+                if (res.code < 200 || res.code >= 300) {
+                    // The option may have been renamed or removed in Notion: read the list again next time.
+                    if (res.code == 400) DS_SCHEMA_MEM_CACHE.remove(src.dataSourceId);
+                    postMutErr(callback, res.code < 0 ? "連不上 Notion，請確認網路後再試一次"
+                            : "儲存至 Notion 失敗 (HTTP " + res.code + ")：" + res.errorMsg);
+                    return;
+                }
+                JSONObject page = new JSONObject(res.body);
+                // On the sync thread, so a sync that started earlier cannot put the old status back.
+                EXECUTOR.execute(() -> {
+                    upsertPageIntoLocalCache(appContext, src.dataSourceId, page);
+                    CalendarWidgetProvider.updateAll(appContext);
+                    MAIN_HANDLER.postDelayed(() -> refreshEventsOnlyAsync(appContext, 0L, null), 1200L);
+                    MAIN_HANDLER.post(callback::onSuccess);
+                });
+            } catch (Exception e) {
+                postMutErr(callback, "更新 Notion 失敗：" + e.getMessage());
+            }
+        });
+    }
+
     private static final String[] NOTE_PROP_KEYWORDS = {
             "備註", "說明", "描述", "內容", "note", "desc", "地點", "location"};
 

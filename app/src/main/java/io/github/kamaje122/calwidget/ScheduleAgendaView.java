@@ -9,6 +9,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
@@ -37,6 +38,12 @@ public final class ScheduleAgendaView extends FrameLayout {
 
     public interface Listener {
         void onEventClicked(CalendarEvent event);
+
+        /** The status icon in front of an event's title was tapped. */
+        default void onStatusClicked(CalendarEvent event) {
+            onEventClicked(event);
+        }
+
         void onEmptyDayClicked(LocalDate date);
     }
 
@@ -89,6 +96,11 @@ public final class ScheduleAgendaView extends FrameLayout {
     }
 
     private boolean showStatusIcon = true;
+
+    /** Redraws the rows after an event object was changed in place. */
+    void refreshRows() {
+        ((BaseAdapter) listView.getAdapter()).notifyDataSetChanged();
+    }
 
     public void setData(
             LocalDate rangeStart,
@@ -298,8 +310,24 @@ public final class ScheduleAgendaView extends FrameLayout {
                 card.addView(subTv, sLp);
             }
 
+            // The whole strip in front of the title belongs to the status icon: easier to hit than the icon.
+            final float statusRight = showStatusIcon && ev.statusStage != StatusStage.NONE
+                    && !TextUtils.isEmpty(ev.notionPageId)
+                    ? card.getPaddingLeft() + StatusStage.width(ev.statusStage, titleTv.getPaint()) + dp(8) : 0f;
+            final float[] downX = {Float.MAX_VALUE};
+            card.setOnTouchListener((v, e) -> {
+                if (e.getActionMasked() == MotionEvent.ACTION_DOWN) downX[0] = e.getX();
+                return false;
+            });
             card.setOnClickListener(v -> {
-                if (listener != null) listener.onEventClicked(ev);
+                boolean onStatus = downX[0] < statusRight;
+                downX[0] = Float.MAX_VALUE; // a click without a touch (TalkBack) opens the event
+                if (listener == null) return;
+                if (onStatus) {
+                    listener.onStatusClicked(ev);
+                } else {
+                    listener.onEventClicked(ev);
+                }
             });
 
             row.addView(card, new LinearLayout.LayoutParams(

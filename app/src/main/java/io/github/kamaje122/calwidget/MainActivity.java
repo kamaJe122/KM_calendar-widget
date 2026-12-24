@@ -659,6 +659,12 @@ public class MainActivity extends Activity {
         timelineView = new MultiDayTimelineView(this);
         timelineView.setListener(new MultiDayTimelineView.Listener() {
             @Override
+            public void onStatusClicked(CalendarEvent event) {
+                CalendarDialogs.showStatusMenu(MainActivity.this, event, palette,
+                        () -> onEventClicked(event), () -> timelineView.invalidate(), dialogCallbacks, null);
+            }
+
+            @Override
             public void onEventClicked(CalendarEvent event) {
                 CalendarDialogs.showEventDetailDialog(MainActivity.this, event, palette, dialogCallbacks);
             }
@@ -713,6 +719,12 @@ public class MainActivity extends Activity {
 
         scheduleView = new ScheduleAgendaView(this);
         scheduleView.setListener(new ScheduleAgendaView.Listener() {
+            @Override
+            public void onStatusClicked(CalendarEvent event) {
+                CalendarDialogs.showStatusMenu(MainActivity.this, event, palette,
+                        () -> onEventClicked(event), () -> scheduleView.refreshRows(), dialogCallbacks, null);
+            }
+
             @Override
             public void onEventClicked(CalendarEvent event) {
                 CalendarDialogs.showEventDetailDialog(MainActivity.this, event, palette, dialogCallbacks);
