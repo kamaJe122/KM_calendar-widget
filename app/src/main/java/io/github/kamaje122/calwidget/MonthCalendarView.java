@@ -42,6 +42,7 @@ public final class MonthCalendarView extends View {
 
     private YearMonth currentMonth = YearMonth.now();
     private LocalDate selectedDate = LocalDate.now();
+    private boolean showStatusIcon = true;
     private boolean startOnMonday = false;
     private AppTheme.Palette palette;
     private Map<Long, List<CalendarEvent>> eventsByDay = new HashMap<>();
@@ -124,6 +125,7 @@ public final class MonthCalendarView extends View {
         this.currentMonth = month;
         this.selectedDate = selected;
         this.startOnMonday = startMonday;
+        this.showStatusIcon = AppPrefs.isStatusIconShown(getContext(), AppPrefs.VIEW_MONTH);
         this.palette = themePalette;
         this.eventsByDay = groupedEvents != null ? groupedEvents : Collections.emptyMap();
         invalidate();
@@ -350,7 +352,7 @@ public final class MonthCalendarView extends View {
                                 : AppTheme.textColorOnPill(pColor));
                         float textX = pLeft + stripeW + dp(2.8f);
                         // A multi-day bar shows its icon once per week row, where the bar begins.
-                        if (!continuesLeft && textAvailW > dp(20f)) {
+                        if (showStatusIcon && !continuesLeft && textAvailW > dp(20f)) {
                             float iconW = StatusStage.draw(
                                     canvas, ev.statusStage, textX, yCursor + pillH * 0.5f, pillTextPaint);
                             textX += iconW;

@@ -654,6 +654,11 @@ public class WidgetConfigActivity extends Activity {
                         CalendarWidgetProvider.setShowAllDay(this, pid, chk);
                         CalendarWidgetProvider.updateWidget(this, pid);
                     }));
+            dispCard.addView(makeSwitchRow("行程名稱前顯示 Notion 狀態圖示",
+                    CalendarWidgetProvider.showStatusIcon(this, pid), chk -> {
+                        CalendarWidgetProvider.setShowStatusIcon(this, pid, chk);
+                        CalendarWidgetProvider.updateWidget(this, pid);
+                    }));
             dispCard.addView(makeSwitchRow("顯示農曆（丙午年月份 ＆ 初一～三十）",
                     MonthGridWidgetProvider.isShowLunar(this, pid), chk -> {
                         MonthGridWidgetProvider.setShowLunar(this, pid, chk);
@@ -671,6 +676,11 @@ public class WidgetConfigActivity extends Activity {
             dispCard.addView(makeSwitchRow("顯示全天行程",
                     CalendarWidgetProvider.showAllDay(this, pid), chk -> {
                         CalendarWidgetProvider.setShowAllDay(this, pid, chk);
+                        CalendarWidgetProvider.updateWidget(this, pid);
+                    }));
+            dispCard.addView(makeSwitchRow("行程名稱前顯示 Notion 狀態圖示",
+                    CalendarWidgetProvider.showStatusIcon(this, pid), chk -> {
+                        CalendarWidgetProvider.setShowStatusIcon(this, pid, chk);
                         CalendarWidgetProvider.updateWidget(this, pid);
                     }));
             int curDays = CalendarWidgetProvider.daysToShow(this, pid);
@@ -1162,6 +1172,32 @@ public class WidgetConfigActivity extends Activity {
     // TAB 2: 🎛️ 介面互動（極簡黑白模式 · 深淺色 · 長按拖曳秒數 · 提醒通知）
     // =========================================================================
 
+    /** One switch per view for the Notion status icon; widgets have their own switch in the widget tab. */
+    private View makeStatusIconCard() {
+        final String[] labels = {"月", "週", "3 天", "天（含點日期的浮窗）", "時間表", "搜尋結果", "編輯行程的狀態選單"};
+        final int[] places = {AppPrefs.VIEW_MONTH, AppPrefs.VIEW_WEEK, AppPrefs.VIEW_DAY_3, AppPrefs.VIEW_DAY_1,
+                AppPrefs.VIEW_SCHEDULE, AppPrefs.STATUS_ICON_IN_SEARCH, AppPrefs.STATUS_ICON_IN_EDITOR};
+        LinearLayout card = makeCard();
+        card.addView(makeCardTitle("Notion 狀態圖示"));
+        card.addView(makeSubtleNote("選擇 App 裡哪些畫面要在行程名稱前顯示狀態圖示（待辦、進行中、完成）。"));
+        for (int i = 0; i < places.length; i++) {
+            final int place = places[i];
+            card.addView(makeSwitchRow(labels[i], AppPrefs.isStatusIconShown(this, place),
+                    chk -> AppPrefs.setStatusIconShown(this, place, chk)));
+        }
+        LinearLayout allRow = makeEqualRow();
+        allRow.setPadding(0, dp(8), 0, 0);
+        for (final boolean on : new boolean[]{true, false}) {
+            addEqualButton(allRow, on ? "全部開啟" : "全部關閉", false, () -> {
+                for (int place : places) AppPrefs.setStatusIconShown(this, place, on);
+                rebuildActiveTabBody();
+            });
+        }
+        card.addView(allRow);
+        card.addView(makeSubtleNote("桌面小工具請到「小工具」分頁，選取小工具後各自開關。"));
+        return card;
+    }
+
     private void buildTabInterfaceAndInteraction() {
         // 1. Monochrome & Theme Card
         LinearLayout uiCard = makeCard();
@@ -1195,6 +1231,8 @@ public class WidgetConfigActivity extends Activity {
             rebuildActiveTabBody();
         }));
         bodyContent.addView(uiCard);
+
+        bodyContent.addView(makeStatusIconCard());
 
         // 2. Event Long-Press Drag-to-Reschedule Card
         LinearLayout dragCard = makeCard();

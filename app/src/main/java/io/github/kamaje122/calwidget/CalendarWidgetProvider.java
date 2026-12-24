@@ -58,6 +58,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
     private static final String PREFS = "widget";
     private static final String KEY_DAYS = "daysToShow";
     private static final String KEY_SHOW_ALL_DAY = "showAllDay";
+    private static final String KEY_STATUS_ICON = "showStatusIcon";
     private static final String KEY_HIDDEN_CALENDARS = "hiddenCalendars";
     private static final String KEY_LAST_SYNC = "lastSyncRequest";
     private static final String KEY_SELECTED = "selectedEpochDay";
@@ -273,6 +274,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                     .remove(KEY_NAME_PREFIX + id)
                     .remove(scopedKey(KEY_DAYS, id))
                     .remove(scopedKey(KEY_SHOW_ALL_DAY, id))
+                    .remove(scopedKey(KEY_STATUS_ICON, id))
                     .remove(scopedKey(KEY_HIDDEN_CALENDARS, id))
                     .remove(scopedKey(KEY_SELECTED, id))
                     .remove(scopedKey(KEY_MONTH, id))
@@ -327,6 +329,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                 .putBoolean(KEY_INIT_PREFIX + appWidgetId, true)
                 .putInt(scopedKey(KEY_DAYS, appWidgetId), defDays)
                 .putBoolean(scopedKey(KEY_SHOW_ALL_DAY, appWidgetId), defAllDay)
+                .putBoolean(scopedKey(KEY_STATUS_ICON, appWidgetId), showStatusIcon(context, defProfile))
                 .putStringSet(scopedKey(KEY_HIDDEN_CALENDARS, appWidgetId), defHidden)
                 .apply();
     }
@@ -359,11 +362,14 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
     public static void copyProfileToAllWidgets(Context context, int sourceProfileId) {
         int days = daysToShow(context, sourceProfileId);
         boolean allDay = showAllDay(context, sourceProfileId);
+        boolean statusIcon = showStatusIcon(context, sourceProfileId);
         Set<String> hidden = hiddenCalendars(context, sourceProfileId);
 
         SharedPreferences.Editor ed = prefs(context).edit();
         ed.putInt(KEY_DAYS, days)
                 .putBoolean(KEY_SHOW_ALL_DAY, allDay)
+                .putBoolean(KEY_STATUS_ICON, statusIcon)
+                .putBoolean(scopedKey(KEY_STATUS_ICON, MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT), statusIcon)
                 .putStringSet(KEY_HIDDEN_CALENDARS, new HashSet<>(hidden))
                 .putBoolean(scopedKey(KEY_SHOW_ALL_DAY, MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT), allDay)
                 .putStringSet(scopedKey(KEY_HIDDEN_CALENDARS, MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT),
@@ -373,6 +379,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
             ed.putBoolean(KEY_INIT_PREFIX + id, true)
                     .putInt(scopedKey(KEY_DAYS, id), days)
                     .putBoolean(scopedKey(KEY_SHOW_ALL_DAY, id), allDay)
+                    .putBoolean(scopedKey(KEY_STATUS_ICON, id), statusIcon)
                     .putStringSet(scopedKey(KEY_HIDDEN_CALENDARS, id), new HashSet<>(hidden));
         }
         ed.apply();
@@ -486,6 +493,17 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
     static void setShowAllDay(Context context, int profileId, boolean show) {
         if (profileId > 0) ensureWidgetInitialized(context, profileId);
         prefs(context).edit().putBoolean(scopedKey(KEY_SHOW_ALL_DAY, profileId), show).apply();
+    }
+
+    /** Whether this widget shows the Notion status icon in front of event titles. */
+    static boolean showStatusIcon(Context context, int profileId) {
+        if (profileId > 0) ensureWidgetInitialized(context, profileId);
+        return prefs(context).getBoolean(scopedKey(KEY_STATUS_ICON, profileId), true);
+    }
+
+    static void setShowStatusIcon(Context context, int profileId, boolean show) {
+        if (profileId > 0) ensureWidgetInitialized(context, profileId);
+        prefs(context).edit().putBoolean(scopedKey(KEY_STATUS_ICON, profileId), show).apply();
     }
 
     static Set<String> hiddenCalendars(Context context, int profileId) {
@@ -712,6 +730,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                 .setViewTypeCount(3);
 
         int days = daysToShow(context, appWidgetId);
+        boolean statusIcon = showStatusIcon(context, appWidgetId);
         long itemId = 0L;
         boolean mono = AppPrefs.isMonochromeMode(context);
         boolean sysDark = AppTheme.resolveIsDark(context);
@@ -748,7 +767,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                             : (ev.color | 0xFF000000);
                     row.setInt(R.id.item_bar, "setColorFilter", barColor);
                     row.setTextViewText(R.id.item_title, ev.title);
-                    if (ev.statusStage != StatusStage.NONE) {
+                    if (statusIcon && ev.statusStage != StatusStage.NONE) {
                         row.setImageViewResource(R.id.item_status, StatusStage.drawableRes(ev.statusStage));
                         row.setViewVisibility(R.id.item_status, View.VISIBLE);
                     }

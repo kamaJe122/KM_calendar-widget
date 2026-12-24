@@ -34,6 +34,11 @@ public final class AppPrefs {
     public static final int NOTIF_MODE_NOTION_ONLY = 1; // 僅通知 Notion 行程
     public static final int NOTIF_MODE_OFF = 2;         // 關閉通知
 
+    /** Places other than the five views that can show the Notion status icon. */
+    static final int STATUS_ICON_IN_SEARCH = 5;
+    static final int STATUS_ICON_IN_EDITOR = 6;
+
+    private static final String PREFIX_STATUS_ICON = "statusIcon_";
     private static final String KEY_VIEW_MODE = "viewMode";
     private static final String KEY_THEME_MODE = "themeMode";
     private static final String KEY_START_MONDAY = "startMonday";
@@ -58,6 +63,15 @@ public final class AppPrefs {
 
     private static SharedPreferences sp(Context context) {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    /** Whether the Notion status icon is shown in a VIEW_* view or a STATUS_ICON_IN_* place. */
+    static boolean isStatusIconShown(Context context, int place) {
+        return sp(context).getBoolean(PREFIX_STATUS_ICON + place, true);
+    }
+
+    static void setStatusIconShown(Context context, int place, boolean shown) {
+        sp(context).edit().putBoolean(PREFIX_STATUS_ICON + place, shown).apply();
     }
 
     public static int getViewMode(Context context) {

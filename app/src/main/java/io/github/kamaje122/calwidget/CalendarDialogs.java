@@ -1483,9 +1483,11 @@ public final class CalendarDialogs {
                         statusValues.addAll(schema.statusOptions);
                         List<CharSequence> display = new ArrayList<>();
                         display.add("（保持預設／不變更）");
+                        boolean icons = AppPrefs.isStatusIconShown(activity, AppPrefs.STATUS_ICON_IN_EDITOR);
                         for (String option : schema.statusOptions) {
-                            display.add(StatusStage.prefix(option,
-                                    schema.statusStages.getOrDefault(option, StatusStage.NONE)));
+                            display.add(StatusStage.prefix(option, icons
+                                    ? schema.statusStages.getOrDefault(option, StatusStage.NONE)
+                                    : StatusStage.NONE));
                         }
                         statusLabel.setText("Notion 欄位：" + schema.statusPropName);
                         statusSpinner.setAdapter(makeStringSpinnerAdapter(
@@ -2922,7 +2924,9 @@ public final class CalendarDialogs {
                 }
 
                 TextView t = new TextView(activity);
-                t.setText(StatusStage.prefix(ev.title, ev.statusStage));
+                t.setText(StatusStage.prefix(ev.title,
+                        AppPrefs.isStatusIconShown(activity, AppPrefs.STATUS_ICON_IN_SEARCH)
+                                ? ev.statusStage : StatusStage.NONE));
                 t.setTextSize(14.5f);
                 t.setTypeface(Typeface.DEFAULT_BOLD);
                 t.setTextColor(AppTheme.textColorOnPill(dispColor));

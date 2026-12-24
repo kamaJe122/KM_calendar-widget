@@ -88,6 +88,8 @@ public final class ScheduleAgendaView extends FrameLayout {
         this.listener = listener;
     }
 
+    private boolean showStatusIcon = true;
+
     public void setData(
             LocalDate rangeStart,
             LocalDate rangeEnd,
@@ -96,6 +98,7 @@ public final class ScheduleAgendaView extends FrameLayout {
             AppTheme.Palette themePalette,
             Map<Long, List<CalendarEvent>> groupedEvents) {
         this.palette = themePalette;
+        this.showStatusIcon = AppPrefs.isStatusIconShown(getContext(), AppPrefs.VIEW_SCHEDULE);
         setBackgroundColor(palette.bgAppBar);
         listView.setBackgroundColor(palette.bgAppBar);
 
@@ -273,7 +276,7 @@ public final class ScheduleAgendaView extends FrameLayout {
             int subColor = palette.textSecondary;
 
             TextView titleTv = new TextView(ctx);
-            titleTv.setText(StatusStage.prefix(ev.title, ev.statusStage));
+            titleTv.setText(showStatusIcon ? StatusStage.prefix(ev.title, ev.statusStage) : ev.title);
             titleTv.setTextSize(14.8f);
             titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             titleTv.setTextColor(mainColor);

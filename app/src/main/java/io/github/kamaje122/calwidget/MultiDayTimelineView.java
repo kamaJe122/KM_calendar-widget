@@ -402,6 +402,12 @@ public final class MultiDayTimelineView extends View {
         return startDate;
     }
 
+    private boolean showStatusIcon = true;
+
+    private int stageOf(CalendarEvent event) {
+        return showStatusIcon ? event.statusStage : StatusStage.NONE;
+    }
+
     public void setData(
             LocalDate periodStart,
             int cols,
@@ -415,6 +421,8 @@ public final class MultiDayTimelineView extends View {
         flushViewport(); // belongs to the previous column count
         this.startDate = periodStart;
         this.columnCount = Math.max(1, Math.min(7, cols));
+        this.showStatusIcon = AppPrefs.isStatusIconShown(getContext(), columnCount == 1 ? AppPrefs.VIEW_DAY_1
+                : (columnCount == 7 ? AppPrefs.VIEW_WEEK : AppPrefs.VIEW_DAY_3));
         this.palette = themePalette;
         this.events = rangeEvents != null ? rangeEvents : Collections.emptyList();
         rebuildEventGeometry();
@@ -1346,7 +1354,7 @@ public final class MultiDayTimelineView extends View {
                 int baseTxt = AppTheme.textColorOnPill(dispTimedColor);
                 eventTitlePaint.setColor(isBeingDragged ? ((baseTxt & 0x00FFFFFF) | 0x66000000) : baseTxt);
                 if (visibleH < dp(29f)) {
-                    float iconW = StatusStage.draw(canvas, b.event.statusStage,
+                    float iconW = StatusStage.draw(canvas, stageOf(b.event),
                             textLeft, contentTop + visibleH * 0.5f, eventTitlePaint);
                     CharSequence ellip = TextUtils.ellipsize(
                             b.event.title, eventTitlePaint, textW - iconW, TextUtils.TruncateAt.END);
@@ -1368,7 +1376,7 @@ public final class MultiDayTimelineView extends View {
                     } else if (b.event.isNotion() && !TextUtils.isEmpty(b.event.statusLabel) && boxH > dp(34f)) {
                         body = b.event.title + "\n" + b.event.statusLabel;
                     }
-                    CharSequence styled = StatusStage.prefix(body, b.event.statusStage);
+                    CharSequence styled = StatusStage.prefix(body, stageOf(b.event));
                     canvas.save();
                     canvas.clipRect(textLeft, contentTop + dp(2.2f), textLeft + textW, bottom - dp(2f));
                     canvas.translate(textLeft, contentTop + dp(2.2f));
@@ -1429,7 +1437,7 @@ public final class MultiDayTimelineView extends View {
             if (textW > dp(8f) && boxH >= dp(12f)) {
                 eventTitlePaint.setColor(AppTheme.textColorOnPill(dispDragColor));
                 float textCenterY = dTop + Math.min(boxH * 0.5f, dp(12f));
-                float iconW = StatusStage.draw(canvas, draggingEvent.statusStage,
+                float iconW = StatusStage.draw(canvas, stageOf(draggingEvent),
                         dLeft + dragStripeW + dp(4f), textCenterY, eventTitlePaint);
                 CharSequence ellip = TextUtils.ellipsize(
                         draggingEvent.title, eventTitlePaint, textW - iconW, TextUtils.TruncateAt.END);
@@ -1515,7 +1523,7 @@ public final class MultiDayTimelineView extends View {
                 eventTitlePaint.setTextSize(sp(11f));
                 int baseTxt = AppTheme.textColorOnPill(dispSpanColor);
                 eventTitlePaint.setColor(isBeingDragged ? ((baseTxt & 0x00FFFFFF) | 0x66000000) : baseTxt);
-                float iconW = StatusStage.draw(canvas, span.event.statusStage,
+                float iconW = StatusStage.draw(canvas, stageOf(span.event),
                         textStartX, (top + bottom) * 0.5f, eventTitlePaint);
                 CharSequence ellip = TextUtils.ellipsize(
                         span.event.title, eventTitlePaint, availW - iconW, TextUtils.TruncateAt.END);

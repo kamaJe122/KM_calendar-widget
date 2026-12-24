@@ -594,6 +594,10 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
                 if (!ce.allDay) filteredEvents.add(ce);
             }
         }
+        if (!CalendarWidgetProvider.showStatusIcon(context, appWidgetId)) {
+            // Freshly loaded for this widget only, so clearing the stage affects nothing else.
+            for (CalendarEvent ce : filteredEvents) ce.statusStage = StatusStage.NONE;
+        }
         Map<Long, List<CalendarEvent>> byDay = CalendarDataRepository.groupEventsByEpochDay(
                 filteredEvents, gridStart.toEpochDay(), gridEnd.toEpochDay());
 
