@@ -952,6 +952,13 @@ public final class CalendarDialogs {
                 TextUtils.isEmpty(currentStatus[0]) ? "選擇狀態 ▾" : StatusStage.prefix(currentStatus[0] + " ▾",
                         AppPrefs.isStatusIconShown(activity, AppPrefs.STATUS_ICON_IN_EDITOR)
                                 ? stage : StatusStage.NONE));
+        final String[] statusTitle = {"Notion 狀態"};
+        final int[] statusSave = {STATUS_IDLE};
+        final Runnable showStatusSave = () -> {
+            statusLabel.setText(statusTitle[0] + (statusSave[0] == STATUS_SAVING ? " · 正在存到 Notion…"
+                    : statusSave[0] == STATUS_SAVED ? " · ✓ 已存到 Notion" : " · 選了立刻儲存"));
+            statusChip.setEnabled(statusSave[0] != STATUS_SAVING);
+        };
         if (editingNotion) {
             // Like Notion Calendar: right under the title, and a picked status is saved at once.
             statusSpinner.setVisibility(View.GONE);
@@ -961,13 +968,20 @@ public final class CalendarDialogs {
                     ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 36));
             chipLp.topMargin = dp(activity, 4);
             statusCol.addView(statusChip, chipLp);
+            showStatusSave.run();
             statusChip.setOnClickListener(v -> {
                 existingEvent.statusLabel = currentStatus[0];
                 showStatusMenu(activity, existingEvent, palette, null, () -> {
                     currentStatus[0] = existingEvent.statusLabel;
                     showStatus.accept(existingEvent.statusStage);
                     statusPicked[0] = true;
-                }, callbacks, null);
+                    // Runs when a status is picked, and once more if it could not be saved.
+                    statusSave[0] = statusSave[0] == STATUS_SAVING ? STATUS_IDLE : STATUS_SAVING;
+                    showStatusSave.run();
+                }, callbacks, () -> {
+                    if (statusSave[0] == STATUS_SAVING) statusSave[0] = STATUS_SAVED;
+                    showStatusSave.run();
+                });
             });
             statusRow.setVisibility(TextUtils.isEmpty(currentStatus[0]) ? View.GONE : View.VISIBLE);
             body.addView(statusRow, body.indexOfChild(titleRow) + 1);
@@ -1514,7 +1528,8 @@ public final class CalendarDialogs {
                     boolean hasStatus = !TextUtils.isEmpty(schema.statusPropName)
                             && !schema.statusOptions.isEmpty();
                     if (hasStatus && editingNotion) {
-                        statusLabel.setText("Notion 欄位：" + schema.statusPropName);
+                        statusTitle[0] = "Notion 欄位：" + schema.statusPropName;
+                        showStatusSave.run();
                         if (!statusPicked[0] && !TextUtils.isEmpty(schema.liveStatus)) {
                             currentStatus[0] = schema.liveStatus;
                             showStatus.accept(schema.statusStages.getOrDefault(
@@ -1798,6 +1813,12 @@ public final class CalendarDialogs {
                 }
                 // Untouched notes are left out, so saving never overwrites what is in Notion.
                 final String noteVal = editingNotion && noteText.equals(baseDesc[0]) ? null : noteText;
+                // Only what was changed is written; the rest of the page stays as it is in Notion.
+                final String titleVal = editingNotion && title.equals(baseTitle[0]) ? null : title;
+                final boolean dateChanged = !editingNotion || ad != baseAllDay[0]
+                        || !startDate[0].equals(baseStartDate[0]) || !endDate[0].equals(baseEndDate[0])
+                        || !ad && (!startTime[0].equals(baseStartTime[0]) || !endTime[0].equals(baseEndTime[0]));
+                final boolean writePage = titleVal != null || dateChanged || noteVal != null;
                 NotionManager.MutationCallback mutCb = new NotionManager.MutationCallback() {
                     @Override
                     public void onSuccess() {
@@ -1824,7 +1845,10 @@ public final class CalendarDialogs {
                         dialog.dismiss();
                         if (originalRemoved) {
                             Toast.makeText(activity, movingToNotion ? "✅ 已搬到 Notion"
-                                            : (editingNotion ? "✅ 已儲存並同步回 Notion" : "✅ 已新增至 Notion"),
+                                            : !editingNotion ? "✅ 已新增至 Notion"
+                                            : writePage ? "✅ 已儲存並同步回 Notion"
+                                            : statusSave[0] == STATUS_SAVING ? "狀態還在存到 Notion，好了會通知你"
+                                            : "✅ 已儲存",
                                     Toast.LENGTH_SHORT).show();
                         } else {
                             showError(activity, "原本的 Google 行程還在",
@@ -1854,13 +1878,18 @@ public final class CalendarDialogs {
                         showError(activity, "寫入 Notion 失敗", message);
                     }
                 };
+                if (!writePage) {
+                    mutCb.onSuccess(); // reminder, alarm and color live on the phone; the status is already saved
+                    return;
+                }
                 final Runnable writeToNotion = () -> {
                     saveBtn.setEnabled(false);
                     saveBtn.setText("同步中…");
                     if (editingNotion) {
                         NotionManager.updateNotionEventAsync(activity, existingEvent.sourceKey,
-                                existingEvent.notionPageId, activeNotionSchema[0], title, ad,
-                                startDate[0], endDate[0], finalBegin, finalEnd, chosenStatus, noteVal, mutCb);
+                                existingEvent.notionPageId, activeNotionSchema[0], titleVal, ad,
+                                dateChanged ? startDate[0] : null, endDate[0],
+                                finalBegin, finalEnd, chosenStatus, noteVal, mutCb);
                     } else if (chosenDest != null && chosenDest.notionSrc != null) {
                         NotionManager.createNotionEventAsync(activity, chosenDest.notionSrc.sourceKey,
                                 activeNotionSchema[0], title, ad, startDate[0], endDate[0],
@@ -2082,6 +2111,10 @@ public final class CalendarDialogs {
     // 2b) Status menu: pick a status and it is written to Notion at once
     // =====================================================================================
 
+    private static final int STATUS_IDLE = 0;
+    private static final int STATUS_SAVING = 1;
+    private static final int STATUS_SAVED = 2;
+
     private static final String[] STAGE_NAMES = {"", "待辦（To-do）", "進行中（In progress）", "完成（Complete）"};
 
     /**
@@ -2274,7 +2307,7 @@ public final class CalendarDialogs {
                 callbacks.onEventsMutated();
                 return;
             }
-            NotionManager.fetchEditableSchemaAsync(activity, ev.sourceKey, ev.notionPageId,
+            NotionManager.fetchEditableSchemaAsync(activity, ev.sourceKey, null,
                     new NotionManager.SchemaCallback() {
                         @Override
                         public void onReady(NotionManager.NotionEditableSchema schema) {
@@ -2285,10 +2318,6 @@ public final class CalendarDialogs {
                                 callbacks.onEventsMutated();
                                 return;
                             }
-                            String plainTitle = !TextUtils.isEmpty(schema.livePlainTitle)
-                                    ? schema.livePlainTitle : ev.title;
-                            String statusOpt = !TextUtils.isEmpty(schema.liveStatus)
-                                    ? schema.liveStatus : ev.statusLabel;
                             ZonedDateTime bZdt = allDay
                                     ? newStartDate.atStartOfDay(zone)
                                     : Instant.ofEpochMilli(newBeginMillis).atZone(zone);
@@ -2296,8 +2325,8 @@ public final class CalendarDialogs {
                                     ? newEndDate.atStartOfDay(zone)
                                     : Instant.ofEpochMilli(newEndMillis).atZone(zone);
                             NotionManager.updateNotionEventAsync(activity, ev.sourceKey, ev.notionPageId,
-                                    schema, plainTitle, allDay, newStartDate, newEndDate,
-                                    bZdt, eZdt, statusOpt, null,
+                                    schema, null, allDay, newStartDate, newEndDate,
+                                    bZdt, eZdt, "", null,
                                     new NotionManager.MutationCallback() {
                                         @Override
                                         public void onSuccess() {
