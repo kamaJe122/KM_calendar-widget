@@ -1481,9 +1481,12 @@ public final class CalendarDialogs {
                         statusValues.clear();
                         statusValues.add("");
                         statusValues.addAll(schema.statusOptions);
-                        List<String> display = new ArrayList<>();
+                        List<CharSequence> display = new ArrayList<>();
                         display.add("（保持預設／不變更）");
-                        display.addAll(schema.statusOptions);
+                        for (String option : schema.statusOptions) {
+                            display.add(StatusStage.prefix(option,
+                                    schema.statusStages.getOrDefault(option, StatusStage.NONE)));
+                        }
                         statusLabel.setText("Notion 欄位：" + schema.statusPropName);
                         statusSpinner.setAdapter(makeStringSpinnerAdapter(
                                 activity, statusSpinner, display, palette));
@@ -2672,12 +2675,12 @@ public final class CalendarDialogs {
         };
     }
 
-    private static ArrayAdapter<String> makeStringSpinnerAdapter(
+    private static ArrayAdapter<CharSequence> makeStringSpinnerAdapter(
             Activity activity,
             Spinner spinner,
-            List<String> items,
+            List<? extends CharSequence> items,
             AppTheme.Palette palette) {
-        return new ArrayAdapter<String>(activity, 0, items) {
+        return new ArrayAdapter<CharSequence>(activity, 0, new ArrayList<>(items)) {
             @Override
             public View getView(int position, View convertView, ViewGroup parent) {
                 LinearLayout row = new LinearLayout(activity);
@@ -2919,7 +2922,7 @@ public final class CalendarDialogs {
                 }
 
                 TextView t = new TextView(activity);
-                t.setText(ev.title);
+                t.setText(StatusStage.prefix(ev.title, ev.statusStage));
                 t.setTextSize(14.5f);
                 t.setTypeface(Typeface.DEFAULT_BOLD);
                 t.setTextColor(AppTheme.textColorOnPill(dispColor));

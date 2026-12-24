@@ -348,11 +348,19 @@ public final class MonthCalendarView extends View {
                         pillTextPaint.setColor(isPast
                                 ? AppTheme.pastTextColorOnPill(ev.color, palette)
                                 : AppTheme.textColorOnPill(pColor));
+                        float textX = pLeft + stripeW + dp(2.8f);
+                        // A multi-day bar shows its icon once per week row, where the bar begins.
+                        if (!continuesLeft && textAvailW > dp(20f)) {
+                            float iconW = StatusStage.draw(
+                                    canvas, ev.statusStage, textX, yCursor + pillH * 0.5f, pillTextPaint);
+                            textX += iconW;
+                            textAvailW -= iconW;
+                        }
                         CharSequence ellip = TextUtils.ellipsize(
                                 ev.title, pillTextPaint, textAvailW, TextUtils.TruncateAt.END);
                         Paint.FontMetrics fm = pillTextPaint.getFontMetrics();
                         float baseline = yCursor + (pillH - fm.bottom - fm.top) * 0.5f;
-                        canvas.drawText(ellip, 0, ellip.length(), pLeft + stripeW + dp(2.8f), baseline, pillTextPaint);
+                        canvas.drawText(ellip, 0, ellip.length(), textX, baseline, pillTextPaint);
                     }
                     yCursor += pillH + pillGap;
                 }

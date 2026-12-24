@@ -45,6 +45,8 @@ public final class CalendarEvent {
     public String calendarName = "";
     public String accountName = "";
     public String statusLabel = "";
+    /** One of the {@link StatusStage} constants; only Notion events with a status have one. */
+    public int statusStage = StatusStage.NONE;
     public String notionUrl = "";
     public int color = 0xFF4285F4;
     /** Color of the calendar / Notion database this event belongs to; 0 = unknown. */

@@ -69,6 +69,8 @@ public final class NotionManager {
     private static final String KEY_WORKSPACE_NAME = "workspace_name";
     private static final String KEY_OWNER_USER_ID = "owner_user_id";
     private static final String KEY_LAST_SYNC_MS = "last_sync_ms";
+    private static final String KEY_STATUS_STAGES = "status_stages";
+    private static final String KEY_STATUS_STAGES_SYNC_MS = "status_stages_sync_ms";
     private static final String KEY_LAST_VIEW_FILTER_SYNC_MS = "last_view_filter_sync_ms";
     /** Background refreshes re-read view filters at most this often; manual refreshes always do. */
     private static final long VIEW_FILTER_SYNC_INTERVAL_MS = 10L * 60_000L;
@@ -1900,6 +1902,7 @@ public final class NotionManager {
         }
         if (activeSources.isEmpty()) return Collections.emptyList();
 
+        JSONObject stages = loadStatusStages(context);
         long targetEpochDay = day.toEpochDay();
         long dayStartMillis = day.atStartOfDay(zone).toInstant().toEpochMilli();
         long dayEndMillis = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli();
@@ -1944,6 +1947,7 @@ public final class NotionManager {
             ev.hasExplicitEnd = nev.hasExplicitEnd;
             ev.calendarName = src.fullTitleWithIcon();
             ev.statusLabel = nev.statusLabel == null ? "" : nev.statusLabel;
+            ev.statusStage = stageOf(stages, src, ev.statusLabel);
             ev.begin = nev.allDay ? dayStartMillis : nev.beginMillis;
             ev.end = nev.allDay ? dayEndMillis : nev.endMillis;
             int baseColor = sourceColors.getOrDefault(nev.sourceKey, NOTION_PALETTE[0]);
@@ -1995,6 +1999,7 @@ public final class NotionManager {
         }
         if (activeSources.isEmpty()) return Collections.emptyList();
 
+        JSONObject stages = loadStatusStages(context);
         long minEpoch = startDay.toEpochDay();
         long maxEpoch = endDay.toEpochDay();
         String accountLabel = "Notion · " + ws.workspaceName;
@@ -2021,6 +2026,7 @@ public final class NotionManager {
             ce.calendarName = src.fullTitleWithIcon();
             ce.accountName = accountLabel;
             ce.statusLabel = nev.statusLabel == null ? "" : nev.statusLabel;
+            ce.statusStage = stageOf(stages, src, ce.statusLabel);
             ce.notionUrl = nev.notionUrl == null ? "" : nev.notionUrl;
             int baseColor = sourceColors.getOrDefault(nev.sourceKey, NOTION_PALETTE[0]);
             ce.color = AppTheme.normalizePillColor(
@@ -2683,9 +2689,58 @@ public final class NotionManager {
      * @param previousEvents events from the last sync. A source that cannot be read this time keeps them,
      *                       so a dropped connection never looks like an empty calendar.
      */
+    /** Remembers which stage (To-do / In progress / Complete) each status option of a database is in. */
+    private static void refreshStatusStages(Context context, String token, List<NotionSource> sources) {
+        try {
+            JSONObject saved = loadStatusStages(context);
+            long age = System.currentTimeMillis() - prefs(context).getLong(KEY_STATUS_STAGES_SYNC_MS, 0L);
+            boolean stale = age < 0L || age >= VIEW_FILTER_SYNC_INTERVAL_MS;
+            Set<String> seen = new HashSet<>();
+            boolean anyRead = false;
+            for (NotionSource src : sources) {
+                String dsId = normalizeUuid(src.dataSourceId);
+                if (dsId.isEmpty() || src.hasNoDateColumn() || !stale && saved.has(dsId)
+                        || CalendarWidgetProvider.isHiddenInAllProfiles(context, src.sourceKey)
+                        || !seen.add(dsId)) {
+                    continue;
+                }
+                HttpResult res = requestNotion(token, "GET", "/data_sources/" + src.dataSourceId, null, null);
+                if (res.code < 0) break; // offline: keep what is known
+                if (res.code != 200) continue;
+                JSONObject props = new JSONObject(res.body).optJSONObject("properties");
+                if (props == null) continue;
+                DS_SCHEMA_MEM_CACHE.put(src.dataSourceId, props);
+                saved.put(dsId, new JSONObject(StatusStage.parse(props)));
+                anyRead = true;
+            }
+            if (anyRead) {
+                SharedPreferences.Editor editor = prefs(context).edit()
+                        .putString(KEY_STATUS_STAGES, saved.toString());
+                if (stale) editor.putLong(KEY_STATUS_STAGES_SYNC_MS, System.currentTimeMillis());
+                editor.apply();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static JSONObject loadStatusStages(Context context) {
+        try {
+            return new JSONObject(prefs(context).getString(KEY_STATUS_STAGES, "{}"));
+        } catch (Exception e) {
+            return new JSONObject();
+        }
+    }
+
+    private static int stageOf(JSONObject stages, NotionSource src, String statusLabel) {
+        JSONObject byOption = TextUtils.isEmpty(statusLabel)
+                ? null : stages.optJSONObject(normalizeUuid(src.dataSourceId));
+        return byOption == null ? StatusStage.NONE : byOption.optInt(statusLabel, StatusStage.NONE);
+    }
+
     private static QueryBatchResult queryEventsForSources(
             Context context, String token, String ownerUserId, List<NotionSource> sources,
             List<NotionCachedEvent> previousEvents) {
+        refreshStatusStages(context, token, sources);
         List<NotionCachedEvent> allEvents = new ArrayList<>();
         String lastWarning = "";
         ZoneId zone = ZoneId.systemDefault();
@@ -3484,6 +3539,8 @@ public final class NotionManager {
         public final String liveNoteText;
         /** False when the page itself could not be read, so the live* values are unknown, not empty. */
         public final boolean pageLoaded;
+        /** Status option name -> {@link StatusStage} constant. */
+        Map<String, Integer> statusStages = Collections.emptyMap();
 
         NotionEditableSchema(String titlePropName, boolean dateEditable, String datePropName,
                              String endDatePropName, String statusPropName, String statusPropType,
@@ -3715,7 +3772,7 @@ public final class NotionManager {
         if (titleProp.isEmpty()) titleProp = "title";
         boolean dateEditable = "date".equals(src.datePropType);
 
-        return new NotionEditableSchema(
+        NotionEditableSchema schema = new NotionEditableSchema(
                 titleProp,
                 dateEditable,
                 src.datePropName,
@@ -3729,6 +3786,8 @@ public final class NotionManager {
                 liveNote,
                 pageLoaded
         );
+        schema.statusStages = StatusStage.parse(propsSchema);
+        return schema;
     }
 
     public static void createNotionEventAsync(
