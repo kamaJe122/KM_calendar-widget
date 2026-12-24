@@ -18,11 +18,18 @@ public class OpenActivity extends Activity {
     static final String EXTRA_DAY_MILLIS = "dayMillis";
     static final String EXTRA_EPOCH_DAY = "epochDay";
     static final String EXTRA_OPEN_CREATE = "openCreate";
+    static final String EXTRA_PICK_STATUS = "pickStatus";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         Intent src = getIntent();
+
+        if (src != null && src.getBooleanExtra(EXTRA_PICK_STATUS, false)) {
+            startActivity(new Intent(this, StatusPickActivity.class).putExtras(src));
+            finish();
+            return;
+        }
 
         Intent target = new Intent(this, MainActivity.class);
         target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);

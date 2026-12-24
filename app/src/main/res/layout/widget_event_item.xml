@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+<LinearLayout
     android:id="@+id/item_root"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
@@ -68,3 +72,14 @@
             android:textSize="12dp" />
     </LinearLayout>
 </LinearLayout>
+
+    <!-- Touch area of the status icon: much bigger than the icon itself. -->
+    <FrameLayout
+        android:id="@+id/item_status_tap"
+        android:layout_width="36dp"
+        android:layout_height="wrap_content"
+        android:layout_alignTop="@id/item_root"
+        android:layout_alignBottom="@id/item_root"
+        android:contentDescription="@string/change_status"
+        android:visibility="gone" />
+</RelativeLayout>

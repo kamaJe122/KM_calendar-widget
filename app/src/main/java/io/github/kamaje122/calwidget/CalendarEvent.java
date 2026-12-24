@@ -25,6 +25,7 @@ public final class CalendarEvent {
     public static final String EXTRA_CALENDAR_NAME = "km_calendar_name";
     public static final String EXTRA_ACCOUNT_NAME = "km_account_name";
     public static final String EXTRA_STATUS_LABEL = "km_status_label";
+    private static final String EXTRA_STATUS_STAGE = "km_status_stage";
     public static final String EXTRA_NOTION_URL = "km_notion_url";
     public static final String EXTRA_COLOR = "km_color";
     public static final String EXTRA_CALENDAR_COLOR = "km_calendar_color";
@@ -126,6 +127,7 @@ public final class CalendarEvent {
                 .putExtra(EXTRA_CALENDAR_NAME, calendarName)
                 .putExtra(EXTRA_ACCOUNT_NAME, accountName)
                 .putExtra(EXTRA_STATUS_LABEL, statusLabel)
+                .putExtra(EXTRA_STATUS_STAGE, statusStage)
                 .putExtra(EXTRA_NOTION_URL, notionUrl)
                 .putExtra(EXTRA_COLOR, color)
                 .putExtra(EXTRA_CALENDAR_COLOR, calendarColor)
@@ -151,6 +153,7 @@ public final class CalendarEvent {
         ev.calendarName = nonNull(intent.getStringExtra(EXTRA_CALENDAR_NAME));
         ev.accountName = nonNull(intent.getStringExtra(EXTRA_ACCOUNT_NAME));
         ev.statusLabel = nonNull(intent.getStringExtra(EXTRA_STATUS_LABEL));
+        ev.statusStage = intent.getIntExtra(EXTRA_STATUS_STAGE, StatusStage.NONE);
         ev.notionUrl = nonNull(intent.getStringExtra(EXTRA_NOTION_URL));
         ev.color = intent.getIntExtra(EXTRA_COLOR, 0xFF4285F4);
         ev.calendarColor = intent.getIntExtra(EXTRA_CALENDAR_COLOR, 0);

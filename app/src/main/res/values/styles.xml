@@ -44,4 +44,9 @@
         <item name="android:colorAccent">@android:color/white</item>
         <item name="android:windowBackground">@drawable/dialog_bg_dark_mono</item>
     </style>
+
+    <style name="Theme.KMCalendar.Overlay" parent="Theme.KMCalendar.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+    </style>
 </resources>

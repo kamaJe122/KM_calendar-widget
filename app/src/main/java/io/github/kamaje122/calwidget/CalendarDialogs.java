@@ -331,6 +331,12 @@ public final class CalendarDialogs {
 
         timeline.setListener(new MultiDayTimelineView.Listener() {
             @Override
+            public void onStatusClicked(CalendarEvent event) {
+                showStatusMenu(activity, event, palette,
+                        () -> onEventClicked(event), timeline::invalidate, inner, null);
+            }
+
+            @Override
             public void onEventClicked(CalendarEvent event) {
                 showEventEditorDialog(activity, event, current[0], -1, palette, inner);
             }
@@ -927,6 +933,7 @@ public final class CalendarDialogs {
         body.addView(makeSheetRow(activity, palette, LineIconView.NOTE, descInput));
 
         // ---- 🏷️ Notion status (shown when schema has status/select)
+        final boolean[] statusPicked = {false};
         LinearLayout statusCol = new LinearLayout(activity);
         statusCol.setOrientation(LinearLayout.VERTICAL);
         TextView statusLabel = new TextView(activity);
@@ -939,8 +946,35 @@ public final class CalendarDialogs {
         statusCol.addView(statusSpinner, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout statusRow = makeSheetRow(activity, palette, LineIconView.TAG, statusCol);
-        statusRow.setVisibility(View.GONE);
-        body.addView(statusRow);
+        final String[] currentStatus = {editingNotion ? existingEvent.statusLabel : ""};
+        TextView statusChip = makeChipButton(activity, "", palette.textPrimary, palette.chipBg, 14f);
+        final java.util.function.IntConsumer showStatus = stage -> statusChip.setText(
+                TextUtils.isEmpty(currentStatus[0]) ? "選擇狀態 ▾" : StatusStage.prefix(currentStatus[0] + " ▾",
+                        AppPrefs.isStatusIconShown(activity, AppPrefs.STATUS_ICON_IN_EDITOR)
+                                ? stage : StatusStage.NONE));
+        if (editingNotion) {
+            // Like Notion Calendar: right under the title, and a picked status is saved at once.
+            statusSpinner.setVisibility(View.GONE);
+            showStatus.accept(existingEvent.statusStage);
+            statusChip.setPadding(dp(activity, 12), 0, dp(activity, 12), 0);
+            LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 36));
+            chipLp.topMargin = dp(activity, 4);
+            statusCol.addView(statusChip, chipLp);
+            statusChip.setOnClickListener(v -> {
+                existingEvent.statusLabel = currentStatus[0];
+                showStatusMenu(activity, existingEvent, palette, null, () -> {
+                    currentStatus[0] = existingEvent.statusLabel;
+                    showStatus.accept(existingEvent.statusStage);
+                    statusPicked[0] = true;
+                }, callbacks, null);
+            });
+            statusRow.setVisibility(TextUtils.isEmpty(currentStatus[0]) ? View.GONE : View.VISIBLE);
+            body.addView(statusRow, body.indexOfChild(titleRow) + 1);
+        } else {
+            statusRow.setVisibility(View.GONE);
+            body.addView(statusRow);
+        }
 
         // ---- 🔗 Open Notion page
         if (editingNotion && !TextUtils.isEmpty(existingEvent.notionUrl)) {
@@ -1444,7 +1478,7 @@ public final class CalendarDialogs {
         final List<String> statusValues = new ArrayList<>();
         final java.util.function.Consumer<String> loadNotionSchema = srcKey -> {
             activeNotionSchema[0] = null;
-            statusRow.setVisibility(View.GONE);
+            if (!editingNotion) statusRow.setVisibility(View.GONE);
             baseStatusPos[0] = 0;
             String pid = editingNotion ? existingEvent.notionPageId : null;
             NotionManager.fetchEditableSchemaAsync(activity, srcKey, pid, new NotionManager.SchemaCallback() {
@@ -1477,7 +1511,17 @@ public final class CalendarDialogs {
                     startDateTv.setEnabled(dateOk);
                     endDateTv.setEnabled(dateOk);
 
-                    if (!TextUtils.isEmpty(schema.statusPropName) && !schema.statusOptions.isEmpty()) {
+                    boolean hasStatus = !TextUtils.isEmpty(schema.statusPropName)
+                            && !schema.statusOptions.isEmpty();
+                    if (hasStatus && editingNotion) {
+                        statusLabel.setText("Notion 欄位：" + schema.statusPropName);
+                        if (!statusPicked[0] && !TextUtils.isEmpty(schema.liveStatus)) {
+                            currentStatus[0] = schema.liveStatus;
+                            showStatus.accept(schema.statusStages.getOrDefault(
+                                    schema.liveStatus, StatusStage.NONE));
+                        }
+                        statusRow.setVisibility(View.VISIBLE);
+                    } else if (hasStatus) {
                         statusValues.clear();
                         statusValues.add("");
                         statusValues.addAll(schema.statusOptions);
@@ -1495,10 +1539,8 @@ public final class CalendarDialogs {
                         String target;
                         if (isCopyDraft && !TextUtils.isEmpty(draft.notionStatus)) {
                             target = draft.notionStatus;
-                        } else if (!TextUtils.isEmpty(schema.liveStatus)) {
-                            target = schema.liveStatus;
                         } else {
-                            target = editingNotion ? existingEvent.statusLabel : "";
+                            target = "";
                         }
                         int sel = 0;
                         for (int i = 1; i < statusValues.size(); i++) {
@@ -1593,7 +1635,9 @@ public final class CalendarDialogs {
                 if (editingNotion) {
                     copied.preferredNotionSourceKey = existingEvent.sourceKey;
                     int sp = statusSpinner.getSelectedItemPosition();
-                    if (statusRow.getVisibility() == View.VISIBLE && sp > 0 && sp < statusValues.size()) {
+                    if (editingNotion) {
+                        copied.notionStatus = currentStatus[0];
+                    } else if (statusRow.getVisibility() == View.VISIBLE && sp > 0 && sp < statusValues.size()) {
                         copied.notionStatus = statusValues.get(sp);
                     } else {
                         copied.notionStatus = existingEvent.statusLabel != null ? existingEvent.statusLabel : "";
@@ -1736,7 +1780,8 @@ public final class CalendarDialogs {
                     return;
                 }
                 int sp = statusSpinner.getSelectedItemPosition();
-                final String chosenStatus = statusRow.getVisibility() == View.VISIBLE
+                // When editing, the status was already saved the moment it was picked.
+                final String chosenStatus = !editingNotion && statusRow.getVisibility() == View.VISIBLE
                         && sp > 0 && sp < statusValues.size() ? statusValues.get(sp) : "";
                 String noteText = descInput.getText().toString().trim();
                 final String movedLocation = movingToNotion ? locInput.getText().toString().trim() : "";
@@ -1955,7 +2000,7 @@ public final class CalendarDialogs {
             if (showDestSpinner && Math.max(0, destSpinner.getSelectedItemPosition()) != baseDestPos[0]) {
                 return true;
             }
-            if (statusRow.getVisibility() == View.VISIBLE
+            if (!editingNotion && statusRow.getVisibility() == View.VISIBLE
                     && statusSpinner.getSelectedItemPosition() != baseStatusPos[0]) {
                 return true;
             }
@@ -2031,6 +2076,179 @@ public final class CalendarDialogs {
                     : WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE));
             w.clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
         }
+    }
+
+    // =====================================================================================
+    // 2b) Status menu: pick a status and it is written to Notion at once
+    // =====================================================================================
+
+    private static final String[] STAGE_NAMES = {"", "待辦（To-do）", "進行中（In progress）", "完成（Complete）"};
+
+    /**
+     * @param openEvent opens the event itself; adds a button for it (null = no button)
+     * @param repaint   run whenever {@code ev} changed: after picking, and again if saving failed
+     * @param onClosed  run when nothing is left on screen: cancelled, saved, or the error was closed
+     */
+    static void showStatusMenu(Activity activity, CalendarEvent ev, AppTheme.Palette palette,
+                               Runnable openEvent, Runnable repaint, Callbacks callbacks, Runnable onClosed) {
+        final Runnable closed = onClosed != null ? onClosed : () -> {
+        };
+        LinearLayout list = new LinearLayout(activity);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(dp(activity, 12), dp(activity, 4), dp(activity, 12), dp(activity, 4));
+        TextView message = new TextView(activity);
+        message.setText("正在讀取狀態選項…");
+        message.setTextSize(14f);
+        message.setTextColor(palette.textSecondary);
+        message.setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10));
+        list.addView(message);
+        ScrollView scroll = new ScrollView(activity);
+        scroll.addView(list);
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
+                .setTitle(ev.title)
+                .setView(scroll)
+                .setNegativeButton("取消", null);
+        if (openEvent != null) builder.setNeutralButton("開啟行程", (d, w) -> openEvent.run());
+        AlertDialog dialog = builder.create();
+        final boolean[] picked = {false};
+        dialog.setOnDismissListener(d -> {
+            if (!picked[0]) closed.run();
+        });
+        dialog.show();
+
+        NotionManager.fetchStatusFieldAsync(activity, ev.sourceKey, ev.notionPageId,
+                new NotionManager.StatusFieldCallback() {
+            @Override
+            public void onReady(NotionManager.StatusField field) {
+                if (!dialog.isShowing()) return;
+                message.setText("Notion 欄位：" + field.propName);
+                for (int stage : new int[]{StatusStage.TODO, StatusStage.IN_PROGRESS,
+                        StatusStage.COMPLETE, StatusStage.NONE}) {
+                    boolean first = true;
+                    for (NotionManager.StatusOption option : field.options) {
+                        if (option.stage != stage) continue;
+                        if (first && stage != StatusStage.NONE) {
+                            TextView header = new TextView(activity);
+                            header.setText(StatusStage.prefix(" " + STAGE_NAMES[stage], stage));
+                            header.setTextSize(13f);
+                            header.setTextColor(palette.textSecondary);
+                            header.setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 2));
+                            list.addView(header);
+                        }
+                        first = false;
+                        boolean current = option.name.equals(ev.statusLabel);
+                        list.addView(makeStatusOptionRow(activity, palette, option, current, () -> {
+                            picked[0] = !current;
+                            dialog.dismiss();
+                            if (!current) {
+                                saveStatus(activity, ev, field, option, repaint, callbacks, closed);
+                            }
+                        }));
+                    }
+                }
+            }
+
+            @Override
+            public void onError(String error) {
+                message.setText(error);
+            }
+        });
+    }
+
+    private static View makeStatusOptionRow(Activity activity, AppTheme.Palette palette,
+                                            NotionManager.StatusOption option, boolean current, Runnable onPick) {
+        LinearLayout row = new LinearLayout(activity);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(activity, 46));
+        row.setPadding(dp(activity, 12), 0, dp(activity, 12), 0);
+        TextView pill = new TextView(activity);
+        pill.setText(option.name);
+        pill.setTextSize(15f);
+        pill.setTextColor(palette.textPrimary);
+        pill.setPadding(dp(activity, 12), dp(activity, 5), dp(activity, 12), dp(activity, 5));
+        pill.setBackground(roundedBg(palette.isMonochrome ? palette.chipBg
+                : notionOptionColor(option.color, palette.isDark), dp(activity, 14)));
+        LinearLayout pillBox = new LinearLayout(activity);
+        pillBox.addView(pill);
+        row.addView(pillBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (current) {
+            TextView check = new TextView(activity);
+            check.setText("✓");
+            check.setTextSize(18f);
+            check.setTextColor(palette.selectedStroke);
+            check.setContentDescription("目前狀態");
+            row.addView(check);
+        }
+        applyRipple(row, false);
+        row.setOnClickListener(v -> onPick.run());
+        return row;
+    }
+
+    /** Background of a Notion option tag, in Notion's own light and dark colors. */
+    private static int notionOptionColor(String name, boolean dark) {
+        switch (name) {
+            case "brown":
+                return dark ? 0xFF603B2C : 0xFFEEE0DA;
+            case "orange":
+                return dark ? 0xFF854C1D : 0xFFFADEC9;
+            case "yellow":
+                return dark ? 0xFF89632A : 0xFFFDECC8;
+            case "green":
+                return dark ? 0xFF2B593F : 0xFFDBEDDB;
+            case "blue":
+                return dark ? 0xFF28456C : 0xFFD3E5EF;
+            case "purple":
+                return dark ? 0xFF492F64 : 0xFFE8DEEE;
+            case "pink":
+                return dark ? 0xFF69314C : 0xFFF5E0E9;
+            case "red":
+                return dark ? 0xFF6E3630 : 0xFFFFE2DD;
+            default:
+                return dark ? 0xFF5A5A5A : 0xFFE3E2E0;
+        }
+    }
+
+    /** Shows the new status right away and puts the old one back if Notion does not accept it. */
+    private static void saveStatus(Activity activity, CalendarEvent ev, NotionManager.StatusField field,
+                                   NotionManager.StatusOption option, Runnable repaint,
+                                   Callbacks callbacks, Runnable closed) {
+        final Context app = activity.getApplicationContext();
+        final String oldLabel = ev.statusLabel;
+        final int oldStage = ev.statusStage;
+        ev.statusLabel = option.name;
+        ev.statusStage = option.stage;
+        repaint.run();
+        NotionManager.updateStatusAsync(activity, ev.sourceKey, ev.notionPageId, field, option.name,
+                new NotionManager.MutationCallback() {
+                    @Override
+                    public void onSuccess() {
+                        EventReminderManager.scheduleAsync(app);
+                        Toast.makeText(app, "✅ 狀態已改為「" + option.name + "」", Toast.LENGTH_SHORT).show();
+                        if (callbacks != null) callbacks.onEventsMutated();
+                        closed.run();
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        if (option.name.equals(ev.statusLabel)) { // not changed again in the meantime
+                            ev.statusLabel = oldLabel;
+                            ev.statusStage = oldStage;
+                            repaint.run();
+                        }
+                        if (activity.isFinishing() || activity.isDestroyed()) {
+                            Toast.makeText(app, "狀態沒有改成功：" + message, Toast.LENGTH_LONG).show();
+                            closed.run();
+                            return;
+                        }
+                        new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
+                                .setTitle("狀態沒有改成功")
+                                .setMessage(message)
+                                .setPositiveButton("好", null)
+                                .setOnDismissListener(d -> closed.run())
+                                .show();
+                    }
+                });
     }
 
     // =====================================================================================

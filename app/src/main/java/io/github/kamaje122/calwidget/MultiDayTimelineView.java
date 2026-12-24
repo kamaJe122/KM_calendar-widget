@@ -45,6 +45,12 @@ public final class MultiDayTimelineView extends View {
 
     public interface Listener {
         void onEventClicked(CalendarEvent event);
+
+        /** The status icon in front of an event's title was tapped. */
+        default void onStatusClicked(CalendarEvent event) {
+            onEventClicked(event);
+        }
+
         void onDayHeaderClicked(LocalDate date);
         void onEmptySlotClicked(LocalDate date, int hour);
         void onSwipePeriod(int deltaDays);
@@ -74,6 +80,7 @@ public final class MultiDayTimelineView extends View {
         final int endCol;
         int lane;
         final RectF hitRect = new RectF();
+        final RectF statusRect = new RectF();
 
         AllDaySpan(CalendarEvent event, int startCol, int endCol) {
             this.event = event;
@@ -91,6 +98,7 @@ public final class MultiDayTimelineView extends View {
         int spanSubCols = 1;
         int totalSubCols;
         final RectF hitRect = new RectF();
+        final RectF statusRect = new RectF();
 
         TimedBlock(CalendarEvent event, int col, float startMin, float endMin) {
             this.event = event;
@@ -1163,6 +1171,25 @@ public final class MultiDayTimelineView extends View {
         }
     }
 
+    private void clickEvent(CalendarEvent event, boolean onStatus) {
+        if (listener == null) return;
+        if (onStatus) {
+            listener.onStatusClicked(event);
+        } else {
+            listener.onEventClicked(event);
+        }
+    }
+
+    /** Touch area around a status icon: bigger than the icon, but never most of the event. */
+    private void setStatusRect(RectF out, RectF hit, CalendarEvent event, float iconLeft, float centerY) {
+        out.setEmpty();
+        if (hit.isEmpty() || stageOf(event) == StatusStage.NONE || TextUtils.isEmpty(event.notionPageId)) return;
+        float right = iconLeft + StatusStage.width(stageOf(event), eventTitlePaint)
+                + dp(columnCount >= 7 ? 2f : 10f);
+        out.set(hit.left, Math.max(hit.top, centerY - dp(20f)),
+                Math.min(right, hit.left + hit.width() * 0.6f), Math.min(hit.bottom, centerY + dp(20f)));
+    }
+
     private void handleSingleTap(float x, float y) {
         float gutterW = getGutterWidth();
         float rightPad = getRightPadding();
@@ -1179,7 +1206,7 @@ public final class MultiDayTimelineView extends View {
             for (int i = allDaySpans.size() - 1; i >= 0; i--) {
                 AllDaySpan span = allDaySpans.get(i);
                 if (!span.hitRect.isEmpty() && span.hitRect.contains(x, y)) {
-                    if (listener != null) listener.onEventClicked(span.event);
+                    clickEvent(span.event, span.statusRect.contains(x, y));
                     return;
                 }
             }
@@ -1205,7 +1232,7 @@ public final class MultiDayTimelineView extends View {
         for (int i = timedBlocks.size() - 1; i >= 0; i--) {
             TimedBlock b = timedBlocks.get(i);
             if (!b.hitRect.isEmpty() && b.hitRect.contains(x, y)) {
-                if (listener != null) listener.onEventClicked(b.event);
+                clickEvent(b.event, b.statusRect.contains(x, y));
                 return;
             }
         }
@@ -1328,6 +1355,7 @@ public final class MultiDayTimelineView extends View {
                 b.hitRect.setEmpty();
             }
 
+            b.statusRect.setEmpty();
             if (bottom < scrollYOffset - dp(20) || top > scrollYOffset + viewportH + dp(20)) {
                 continue;
             }
@@ -1353,6 +1381,10 @@ public final class MultiDayTimelineView extends View {
             if (textW > dp(8f) && visibleH >= dp(12f)) {
                 int baseTxt = AppTheme.textColorOnPill(dispTimedColor);
                 eventTitlePaint.setColor(isBeingDragged ? ((baseTxt & 0x00FFFFFF) | 0x66000000) : baseTxt);
+                float iconY = contentTop + (visibleH < dp(29f)
+                        ? visibleH * 0.5f : dp(2.2f) + eventTitlePaint.getTextSize() * 0.6f);
+                setStatusRect(b.statusRect, b.hitRect, b.event,
+                        textLeft - horizScrollPx, iconY + pinnedH - scrollYOffset);
                 if (visibleH < dp(29f)) {
                     float iconW = StatusStage.draw(canvas, stageOf(b.event),
                             textLeft, contentTop + visibleH * 0.5f, eventTitlePaint);
@@ -1519,10 +1551,12 @@ public final class MultiDayTimelineView extends View {
             // Keep spanning all-day title pinned inside the visible left edge
             float textStartX = Math.max(left + spanStripeW + dp(4.5f), gutterW + dp(4.5f));
             float availW = (Math.min(right, gridRightEdge) - dp(4f)) - textStartX;
+            span.statusRect.setEmpty();
             if (availW > dp(8f)) {
                 eventTitlePaint.setTextSize(sp(11f));
                 int baseTxt = AppTheme.textColorOnPill(dispSpanColor);
                 eventTitlePaint.setColor(isBeingDragged ? ((baseTxt & 0x00FFFFFF) | 0x66000000) : baseTxt);
+                setStatusRect(span.statusRect, span.hitRect, span.event, textStartX, (top + bottom) * 0.5f);
                 float iconW = StatusStage.draw(canvas, stageOf(span.event),
                         textStartX, (top + bottom) * 0.5f, eventTitlePaint);
                 CharSequence ellip = TextUtils.ellipsize(
