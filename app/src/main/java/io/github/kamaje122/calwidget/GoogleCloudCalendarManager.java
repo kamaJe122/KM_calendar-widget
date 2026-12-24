@@ -677,9 +677,13 @@ public final class GoogleCloudCalendarManager {
     // 3. Silent Token Resolution & Auto-Refresh (GMS + Desktop Refresh Token)
     // =========================================================================
 
+    /** Why the last token request came back empty. Never holds a token. */
+    private static volatile String sTokenError = "";
+
     private static String obtainValidAccessTokenBlocking(
             Context context, String accountEmail, boolean forceInvalidateFirst) {
         Context appCtx = context.getApplicationContext();
+        sTokenError = "";
         SharedPreferences sp = prefs(appCtx);
         String targetEmail = accountEmail == null ? "" : accountEmail.trim();
         if (targetEmail.isEmpty()) {
@@ -732,7 +736,9 @@ public final class GoogleCloudCalendarManager {
                         return newTok;
                     }
                 }
-            } catch (Exception ignored) {
+                sTokenError = "更新授權被拒 " + resp.code + " " + resp.errorMsg;
+            } catch (Exception e) {
+                sTokenError = "更新授權失敗 " + e.getClass().getSimpleName();
             }
         }
 
@@ -764,7 +770,10 @@ public final class GoogleCloudCalendarManager {
                             .apply();
                     return newTok;
                 }
-            } catch (Exception ignored) {
+                sTokenError = "需要重新按一次「允許」授權";
+            } catch (Exception e) {
+                sTokenError = "向手機取得授權失敗 " + e.getClass().getSimpleName()
+                        + (e.getMessage() == null ? "" : " " + e.getMessage());
             }
         }
         return "";
@@ -926,7 +935,11 @@ public final class GoogleCloudCalendarManager {
                     token = obtainValidAccessTokenBlocking(appCtx, bind.accountName, false);
                     tokenByEmail.put(bind.accountName, token);
                 }
-                if (token.isEmpty()) continue;
+                if (token.isEmpty()) {
+                    lastErr = "HTTP 401: " + (sTokenError.isEmpty()
+                            ? "尚未取得有效的 Google OAuth 權杖" : sTokenError);
+                    continue;
+                }
 
                 Uri rowUri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, localId);
                 try (Cursor rc = cr.query(rowUri, proj,
@@ -992,6 +1005,7 @@ public final class GoogleCloudCalendarManager {
                                 ? syncId
                                 : buildGoogleInstanceId(masterSyncId, origInstTime, origAllDay);
                         if (instanceCloudId.isEmpty()) {
+                            lastErr = "這個重複活動本身還沒有 Google 編號";
                             continue;
                         }
 

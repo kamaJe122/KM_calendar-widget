@@ -844,6 +844,7 @@ public final class CalendarDataRepository {
             long beginMillis,
             long endMillis,
             EventColorSelection colorSelection) {
+        sLastWriteError = "";
         if (meta == null || meta.eventId < 0 || !hasWritePermission(context)) return -1L;
         ContentResolver cr = context.getContentResolver();
         long syncCal = meta.calendarId > 0 ? meta.calendarId : targetCalendarId;
@@ -878,6 +879,16 @@ public final class CalendarDataRepository {
 
             long resultId;
             if (scope == EDIT_SCOPE_SINGLE) {
+                // The screen can still show the series for an occurrence that was changed a moment ago
+                // (here or on another device). Change that row; a second one would show the event twice.
+                SystemEventMeta changed = inspectSystemEvent(context,
+                        findExistingExceptionId(cr, series, origInstance));
+                if (changed != null) {
+                    boolean ok = plainUpdate(context, changed, -1L, title, location, description,
+                            allDay, startDate, endDate, beginMillis, endMillis, colorSelection);
+                    if (ok) finishMutation(context, syncCal);
+                    return ok ? changed.eventId : -1L;
+                }
                 ensureSeriesHasDuration(cr, series);
                 ContentValues ex = new ContentValues();
                 ex.put(CalendarContract.Events.ORIGINAL_INSTANCE_TIME, origInstance);
@@ -936,7 +947,8 @@ public final class CalendarDataRepository {
 
             if (resultId >= 0) finishMutation(context, syncCal);
             return resultId;
-        } catch (RuntimeException ignored) {
+        } catch (RuntimeException e) {
+            sLastWriteError = describe(e);
         }
         return -1L;
     }
@@ -963,6 +975,17 @@ public final class CalendarDataRepository {
         int scope = onlyThisInstance ? EDIT_SCOPE_SINGLE : EDIT_SCOPE_ALL;
         return updateSystemEvent(context, meta, scope, targetCalendarId, originalBeginMillis, originalAllDay,
                 title, location, description, allDay, startDate, endDate, beginMillis, endMillis, null) >= 0;
+    }
+
+    /** Why Android's calendar storage refused the last edit or deletion; empty when it gave no reason. */
+    private static volatile String sLastWriteError = "";
+
+    static String lastWriteError() {
+        return sLastWriteError;
+    }
+
+    private static String describe(RuntimeException e) {
+        return e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage());
     }
 
     private static void applyEventColorValues(
@@ -1260,6 +1283,7 @@ public final class CalendarDataRepository {
      */
     public static boolean deleteSystemEvent(
             Context context, SystemEventMeta meta, int scope, long instanceBeginMillis, boolean instanceAllDay) {
+        sLastWriteError = "";
         if (meta == null || !hasWritePermission(context)) return false;
         if (!meta.recurring) return deleteSystemEvent(context, meta.eventId);
         ContentResolver cr = context.getContentResolver();
@@ -1326,7 +1350,8 @@ public final class CalendarDataRepository {
                 CalendarWidgetProvider.updateAll(context);
             }
             return ok;
-        } catch (RuntimeException ignored) {
+        } catch (RuntimeException e) {
+            sLastWriteError = describe(e);
         }
         return false;
     }

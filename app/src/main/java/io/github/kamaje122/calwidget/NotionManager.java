@@ -2040,6 +2040,8 @@ public final class NotionManager {
             ce.statusLabel = nev.statusLabel == null ? "" : nev.statusLabel;
             ce.statusStage = stageOf(stages, src, ce.statusLabel);
             ce.location = nev.address == null ? "" : MapLinks.label(nev.address.text);
+            ce.mapTarget = nev.address == null ? ""
+                    : nev.address.map.isEmpty() ? nev.address.text : nev.address.map;
             ce.notionUrl = nev.notionUrl == null ? "" : nev.notionUrl;
             int baseColor = sourceColors.getOrDefault(nev.sourceKey, NOTION_PALETTE[0]);
             ce.color = AppTheme.normalizePillColor(

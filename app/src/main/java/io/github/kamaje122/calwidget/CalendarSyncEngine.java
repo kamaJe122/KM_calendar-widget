@@ -136,6 +136,8 @@ public final class CalendarSyncEngine {
     private static volatile Object sSystemSyncObserverHandle = null;
     private static volatile boolean sWasAnySyncActive = false;
     private static volatile Runnable sPendingDirectMutationFlush = null;
+    /** Why Google refused the last direct upload; empty once everything went through. */
+    private static volatile String sLastUploadError = "";
 
     private CalendarSyncEngine() {
     }
@@ -267,6 +269,7 @@ public final class CalendarSyncEngine {
             long started = sMutationStartMs > 0L ? sMutationStartMs : System.currentTimeMillis();
             GoogleCloudCalendarManager.FlushResult res =
                     GoogleCloudCalendarManager.flushDirtyEventsBlocking(appCtx);
+            sLastUploadError = res.lastError;
             if (res.attemptedDirectApi && res.remainingDirty == 0) {
                 long elapsedMs = Math.max(120L, System.currentTimeMillis() - started);
                 String secStr = String.format(Locale.US, "%.1f", elapsedMs / 1000.0);
@@ -323,6 +326,7 @@ public final class CalendarSyncEngine {
                 }
                 GoogleCloudCalendarManager.FlushResult flushRes =
                         GoogleCloudCalendarManager.flushDirtyEventsBlocking(appCtx);
+                sLastUploadError = flushRes.lastError;
                 long now = System.currentTimeMillis();
                 int pulled = 0;
                 if (showPullBanner || (now - sLastDirectAutoPullMs) >= 12_000L) {
@@ -611,10 +615,28 @@ public final class CalendarSyncEngine {
         }
     }
 
+    /** "HTTP 403: Forbidden" → "沒有修改權限（HTTP 403: Forbidden）". */
+    static String explainUploadError(String error) {
+        String why = error.startsWith("HTTP 401") ? "Google 授權已失效，請重新連結帳號"
+                : error.startsWith("HTTP 403") ? "沒有修改權限，或 Google 暫時限制次數"
+                : error.startsWith("HTTP 404") || error.startsWith("HTTP 410") ? "Google 上找不到這個行程"
+                : error.startsWith("HTTP 400") ? "Google 不接受這次的內容"
+                : error.startsWith("HTTP -1") ? "網路連線失敗"
+                : error.startsWith("HTTP 5") ? "Google 伺服器暫時異常" : "上傳失敗";
+        String raw = error.replaceAll("\\s+", " ").trim();
+        return why + "（" + (raw.length() > 120 ? raw.substring(0, 120) + "…" : raw) + "）";
+    }
+
+    private static String notReceivedMessage(DirtyReport report) {
+        return "⚠️ Google 還沒收到 " + report.totalDirty + " 筆修改：" + explainUploadError(sLastUploadError)
+                + " · 點此查看";
+    }
+
     private static void startVerificationLoop(Context appCtx, Set<Account> accounts) {
         final int gen = ++sWatchGeneration;
         DirtyReport initial = inspectDirtyQueue(appCtx);
         if (initial.totalDirty == 0) {
+            sLastUploadError = "";
             for (Account acc : accounts) {
                 dispatchStage2FullSyncAndWakeGoogleApp(acc);
             }
@@ -623,8 +645,9 @@ public final class CalendarSyncEngine {
             return;
         }
 
-        emitState(STATE_SYNCING,
-                "🔄 正在秒速同步至 Google 雲端（" + initial.totalDirty + " 筆變更上傳中…）", initial);
+        emitState(STATE_SYNCING, sLastUploadError.isEmpty()
+                ? "🔄 正在秒速同步至 Google 雲端（" + initial.totalDirty + " 筆變更上傳中…）"
+                : "⚠️ Google 沒有收下：" + explainUploadError(sLastUploadError) + "，改由手機系統重送…", initial);
 
         // Poll dirty queue every 250ms up to 8 seconds so we detect cloud confirmation to the quarter-second
         schedulePollStep(appCtx, accounts, gen, 1);
@@ -638,6 +661,7 @@ public final class CalendarSyncEngine {
             long elapsedMs = Math.max(100L, System.currentTimeMillis() - sMutationStartMs);
 
             if (report.totalDirty == 0) {
+                sLastUploadError = "";
                 for (Account acc : accounts) {
                     dispatchStage2FullSyncAndWakeGoogleApp(acc);
                 }
@@ -658,7 +682,9 @@ public final class CalendarSyncEngine {
             // Surface actionable blocker warning early (at 2.25s) if Battery Saver or Sync Off is blocking!
             if (step >= 9 && (report.batterySaverOn || report.masterSyncOff || !report.disabledSyncAccounts.isEmpty())) {
                 String warn;
-                if (report.batterySaverOn) {
+                if (!sLastUploadError.isEmpty()) {
+                    warn = notReceivedMessage(report);
+                } else if (report.batterySaverOn) {
                     warn = "⚡ 省電模式正在延遲 Google 背景同步（" + report.totalDirty + " 筆待上傳 · 點此一鍵設定無限制）";
                 } else {
                     warn = "⚠️ 系統日曆自動同步已關閉（" + report.totalDirty + " 筆待上傳 · 點此一鍵開啟）";
@@ -673,8 +699,9 @@ public final class CalendarSyncEngine {
             if (step < 32) { // up to 8.0s (32 * 250ms)
                 schedulePollStep(appCtx, accounts, gen, step + 1);
             } else {
-                emitState(STATE_BLOCKED,
-                        "⏳ 尚有 " + report.totalDirty + " 筆變更等待 Google 背景處理（點此查看診斷／強制重送）",
+                emitState(STATE_BLOCKED, sLastUploadError.isEmpty()
+                        ? "⏳ 尚有 " + report.totalDirty + " 筆變更等待 Google 背景處理（點此查看診斷／強制重送）"
+                        : notReceivedMessage(report),
                         report);
             }
         }), 250L);
@@ -747,8 +774,9 @@ public final class CalendarSyncEngine {
                 CalendarContract.Events.CALENDAR_DISPLAY_NAME,
                 CalendarContract.Calendars.ACCOUNT_NAME,
                 CalendarContract.Calendars.ACCOUNT_TYPE,
-                CalendarContract.Calendars.SYNC_EVENTS
+                CalendarContract.Events.CALENDAR_ID
         };
+        Set<Long> neverUploaded = loadCalendarsNeverUploaded(context);
         String sel = CalendarContract.Events.DIRTY + " = 1 AND "
                 + CalendarContract.Calendars.ACCOUNT_TYPE + " != ?";
         String[] args = {CalendarContract.ACCOUNT_TYPE_LOCAL};
@@ -758,7 +786,7 @@ public final class CalendarSyncEngine {
                 CalendarContract.Events._ID + " DESC")) {
             if (c != null) {
                 while (c.moveToNext()) {
-                    if (!c.isNull(7) && c.getInt(7) == 0) continue; // unsynced local-only calendar
+                    if (neverUploaded.contains(c.getLong(7))) continue;
                     String accName = c.getString(5);
                     String accType = c.getString(6);
                     if (TextUtils.isEmpty(accName) || TextUtils.isEmpty(accType)) continue;
@@ -784,6 +812,25 @@ public final class CalendarSyncEngine {
 
         return new DirtyReport(total, deletions, mutations, items, dirtyAccounts,
                 batterySaver, masterSyncOff, disabledAccounts, anyActive);
+    }
+
+    /**
+     * Calendars whose changes are never sent anywhere: sync switched off, or read-only. This has to be
+     * read from Calendars; Events rejects SYNC_EVENTS as an "Invalid column", which used to make every
+     * count above come out as 0 and the app report "synced" for changes that never left the phone.
+     */
+    private static Set<Long> loadCalendarsNeverUploaded(Context context) {
+        Set<Long> out = new HashSet<>();
+        try (Cursor c = context.getContentResolver().query(
+                CalendarContract.Calendars.CONTENT_URI,
+                new String[]{CalendarContract.Calendars._ID},
+                CalendarContract.Calendars.SYNC_EVENTS + " = 0 OR "
+                        + CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL + " < "
+                        + CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR, null, null)) {
+            while (c != null && c.moveToNext()) out.add(c.getLong(0));
+        } catch (RuntimeException ignored) {
+        }
+        return out;
     }
 
     private static Set<Account> loadSyncedAccounts(Context context) {
@@ -893,6 +940,14 @@ public final class CalendarSyncEngine {
                         + "新增／修改／刪除／拖曳行程皆由 App 直接寫入 googleapis.com（約 0.4～0.8 秒），完全繞過 Android 省電模式與背景排程延遲！")
                         : "⚪ 尚未連結官方 API 直連（目前使用 Android 系統背景 SyncAdapter）\n連結後即可像 Notion 一樣 0.5 秒 HTTPS 直寫 Google 雲端，無視 15% 省電模式限制。",
                 hasDirectApi ? (palette.isMonochrome ? palette.textPrimary : 0xFF1E8E3E) : palette.selectedStroke);
+
+        if (report.totalDirty > 0 && !sLastUploadError.isEmpty()) {
+            addStatusCard(activity, root, palette, "⚠️ 最近一次上傳 Google 沒有成功",
+                    explainUploadError(sLastUploadError)
+                            + "\n修改已存在手機裡，會自動再試。App 版本 v"
+                            + AppUpdater.getCurrentVersionName(activity),
+                    AppTheme.warningText(palette));
+        }
 
         // 1. Notion Pipeline Card
         addStatusCard(activity, root, palette,
