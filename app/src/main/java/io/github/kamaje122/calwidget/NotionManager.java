@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.TextUtils;
 
 import org.json.JSONArray;
@@ -20,8 +21,11 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.InetSocketAddress;
+import java.net.ProtocolException;
+import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.net.URLDecoder;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -858,6 +862,7 @@ public final class NotionManager {
                 postErr(callback, "正在同步 Notion 中，請稍候…");
                 return;
             }
+            final long startedAt = SystemClock.elapsedRealtime();
             try {
                 String token = getToken(appContext);
                 if (token.isEmpty()) {
@@ -996,7 +1001,7 @@ public final class NotionManager {
 
                 CachedWorkspace newWs = new CachedWorkspace(
                         workspaceName, discoveredSources, discoveredDbs, qRes.events, qRes.diagnosticNote);
-                saveCache(appContext, newWs);
+                saveSyncedCache(appContext, newWs, startedAt);
                 prefs(appContext).edit()
                         .putString(KEY_WORKSPACE_NAME, workspaceName)
                         .putString(KEY_OWNER_USER_ID, ownerUserId)
@@ -1735,6 +1740,7 @@ public final class NotionManager {
 
         EXECUTOR.execute(() -> {
             if (!SYNC_IN_PROGRESS.compareAndSet(false, true)) return;
+            final long startedAt = SystemClock.elapsedRealtime();
             try {
                 CachedWorkspace ws = loadCache(appContext);
                 if (ws == null || ws.sources.isEmpty()) {
@@ -1753,7 +1759,7 @@ public final class NotionManager {
                         appContext, token, ownerUserId, sources, ws.events);
                 CachedWorkspace updated = new CachedWorkspace(
                         ws.workspaceName, sources, ws.databases, qRes.events, qRes.diagnosticNote);
-                saveCache(appContext, updated);
+                saveSyncedCache(appContext, updated, startedAt);
                 prefs(appContext).edit().putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis()).apply();
                 CalendarWidgetProvider.updateAll(appContext);
                 if (callback != null) {
@@ -3602,7 +3608,7 @@ public final class NotionManager {
             if (callback != null) MAIN_HANDLER.post(() -> callback.onError("尚未設定 Notion Token"));
             return;
         }
-        EXECUTOR.execute(() -> {
+        READ_IO.execute(() -> {
             try {
                 NotionSource src = findSourceByKey(appContext, sourceKey);
                 if (src == null) {
@@ -3646,8 +3652,65 @@ public final class NotionManager {
         void onError(String message);
     }
 
-    /** Not the sync thread: opening the menu or saving a status must not wait for a running sync. */
-    private static final ExecutorService STATUS_IO = Executors.newSingleThreadExecutor();
+    // What the user is waiting for never queues behind a sync, which can take minutes with many views.
+    private static final ExecutorService READ_IO = Executors.newSingleThreadExecutor();
+    private static final ExecutorService WRITE_IO = Executors.newSingleThreadExecutor();
+
+    /** A page written from this app; {@code page} is null when it was moved to the trash. */
+    private static final class PageWrite {
+        final long at = SystemClock.elapsedRealtime();
+        final String dataSourceId;
+        final JSONObject page;
+
+        PageWrite(String dataSourceId, JSONObject page) {
+            this.dataSourceId = dataSourceId;
+            this.page = page;
+        }
+    }
+
+    private static final Map<String, PageWrite> RECENT_WRITES = new LinkedHashMap<>();
+
+    private static synchronized void applyWrite(
+            Context context, String pageId, String dataSourceId, JSONObject pageOrNull) {
+        RECENT_WRITES.put(normalizeUuid(pageId), new PageWrite(dataSourceId, pageOrNull));
+        if (pageOrNull == null) {
+            removePageFromLocalCache(context, pageId);
+        } else {
+            upsertPageIntoLocalCache(context, dataSourceId, pageOrNull);
+        }
+    }
+
+    /** Saves a finished sync, then redoes the writes made while it ran: it may have read those pages before. */
+    private static synchronized void saveSyncedCache(Context context, CachedWorkspace ws, long startedAt) {
+        saveCache(context, ws);
+        RECENT_WRITES.values().removeIf(w -> w.at < startedAt);
+        for (Map.Entry<String, PageWrite> e : RECENT_WRITES.entrySet()) {
+            if (e.getValue().page == null) {
+                removePageFromLocalCache(context, e.getKey());
+            } else {
+                upsertPageIntoLocalCache(context, e.getValue().dataSourceId, e.getValue().page);
+            }
+        }
+    }
+
+    /** Server-side view filters may now hide or show the page. The filters themselves need no re-read. */
+    private static void refreshAfterWrite(Context appContext) {
+        CalendarWidgetProvider.updateAll(appContext);
+        MAIN_HANDLER.postDelayed(() -> refreshEventsOnlyAsync(appContext, 1L, null), 1200L);
+    }
+
+    /** The request went out but no answer came back, so Notion may or may not have done it. */
+    private static final int NO_ANSWER = -2;
+
+    private static String writeFailure(HttpResult res) {
+        if (res.code == NO_ANSWER) {
+            return "Notion 沒有回覆，不確定這次的修改有沒有存進去。請先到 Notion 看一下，沒有的話再試一次。"
+                    + "\n\n原因：" + res.errorMsg;
+        }
+        return res.code < 0
+                ? "連不上 Notion，這次的修改沒有存進去，請稍後再試一次。\n\n原因：" + res.errorMsg
+                : "儲存至 Notion 失敗 (HTTP " + res.code + ")：" + res.errorMsg;
+    }
 
     private static NotionSource exactSource(Context context, String sourceKey) {
         CachedWorkspace ws = loadCache(context);
@@ -3661,7 +3724,7 @@ public final class NotionManager {
     static void fetchStatusFieldAsync(
             Context context, String sourceKey, String pageId, StatusFieldCallback callback) {
         final Context appContext = context.getApplicationContext();
-        STATUS_IO.execute(() -> {
+        READ_IO.execute(() -> {
             StatusField field = null;
             String error = "";
             try {
@@ -3744,7 +3807,7 @@ public final class NotionManager {
     static void updateStatusAsync(Context context, String sourceKey, String pageId,
                                   StatusField field, String option, MutationCallback callback) {
         final Context appContext = context.getApplicationContext();
-        STATUS_IO.execute(() -> {
+        WRITE_IO.execute(() -> {
             try {
                 NotionSource src = exactSource(appContext, sourceKey);
                 if (src == null || TextUtils.isEmpty(pageId)) {
@@ -3762,18 +3825,12 @@ public final class NotionManager {
                 if (res.code < 200 || res.code >= 300) {
                     // The option may have been renamed or removed in Notion: read the list again next time.
                     if (res.code == 400) DS_SCHEMA_MEM_CACHE.remove(src.dataSourceId);
-                    postMutErr(callback, res.code < 0 ? "連不上 Notion，請確認網路後再試一次"
-                            : "儲存至 Notion 失敗 (HTTP " + res.code + ")：" + res.errorMsg);
+                    postMutErr(callback, writeFailure(res));
                     return;
                 }
-                JSONObject page = new JSONObject(res.body);
-                // On the sync thread, so a sync that started earlier cannot put the old status back.
-                EXECUTOR.execute(() -> {
-                    upsertPageIntoLocalCache(appContext, src.dataSourceId, page);
-                    CalendarWidgetProvider.updateAll(appContext);
-                    MAIN_HANDLER.postDelayed(() -> refreshEventsOnlyAsync(appContext, 0L, null), 1200L);
-                    MAIN_HANDLER.post(callback::onSuccess);
-                });
+                applyWrite(appContext, pageId, src.dataSourceId, new JSONObject(res.body));
+                MAIN_HANDLER.post(callback::onSuccess);
+                refreshAfterWrite(appContext);
             } catch (Exception e) {
                 postMutErr(callback, "更新 Notion 失敗：" + e.getMessage());
             }
@@ -3969,7 +4026,7 @@ public final class NotionManager {
             return;
         }
 
-        EXECUTOR.execute(() -> {
+        WRITE_IO.execute(() -> {
             try {
                 NotionSource src = findSourceByKey(appContext, sourceKey);
                 if (src == null) {
@@ -4007,24 +4064,22 @@ public final class NotionManager {
                     return;
                 }
                 if (res.code < 200 || res.code >= 300) {
-                    postMutErr(callback, "寫入 Notion 失敗 (HTTP " + res.code + ")：" + res.errorMsg);
+                    postMutErr(callback, writeFailure(res));
                     return;
                 }
 
                 JSONObject createdPage = new JSONObject(res.body);
-                upsertPageIntoLocalCache(appContext, src.dataSourceId, createdPage);
-                CalendarWidgetProvider.updateAll(appContext);
-                // Follow-up background sync so server-side view filters stay 100% consistent
-                MAIN_HANDLER.postDelayed(() -> refreshEventsOnlyAsync(appContext, 0L, null), 1200L);
-
                 final String createdId = createdPage.optString("id", "");
+                applyWrite(appContext, createdId, src.dataSourceId, createdPage);
                 if (callback != null) MAIN_HANDLER.post(() -> callback.onCreatedPage(createdId));
+                refreshAfterWrite(appContext);
             } catch (Exception e) {
                 postMutErr(callback, "新增至 Notion 失敗：" + e.getMessage());
             }
         });
     }
 
+    /** Changes only what is given: a null title, start date or note, or an empty status, is left as it is. */
     public static void updateNotionEventAsync(
             Context context,
             String sourceKey,
@@ -4051,7 +4106,7 @@ public final class NotionManager {
             return;
         }
 
-        EXECUTOR.execute(() -> {
+        WRITE_IO.execute(() -> {
             try {
                 NotionSource src = findSourceByKey(appContext, sourceKey);
                 if (src == null) {
@@ -4060,10 +4115,14 @@ public final class NotionManager {
                 }
                 NotionEditableSchema schema = schemaOrNull != null
                         ? schemaOrNull
-                        : resolveSchemaBlocking(token, src, pageId);
+                        : resolveSchemaBlocking(token, src, null);
 
                 JSONObject props = buildMutationPropertiesJson(
                         schema, title, allDay, startDate, endDate, beginZdt, endZdt, statusOption, noteText);
+                if (props.length() == 0) {
+                    postMutErr(callback, "這個 Notion 資料庫沒有可以寫入的對應欄位（例如備註），沒有東西存進去。");
+                    return;
+                }
                 JSONObject body = new JSONObject().put("properties", props);
 
                 HttpResult res = requestNotion(
@@ -4073,16 +4132,13 @@ public final class NotionManager {
                     return;
                 }
                 if (res.code < 200 || res.code >= 300) {
-                    postMutErr(callback, "儲存至 Notion 失敗 (HTTP " + res.code + ")：" + res.errorMsg);
+                    postMutErr(callback, writeFailure(res));
                     return;
                 }
 
-                JSONObject updatedPage = new JSONObject(res.body);
-                upsertPageIntoLocalCache(appContext, src.dataSourceId, updatedPage);
-                CalendarWidgetProvider.updateAll(appContext);
-                MAIN_HANDLER.postDelayed(() -> refreshEventsOnlyAsync(appContext, 0L, null), 1200L);
-
+                applyWrite(appContext, pageId, src.dataSourceId, new JSONObject(res.body));
                 if (callback != null) MAIN_HANDLER.post(callback::onSuccess);
+                refreshAfterWrite(appContext);
             } catch (Exception e) {
                 postMutErr(callback, "更新 Notion 失敗：" + e.getMessage());
             }
@@ -4097,7 +4153,7 @@ public final class NotionManager {
             postMutErr(callback, "缺少 Notion Token 或頁面 ID");
             return;
         }
-        EXECUTOR.execute(() -> {
+        WRITE_IO.execute(() -> {
             try {
                 String body = new JSONObject().put("in_trash", true).toString();
                 HttpResult res = requestNotion(
@@ -4107,12 +4163,12 @@ public final class NotionManager {
                     return;
                 }
                 if (res.code < 200 || res.code >= 300) {
-                    postMutErr(callback, "移至 Notion 垃圾桶失敗 (HTTP " + res.code + ")：" + res.errorMsg);
+                    postMutErr(callback, writeFailure(res));
                     return;
                 }
-                removePageFromLocalCache(appContext, pageId);
-                CalendarWidgetProvider.updateAll(appContext);
+                applyWrite(appContext, pageId, "", null);
                 if (callback != null) MAIN_HANDLER.post(callback::onSuccess);
+                CalendarWidgetProvider.updateAll(appContext);
             } catch (Exception e) {
                 postMutErr(callback, "刪除 Notion 行程失敗：" + e.getMessage());
             }
@@ -4133,13 +4189,15 @@ public final class NotionManager {
         JSONObject props = new JSONObject();
 
         // 1. Title property
-        JSONArray titleArr = new JSONArray().put(new JSONObject()
-                .put("type", "text")
-                .put("text", new JSONObject().put("content", title)));
-        props.put(schema.titlePropName, new JSONObject().put("title", titleArr));
+        if (title != null) {
+            JSONArray titleArr = new JSONArray().put(new JSONObject()
+                    .put("type", "text")
+                    .put("text", new JSONObject().put("content", title)));
+            props.put(schema.titlePropName, new JSONObject().put("title", titleArr));
+        }
 
         // 2. Date property (when backed by an editable Notion `date` property)
-        if (schema.dateEditable && !TextUtils.isEmpty(schema.datePropName)) {
+        if (startDate != null && schema.dateEditable && !TextUtils.isEmpty(schema.datePropName)) {
             String startIso;
             String endIso = null;
             if (allDay) {
@@ -4287,19 +4345,20 @@ public final class NotionManager {
 
     private static HttpResult executeNotionHttp(
             String token, String method, String path, String jsonBody, String version, String betaHeader) {
-        if ("PATCH".equalsIgnoreCase(method)) {
-            return executeNotionTlsPatch(token, path, jsonBody, version, betaHeader);
-        }
+        final boolean patch = "PATCH".equals(method);
+        final boolean write = patch || "/pages".equals(path); // someone is waiting for these
+        final long startedAt = SystemClock.elapsedRealtime();
         // Notion rate-limits bursts (~3 req/s). A workspace scan issues 50+ sequential view/schema
         // requests, so retry 429/503/529 generously instead of silently dropping a 瀏覽模式.
         final int maxAttempts = 6;
         final int[] backoffSec = {1, 2, 3, 4, 6};
+        boolean sent = false;
         for (int attempt = 0; attempt < maxAttempts; attempt++) {
             HttpURLConnection conn = null;
             try {
                 conn = (HttpURLConnection) new URL(API_BASE + path).openConnection();
                 conn.setRequestMethod(method);
-                conn.setConnectTimeout(15_000);
+                conn.setConnectTimeout(write ? 10_000 : 15_000);
                 conn.setReadTimeout(20_000);
                 conn.setUseCaches(false);
                 conn.setRequestProperty("Authorization", "Bearer " + token);
@@ -4313,11 +4372,14 @@ public final class NotionManager {
                     conn.setDoOutput(true);
                     conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
                     byte[] payload = jsonBody.getBytes(StandardCharsets.UTF_8);
-                    conn.getOutputStream().write(payload);
+                    OutputStream out = conn.getOutputStream(); // connects: a failure here never reached Notion
+                    sent = true;
+                    out.write(payload);
                 }
 
                 int code = conn.getResponseCode();
                 if ((code == 429 || code == 503 || code == 529) && attempt < maxAttempts - 1) {
+                    sent = false;
                     int retrySec = backoffSec[Math.min(attempt, backoffSec.length - 1)];
                     try {
                         String hdr = conn.getHeaderField("Retry-After");
@@ -4352,8 +4414,16 @@ public final class NotionManager {
                 }
                 return new HttpResult(code, respText, errMsg);
             } catch (Exception e) {
-                if (attempt >= 2) {
-                    return new HttpResult(-1, "", e.getMessage() != null ? e.getMessage() : "網路連線異常");
+                if (patch && e instanceof ProtocolException) {
+                    return executeNotionTlsPatch(token, path, jsonBody, version, betaHeader);
+                }
+                final boolean couldCreateTwice = write && !patch && sent;
+                if (attempt >= 2 || couldCreateTwice
+                        || write && SystemClock.elapsedRealtime() - startedAt > 20_000L) {
+                    return new HttpResult(sent ? NO_ANSWER : -1, "", networkError(e));
+                }
+                if (write && e instanceof UnknownHostException) {
+                    SystemClock.sleep(2_100L); // Android repeats a failed lookup from memory for 2 seconds
                 }
             } finally {
                 if (conn != null) conn.disconnect();
@@ -4362,8 +4432,14 @@ public final class NotionManager {
         return new HttpResult(-1, "", "網路連線逾時");
     }
 
+    private static String networkError(Exception e) {
+        if (e instanceof UnknownHostException) return "手機目前找不到 Notion 的主機（網路或 DNS 暫時不通）";
+        if (e instanceof SocketTimeoutException) return "連線逾時";
+        return e.getMessage() != null ? e.getMessage() : "網路連線異常";
+    }
+
     /**
-     * Android's HttpURLConnection rejects setRequestMethod("PATCH") with ProtocolException.
+     * Only for a device whose HttpURLConnection refuses "PATCH"; Android's own accepts it.
      * Sends RFC-compliant HTTPS HTTP/1.1 PATCH over verified TLS socket directly to api.notion.com.
      */
     private static HttpResult executeNotionTlsPatch(
@@ -4480,7 +4556,7 @@ public final class NotionManager {
                 return new HttpResult(code, respText, errMsg);
             } catch (Exception e) {
                 if (attempt == 2) {
-                    return new HttpResult(-1, "", e.getMessage() != null ? e.getMessage() : "TLS PATCH 連線異常");
+                    return new HttpResult(NO_ANSWER, "", networkError(e));
                 }
             } finally {
                 if (socket != null) {
