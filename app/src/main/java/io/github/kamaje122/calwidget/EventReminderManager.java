@@ -324,7 +324,7 @@ public final class EventReminderManager {
 
             CalendarEvent demo2 = new CalendarEvent();
             demo2.title = "下一場待辦事項預覽 ✍️";
-            demo2.location = "點擊「延後」可延後 " + AppPrefs.getSnoozeMinutes(context) + " 分鐘再提醒";
+            demo2.description = "點擊「延後」可延後 " + AppPrefs.getSnoozeMinutes(context) + " 分鐘再提醒";
             demo2.calendarName = "Notion 日曆";
             demo2.startEpochDay = base.plusMinutes(30).toLocalDate().toEpochDay();
             demo2.endEpochDay = demo2.startEpochDay;
@@ -336,8 +336,9 @@ public final class EventReminderManager {
             CalendarEvent copy = new CalendarEvent();
             CalendarEvent src = picks.get(0);
             copy.title = "提醒預覽（展開可測試「延後」按鈕）";
-            copy.location = TextUtils.isEmpty(src.location)
-                    ? "當同時有 2 筆以上通知時會自動摺疊成群組卡片" : src.location;
+            copy.location = src.location;
+            copy.mapTarget = src.mapTarget;
+            copy.description = "當同時有 2 筆以上通知時會自動摺疊成群組卡片";
             copy.calendarName = src.calendarName;
             copy.startEpochDay = src.startEpochDay;
             copy.endEpochDay = src.endEpochDay;
@@ -409,7 +410,7 @@ public final class EventReminderManager {
         Notification.Action snoozeAction = new Notification.Action.Builder(
                 (Icon) null, "延後", snoozePi).build();
 
-        Notification notification = new Notification.Builder(context, CHANNEL_ID)
+        Notification.Builder builder = new Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_calendar_31)
                 .setContentTitle(title)
                 .setContentText(collapsedText)
@@ -425,10 +426,24 @@ public final class EventReminderManager {
                 .setDeleteIntent(deletePi)
                 .setGroup(GROUP_KEY)
                 .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
-                .addAction(snoozeAction)
-                .build();
+                .addAction(snoozeAction);
 
-        nm.notify(notifId, notification);
+        String address = ev.addressToOpen();
+        if (!address.isEmpty()) {
+            Intent mapIntent = new Intent(context, OpenActivity.class)
+                    .setAction(OpenActivity.ACTION_OPEN_ADDRESS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .putExtra(OpenActivity.EXTRA_ADDRESS, address);
+            PendingIntent mapPi = PendingIntent.getActivity(
+                    context,
+                    notifId + 300_000,
+                    mapIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            builder.addAction(new Notification.Action.Builder(
+                    (Icon) null, MapLinks.opensMap(address) ? "開啟地圖" : "開啟連結", mapPi).build());
+        }
+
+        nm.notify(notifId, builder.build());
     }
 
     /**
@@ -539,9 +554,11 @@ public final class EventReminderManager {
     }
 
     private static String resolveDetailLine(CalendarEvent ev) {
-        if (!TextUtils.isEmpty(ev.location)) {
-            String loc = ev.location.trim().replaceAll("\\s*\\r?\\n\\s*", ", ");
-            if (!loc.isEmpty()) return loc;
+        String address = ev.addressToOpen();
+        if (!address.isEmpty()) {
+            String place = MapLinks.label(TextUtils.isEmpty(ev.location) ? address : ev.location)
+                    .replaceAll("\\s*\\r?\\n\\s*", ", ");
+            return "📍 " + (!place.isEmpty() ? place : MapLinks.opensMap(address) ? "地圖連結" : address);
         }
         String desc = ev.description == null ? "" : ev.description.trim().replaceAll("\\s*\\r?\\n\\s*", " ");
         if (desc.length() > 160) desc = desc.substring(0, 160) + "…";

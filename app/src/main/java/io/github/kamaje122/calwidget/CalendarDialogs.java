@@ -2056,7 +2056,7 @@ public final class CalendarDialogs {
                     EventAlarmManager.set(activity, EventAlarmManager.systemKey(newId), alarmOn[0], false);
                     EventReminderManager.scheduleAsync(activity);
                     dialog.dismiss();
-                    Toast.makeText(activity, "✅ 已新增並同步回 Google 日曆", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(activity, "✅ 已新增，正在上傳到日曆雲端…", Toast.LENGTH_SHORT).show();
                     callbacks.onEventsMutated();
                 } else {
                     Toast.makeText(activity, "新增失敗，請確認日曆寫入權限", Toast.LENGTH_SHORT).show();
@@ -2085,10 +2085,10 @@ public final class CalendarDialogs {
                     }
                     EventReminderManager.scheduleAsync(activity);
                     dialog.dismiss();
-                    Toast.makeText(activity, "✅ 已儲存並同步回 Google 日曆", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(activity, "✅ 已儲存，正在上傳到日曆雲端…", Toast.LENGTH_SHORT).show();
                     callbacks.onEventsMutated();
                 } else {
-                    Toast.makeText(activity, "更新失敗，行程沒有被修改", Toast.LENGTH_SHORT).show();
+                    showWriteError(activity, "更新失敗", "行程沒有被修改。");
                 }
             };
 
@@ -2510,7 +2510,7 @@ public final class CalendarDialogs {
                 Toast.makeText(activity, summary, Toast.LENGTH_SHORT).show();
                 callbacks.onEventsMutated();
             } else {
-                Toast.makeText(activity, "移動失敗，請稍後再試", Toast.LENGTH_SHORT).show();
+                showWriteError(activity, "移動失敗", "行程沒有被移動。");
                 callbacks.onEventsMutated();
             }
         };
@@ -2566,7 +2566,7 @@ public final class CalendarDialogs {
             Toast.makeText(activity, "✅ 已刪除並啟動秒速雲端同步", Toast.LENGTH_SHORT).show();
             callbacks.onEventsMutated();
         } else {
-            Toast.makeText(activity, "刪除失敗，此日曆可能為唯讀", Toast.LENGTH_SHORT).show();
+            showWriteError(activity, "刪除失敗", "行程沒有被刪除。");
         }
     }
 
@@ -2808,6 +2808,14 @@ public final class CalendarDialogs {
                 .setMessage(message)
                 .setPositiveButton("好", null)
                 .show();
+    }
+
+    /** Says what the phone's calendar storage answered, so a failure can be traced. */
+    private static void showWriteError(Activity activity, String title, String message) {
+        String why = CalendarDataRepository.lastWriteError();
+        showError(activity, title, message + "\n\n原因："
+                + (why.isEmpty() ? "手機的日曆沒有接受這次變更，也沒有說明原因" : why)
+                + "\nApp 版本：v" + AppUpdater.getCurrentVersionName(activity));
     }
 
     private static String formatReminder(int minutes) {

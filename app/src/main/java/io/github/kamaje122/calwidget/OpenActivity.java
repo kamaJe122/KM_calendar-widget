@@ -19,11 +19,21 @@ public class OpenActivity extends Activity {
     static final String EXTRA_EPOCH_DAY = "epochDay";
     static final String EXTRA_OPEN_CREATE = "openCreate";
     static final String EXTRA_PICK_STATUS = "pickStatus";
+    /** An address, place name or link: opens it in Google Maps instead of opening the calendar. */
+    static final String ACTION_OPEN_ADDRESS = "io.github.kamaje122.calwidget.OPEN_ADDRESS";
+    static final String EXTRA_ADDRESS = "address";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         Intent src = getIntent();
+
+        if (src != null && ACTION_OPEN_ADDRESS.equals(src.getAction())) {
+            // Without NEW_TASK, Maps would live in this activity's task, which Recents does not list.
+            MapLinks.open(this, src.getStringExtra(EXTRA_ADDRESS), Intent.FLAG_ACTIVITY_NEW_TASK);
+            finish();
+            return;
+        }
 
         if (src != null && src.getBooleanExtra(EXTRA_PICK_STATUS, false)) {
             startActivity(new Intent(this, StatusPickActivity.class).putExtras(src));

@@ -21,6 +21,7 @@ public final class CalendarEvent {
     public static final String EXTRA_SOURCE_KEY = "km_source_key";
     public static final String EXTRA_TITLE = "km_title";
     public static final String EXTRA_LOCATION = "km_location";
+    private static final String EXTRA_MAP_TARGET = "km_map_target";
     public static final String EXTRA_DESCRIPTION = "km_description";
     public static final String EXTRA_CALENDAR_NAME = "km_calendar_name";
     public static final String EXTRA_ACCOUNT_NAME = "km_account_name";
@@ -42,6 +43,8 @@ public final class CalendarEvent {
     public String orderKey = "";
     public String title = "";
     public String location = "";
+    /** What to look up in Google Maps when it is more exact than {@link #location}, otherwise "". */
+    public String mapTarget = "";
     public String description = "";
     public String calendarName = "";
     public String accountName = "";
@@ -64,6 +67,11 @@ public final class CalendarEvent {
         return !TextUtils.isEmpty(notionPageId)
                 || !TextUtils.isEmpty(notionUrl)
                 || (sourceKey != null && sourceKey.startsWith("notion:"));
+    }
+
+    /** The address, place name or link to open for this event, or "". */
+    String addressToOpen() {
+        return (TextUtils.isEmpty(mapTarget) ? nonNull(location) : mapTarget).trim();
     }
 
     /** True when this event was given a color different from its calendar's. */
@@ -124,6 +132,7 @@ public final class CalendarEvent {
                 .putExtra(EXTRA_SOURCE_KEY, sourceKey)
                 .putExtra(EXTRA_TITLE, title)
                 .putExtra(EXTRA_LOCATION, location)
+                .putExtra(EXTRA_MAP_TARGET, mapTarget)
                 .putExtra(EXTRA_DESCRIPTION, description)
                 .putExtra(EXTRA_CALENDAR_NAME, calendarName)
                 .putExtra(EXTRA_ACCOUNT_NAME, accountName)
@@ -150,6 +159,7 @@ public final class CalendarEvent {
         ev.sourceKey = nonNull(intent.getStringExtra(EXTRA_SOURCE_KEY));
         ev.title = nonNull(intent.getStringExtra(EXTRA_TITLE));
         ev.location = nonNull(intent.getStringExtra(EXTRA_LOCATION));
+        ev.mapTarget = nonNull(intent.getStringExtra(EXTRA_MAP_TARGET));
         ev.description = nonNull(intent.getStringExtra(EXTRA_DESCRIPTION));
         ev.calendarName = nonNull(intent.getStringExtra(EXTRA_CALENDAR_NAME));
         ev.accountName = nonNull(intent.getStringExtra(EXTRA_ACCOUNT_NAME));

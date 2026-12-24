@@ -22,6 +22,11 @@ final class MapLinks {
     }
 
     static void open(Activity activity, String address) {
+        open(activity, address, 0);
+    }
+
+    /** `flags` are added to the intent that starts Google Maps or the browser. */
+    static void open(Activity activity, String address, int flags) {
         String text = clean(address);
         if (text.isEmpty()) return;
         String url = linkIn(text);
@@ -29,12 +34,12 @@ final class MapLinks {
         String query = url.isEmpty() ? text : url.contains("/maps/place/") ? "" : placeIn(url);
         if (!query.isEmpty()) {
             String q = Uri.encode(query.replaceAll("\\s+", " "), ",");
-            Intent geo = new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + q));
+            Intent geo = new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + q)).addFlags(flags);
             if (start(activity, new Intent(geo).setPackage(MAPS_APP)) || start(activity, geo)) return;
             url = "https://www.google.com/maps/search/?api=1&query=" + q;
         }
         Intent web = new Intent(Intent.ACTION_VIEW, Uri.parse(url).normalizeScheme())
-                .addCategory(Intent.CATEGORY_BROWSABLE);
+                .addCategory(Intent.CATEGORY_BROWSABLE).addFlags(flags);
         if (isGoogleMaps(Uri.parse(url)) && start(activity, new Intent(web).setPackage(MAPS_APP))) return;
         if (!start(activity, web)) {
             Toast.makeText(activity, "找不到可以開啟地圖的 App", Toast.LENGTH_SHORT).show();
@@ -48,6 +53,12 @@ final class MapLinks {
         } catch (ActivityNotFoundException | SecurityException e) {
             return false;
         }
+    }
+
+    /** False for an address that is a link to something other than a map, such as a video call. */
+    static boolean opensMap(String address) {
+        String url = linkIn(clean(address));
+        return url.isEmpty() || isGoogleMaps(Uri.parse(url));
     }
 
     /** What a list row shows for this address: the place, never a bare web address. */
