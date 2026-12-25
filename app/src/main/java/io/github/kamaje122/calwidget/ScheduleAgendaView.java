@@ -296,7 +296,9 @@ public final class ScheduleAgendaView extends FrameLayout {
             titleTv.setEllipsize(TextUtils.TruncateAt.END);
             card.addView(titleTv);
 
-            String sub = ev.formatAgendaSubtitle(ZoneId.systemDefault());
+            String sub = Features.on(ctx, Features.DAY_COUNT)
+                    ? ev.formatAgendaSubtitle(ZoneId.systemDefault(), item.date.toEpochDay())
+                    : ev.formatAgendaSubtitle(ZoneId.systemDefault());
             if (!TextUtils.isEmpty(sub)) {
                 TextView subTv = new TextView(ctx);
                 subTv.setText(sub);

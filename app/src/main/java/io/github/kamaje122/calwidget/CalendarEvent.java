@@ -83,6 +83,11 @@ public final class CalendarEvent {
         return endEpochDay > startEpochDay;
     }
 
+    /** A timed event shorter than a day that runs past midnight, such as a night shift. */
+    public boolean crossesMidnight() {
+        return !allDay && isMultiDay() && endMillis - beginMillis < 86_400_000L;
+    }
+
     public boolean occursOn(long epochDay) {
         return epochDay >= startEpochDay && epochDay <= endEpochDay;
     }
@@ -101,14 +106,51 @@ public final class CalendarEvent {
         if (!hasExplicitEnd || endMillis <= beginMillis) {
             return startHm;
         }
+        if (crossesMidnight()) return startHm + " – 隔天 " + formatHm(endMillis, zone);
+        if (isMultiDay()) {
+            return shortDate(startEpochDay) + " " + startHm + " – "
+                    + shortDate(Instant.ofEpochMilli(endMillis).atZone(zone).toLocalDate().toEpochDay())
+                    + " " + formatHm(endMillis, zone);
+        }
         return startHm + " – " + formatHm(endMillis, zone);
     }
 
-    public String formatAgendaSubtitle(ZoneId zone) {
-        StringBuilder sb = new StringBuilder();
-        if (!allDay) {
-            sb.append(formatTimeRange(zone));
+    private static String shortDate(long epochDay) {
+        LocalDate d = LocalDate.ofEpochDay(epochDay);
+        return d.getMonthValue() + "/" + d.getDayOfMonth();
+    }
+
+    /**
+     * What the time means on one day of an event that covers several, such as "到 18:00 · 第 3 天，共 3 天".
+     * Empty for an event of a single day.
+     */
+    String timeOnDay(long epochDay, ZoneId zone) {
+        if (!isMultiDay()) return "";
+        if (crossesMidnight()) {
+            return epochDay <= startEpochDay ? formatTimeRange(zone)
+                    : "到 " + formatHm(endMillis, zone) + "（前一天 " + formatHm(beginMillis, zone) + " 開始）";
         }
+        String count = "第 " + (epochDay - startEpochDay + 1L) + " 天，共 " + (endEpochDay - startEpochDay + 1L) + " 天";
+        if (allDay) return count;
+        String part = epochDay <= startEpochDay ? formatHm(beginMillis, zone) + " 開始"
+                : epochDay < endEpochDay ? "整天"
+                : "到 " + (endMillis == LocalDate.ofEpochDay(endEpochDay + 1L).atStartOfDay(zone)
+                .toInstant().toEpochMilli() ? "24:00" : formatHm(endMillis, zone));
+        return part + " · " + count;
+    }
+
+    public String formatAgendaSubtitle(ZoneId zone) {
+        return agendaSubtitle(allDay ? "" : formatTimeRange(zone));
+    }
+
+    /** The subtitle in the list of one particular day. */
+    String formatAgendaSubtitle(ZoneId zone, long epochDay) {
+        String time = timeOnDay(epochDay, zone);
+        return time.isEmpty() ? formatAgendaSubtitle(zone) : agendaSubtitle(time);
+    }
+
+    private String agendaSubtitle(String time) {
+        StringBuilder sb = new StringBuilder(time);
         if (!TextUtils.isEmpty(location)) {
             if (sb.length() > 0) sb.append(" 於");
             sb.append(location.trim());

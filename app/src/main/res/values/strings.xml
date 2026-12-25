@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">KM 行事曆</string>
+    <string name="share_in_label">新增成行程</string>
     <string name="main_title">小工具 · Notion · 更新設定</string>
     <string name="main_intro">管理桌面 5×2 月曆＋行程小工具的「個別獨立設定（全天開關／天數／日曆清單）」、Notion 日曆資料庫串接，以及 GitHub App 內一鍵更新。</string>
 

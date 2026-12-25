@@ -43,6 +43,7 @@ public final class MonthCalendarView extends View {
     private YearMonth currentMonth = YearMonth.now();
     private LocalDate selectedDate = LocalDate.now();
     private boolean showStatusIcon = true;
+    private boolean steadyBars = true;
     private boolean startOnMonday = false;
     private AppTheme.Palette palette;
     private Map<Long, List<CalendarEvent>> eventsByDay = new HashMap<>();
@@ -125,6 +126,7 @@ public final class MonthCalendarView extends View {
         this.currentMonth = month;
         this.selectedDate = selected;
         this.startOnMonday = startMonday;
+        this.steadyBars = Features.on(getContext(), Features.STEADY_BARS);
         this.showStatusIcon = AppPrefs.isStatusIconShown(getContext(), AppPrefs.VIEW_MONTH);
         this.palette = themePalette;
         this.eventsByDay = groupedEvents != null ? groupedEvents : Collections.emptyMap();
@@ -227,7 +229,7 @@ public final class MonthCalendarView extends View {
 
         // Draw weekday labels
         String[] weekdays = startOnMonday ? WEEKDAYS_MON : WEEKDAYS_SUN;
-        weekdayPaint.setTextSize(sp(12f));
+        weekdayPaint.setTextSize(Math.min(sp(12f), dp(17f)));
         weekdayPaint.setColor(palette.textSecondary);
         float colW = w / 7f;
         float weekdayBaseline = headerH * 0.66f;
@@ -246,16 +248,26 @@ public final class MonthCalendarView extends View {
         LocalDate today = LocalDate.now();
         LocalDate gridStart = getGridStartDate();
 
+        // Dates grow with the phone's font size until "30 廿八" fills the cell.
         dayLabelPaint.setTextSize(sp(12.2f));
         lunarPaint.setTextSize(sp(9.6f));
-        pillTextPaint.setTextSize(sp(10.2f));
-        float pillH = dp(16.2f);
+        float widest = dayLabelPaint.measureText("30") + lunarPaint.measureText("廿八");
+        float dateScale = Math.min(1f, (colW - dp(7f)) / widest);
+        float dayTextPx = sp(12.2f) * dateScale;
+        dayLabelPaint.setTextSize(dayTextPx);
+        lunarPaint.setTextSize(sp(9.6f) * dateScale);
+        float eventTextPx = Math.min(sp(10.2f), dp(10.2f) * 1.25f);
+        pillTextPaint.setTextSize(eventTextPx);
+        float pillH = Math.max(dp(16.2f), eventTextPx * 1.35f);
         float pillGap = dp(2.0f);
-        float dayHeaderZoneH = dp(23f);
+        float dayHeaderZoneH = Math.max(dp(23f), dayTextPx * 1.55f + dp(3f));
+        float dateGrowth = Math.max(0f, dayTextPx - dp(12.2f));
 
         for (int r = 0; r < 6; r++) {
             float top = gridTop + r * rowH;
             float bottom = top + rowH;
+            CalendarEvent[][] week = CalendarDataRepository.weekRows(
+                    eventsByDay, gridStart.plusDays(r * 7L).toEpochDay(), steadyBars);
 
             for (int c = 0; c < 7; c++) {
                 LocalDate d = gridStart.plusDays(r * 7L + c);
@@ -289,12 +301,12 @@ public final class MonthCalendarView extends View {
                 float labelGap = dp(3f);
                 float tw = numW + labelGap + lunarPaint.measureText(lunarLabel);
                 float centerX = (left + right) * 0.5f;
-                float textBaseline = top + dp(16.2f);
+                float textBaseline = top + dp(16.2f) + dateGrowth;
 
                 if (isToday) {
                     float badgePadX = dp(5f);
                     float badgeTop = top + dp(3.5f);
-                    float badgeBottom = badgeTop + dp(17.5f);
+                    float badgeBottom = badgeTop + dp(17.5f) + dateGrowth * 1.3f;
                     tmpRect.set(
                             Math.max(left + dp(2f), centerX - tw * 0.5f - badgePadX),
                             badgeTop,
@@ -317,19 +329,23 @@ public final class MonthCalendarView extends View {
                 canvas.drawText(lunarLabel, labelX + numW + labelGap, textBaseline - dp(0.4f), lunarPaint);
 
                 // Stacked colored event pills
-                List<CalendarEvent> dayEvents = eventsByDay.get(d.toEpochDay());
-                if (dayEvents == null || dayEvents.isEmpty()) continue;
+                CalendarEvent[] dayEvents = week[c];
+                if (dayEvents.length == 0) continue;
 
                 float availH = (bottom - cellGap - dp(2f)) - (top + dayHeaderZoneH);
                 int maxSlots = Math.max(1, (int) ((availH + pillGap) / (pillH + pillGap)));
-                boolean hasOverflow = dayEvents.size() > maxSlots;
-                int renderCount = hasOverflow ? Math.max(1, maxSlots - 1) : dayEvents.size();
+                boolean hasOverflow = dayEvents.length > maxSlots;
+                int renderCount = hasOverflow ? Math.max(1, maxSlots - 1) : dayEvents.length;
 
                 float yCursor = top + dayHeaderZoneH;
                 long epochDay = d.toEpochDay();
 
                 for (int i = 0; i < renderCount; i++) {
-                    CalendarEvent ev = dayEvents.get(i);
+                    CalendarEvent ev = dayEvents[i];
+                    if (ev == null) {
+                        yCursor += pillH + pillGap;
+                        continue;
+                    }
                     boolean continuesLeft = c > 0 && ev.startEpochDay < epochDay;
                     boolean continuesRight = c < 6 && ev.endEpochDay > epochDay;
 
@@ -368,10 +384,11 @@ public final class MonthCalendarView extends View {
                 }
 
                 if (hasOverflow) {
-                    int remaining = dayEvents.size() - renderCount;
+                    int remaining = 0;
+                    for (int i = renderCount; i < dayEvents.length; i++) if (dayEvents[i] != null) remaining++;
                     pillTextPaint.setColor(isPast ? palette.textDim : palette.textPrimary);
                     String dots = "••• +" + remaining;
-                    canvas.drawText(dots, left + dp(4f), yCursor + dp(10.5f), pillTextPaint);
+                    canvas.drawText(dots, left + dp(4f), yCursor + Math.max(dp(10.5f), eventTextPx * 1.05f), pillTextPaint);
                 }
             }
         }

@@ -1,0 +1,97 @@
+package io.github.kamaje122.calwidget;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+/** Everything the user can switch on or off in 設定中心 → 功能開關. */
+final class Features {
+
+    static final String GROUP_DISPLAY = "畫面顯示";
+    static final String GROUP_ACTIONS = "操作與按鈕";
+    static final String GROUP_REMIND = "提醒";
+
+    static final class Item {
+        final String key;
+        final String group;
+        final String title;
+        final String note;
+        final boolean on;
+
+        Item(String key, String group, String title, String note, boolean on) {
+            this.key = key;
+            this.group = group;
+            this.title = title;
+            this.note = note;
+            this.on = on;
+        }
+    }
+
+    private static final String PREFS = "km_features";
+    private static final String KEY_SLOT_MINUTES = "slotMinutes";
+    private static final List<Item> ALL = new ArrayList<>();
+
+    static final Item NIGHT_ON_GRID = add("nightOnGrid", GROUP_DISPLAY, "跨午夜的行程畫在時間格",
+            "23:00–07:00 會出現在深夜和清晨。關閉後收在最上面的全天列。", true);
+    static final Item DAY_COUNT = add("dayCount", GROUP_DISPLAY, "多天行程標出第幾天",
+            "時間表和小工具在中間那天寫「第 2 天，共 3 天」。", true);
+    static final Item STEADY_BARS = add("steadyBars", GROUP_DISPLAY, "月視圖的跨日長條排在同一列",
+            "同一週內不上下跳。月曆小工具也一起套用。", true);
+    static final Item CLEAR_BLOCKS = add("clearBlocks", GROUP_DISPLAY, "短行程、重疊行程排清楚",
+            "前後相接的短行程各佔整欄寬；格子太窄時名稱改成直排。", true);
+    static final Item BIG_HEADER = add("bigHeader", GROUP_DISPLAY, "日期標頭跟著手機字體放大",
+            "關閉後，日期標頭固定用一般大小的字。", true);
+    static final Item PLAIN_NOTES = add("plainNotes", GROUP_DISPLAY, "網頁格式的說明排成一般文字",
+            "關閉後會看到 <b> 這類原始符號。", true);
+
+    static final Item UNDO_DELETE = add("undoDelete", GROUP_ACTIONS, "刪除後可以復原",
+            "刪除後畫面下方會有幾秒鐘的「復原」按鈕，時間到才真的刪除。", true);
+    static final Item JOIN_MEETING = add("joinMeeting", GROUP_ACTIONS, "「加入會議」按鈕",
+            "地點或說明裡有 Google Meet、Zoom、Teams 等連結時出現。", true);
+    static final Item DELAY_REST = add("delayRest", GROUP_ACTIONS, "「後面全部延後」按鈕",
+            "編輯行程時，把這筆和當天後面的行程一起往後移。", true);
+
+    static final Item REMIND_UNCHECKED = add("remindUnchecked", GROUP_REMIND, "取消勾選的日曆照樣提醒",
+            "側邊欄取消勾選只是不顯示。關閉後，那些日曆的提醒也會停。", true);
+
+    private Features() {
+    }
+
+    private static Item add(String key, String group, String title, String note, boolean on) {
+        Item item = new Item(key, group, title, note, on);
+        ALL.add(item);
+        return item;
+    }
+
+    static List<Item> all() {
+        return Collections.unmodifiableList(ALL);
+    }
+
+    private static SharedPreferences sp(Context context) {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    static boolean on(Context context, Item item) {
+        return sp(context).getBoolean(item.key, item.on);
+    }
+
+    static void set(Context context, Item item, boolean on) {
+        sp(context).edit().putBoolean(item.key, on).apply();
+    }
+
+    static void resetAll(Context context) {
+        sp(context).edit().clear().apply();
+    }
+
+    /** A tap on an empty slot starts the new event at a multiple of this many minutes. */
+    static int slotMinutes(Context context) {
+        return sp(context).getInt(KEY_SLOT_MINUTES, 30);
+    }
+
+    static void setSlotMinutes(Context context, int minutes) {
+        sp(context).edit().putInt(KEY_SLOT_MINUTES, minutes).apply();
+    }
+}

@@ -68,6 +68,7 @@ public class WidgetConfigActivity extends Activity {
     public static final int TAB_CALENDARS = 1;
     public static final int TAB_INTERFACE = 2;
     public static final int TAB_SYNC_UPDATE = 3;
+    public static final int TAB_FEATURES = 4;
 
     private static final int PROFILE_APP_MAIN = -10;
     private static final int REQUEST_CALENDAR = 1;
@@ -277,7 +278,7 @@ public class WidgetConfigActivity extends Activity {
                 activeTab = TAB_SYNC_UPDATE;
             } else if (intent != null && intent.hasExtra(EXTRA_INITIAL_TAB)) {
                 int reqTab = intent.getIntExtra(EXTRA_INITIAL_TAB, TAB_WIDGETS);
-                activeTab = Math.max(TAB_WIDGETS, Math.min(TAB_SYNC_UPDATE, reqTab));
+                activeTab = reqTab >= TAB_WIDGETS && reqTab <= TAB_FEATURES ? reqTab : TAB_WIDGETS;
             } else if (firstCreate) {
                 activeTab = TAB_WIDGETS;
             }
@@ -443,6 +444,7 @@ public class WidgetConfigActivity extends Activity {
         boolean hasUpdate = latestRelease != null && latestRelease.hasNewerUpdate;
         addMainTabItem(TAB_WIDGETS, "🧩 小工具");
         addMainTabItem(TAB_CALENDARS, "📅 日曆排序");
+        addMainTabItem(TAB_FEATURES, "功能開關");
         addMainTabItem(TAB_INTERFACE, "🎛️ 介面互動");
         addMainTabItem(TAB_SYNC_UPDATE, hasUpdate ? "☁️ 同步更新•" : "☁️ 同步更新");
     }
@@ -451,11 +453,12 @@ public class WidgetConfigActivity extends Activity {
         boolean selected = (activeTab == tabId);
         TextView tab = new TextView(this);
         tab.setText(AppTheme.plainLabel(label));
-        tab.setTextSize(13.2f);
+        tab.setTextSize(12.8f);
+        tab.setAutoSizeTextTypeUniformWithConfiguration(8, 13, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         tab.setTypeface(Typeface.DEFAULT_BOLD);
         tab.setGravity(Gravity.CENTER);
-        tab.setPadding(dp(4), dp(8), dp(4), dp(8));
-        tab.setSingleLine(true);
+        tab.setPadding(dp(2), dp(4), dp(2), dp(4));
+        tab.setMaxLines(1);
 
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(10));
@@ -473,8 +476,8 @@ public class WidgetConfigActivity extends Activity {
         });
 
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        lp.setMargins(dp(3), 0, dp(3), 0);
+                0, dp(40), 1f);
+        lp.setMargins(dp(2), 0, dp(2), 0);
         tabBar.addView(tab, lp);
     }
 
@@ -486,6 +489,9 @@ public class WidgetConfigActivity extends Activity {
                 break;
             case TAB_CALENDARS:
                 buildTabCalendarsAndOrder();
+                break;
+            case TAB_FEATURES:
+                buildTabFeatures();
                 break;
             case TAB_INTERFACE:
                 buildTabInterfaceAndInteraction();
@@ -1196,6 +1202,55 @@ public class WidgetConfigActivity extends Activity {
         card.addView(allRow);
         card.addView(makeSubtleNote("桌面小工具請到「小工具」分頁，選取小工具後各自開關。"));
         return card;
+    }
+
+    private void buildTabFeatures() {
+        LinearLayout intro = makeCard();
+        intro.addView(makeCardTitle("功能開關"));
+        intro.addView(makeSubtleNote("不想要的顯示方式或按鈕，在這裡關掉就回到原本的樣子。回到日曆就會套用。"));
+        intro.addView(makeCompactChipSection("點空白時段新增行程，從幾分開始",
+                new String[]{"每 15 分", "每 30 分", "整點"}, new int[]{15, 30, 60},
+                Features.slotMinutes(this), val -> {
+                    Features.setSlotMinutes(this, val);
+                    rebuildActiveTabBody();
+                }));
+        LinearLayout allRow = makeEqualRow();
+        allRow.setPadding(0, dp(8), 0, 0);
+        addEqualButton(allRow, "全部恢復成預設", false, () -> {
+            Features.resetAll(this);
+            applyFeatureChange();
+            rebuildActiveTabBody();
+        });
+        intro.addView(allRow);
+        bodyContent.addView(intro);
+
+        String group = "";
+        LinearLayout card = null;
+        for (Features.Item item : Features.all()) {
+            if (!item.group.equals(group)) {
+                group = item.group;
+                card = makeCard();
+                card.addView(makeCardTitle(group));
+                bodyContent.addView(card);
+            } else {
+                View line = new View(this);
+                line.setBackgroundColor(palette.divider);
+                LinearLayout.LayoutParams lineLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+                lineLp.setMargins(0, dp(10), 0, dp(4));
+                card.addView(line, lineLp);
+            }
+            card.addView(makeSwitchRow(item.title, Features.on(this, item), on -> {
+                Features.set(this, item, on);
+                applyFeatureChange();
+            }));
+            card.addView(makeSubtleNote(item.note));
+        }
+    }
+
+    private void applyFeatureChange() {
+        CalendarWidgetProvider.updateAll(this);
+        EventReminderManager.scheduleAsync(this);
     }
 
     private void buildTabInterfaceAndInteraction() {

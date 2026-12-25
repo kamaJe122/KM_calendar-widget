@@ -19,6 +19,7 @@ import java.time.ZoneId;
 import java.time.temporal.JulianFields;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -687,6 +688,7 @@ public final class CalendarDataRepository {
             }
         }
 
+        UndoDelete.removeHidden(all);
         sortEvents(all);
         return all;
     }
@@ -705,6 +707,52 @@ public final class CalendarDataRepository {
             sortEvents(dayList);
         }
         return map;
+    }
+
+    /**
+     * The rows of one week in a month grid: {@code [day][row]}, null where a row is empty that day.
+     * With steady rows, an event of several days keeps the same row on all of them.
+     */
+    static CalendarEvent[][] weekRows(
+            Map<Long, List<CalendarEvent>> byDay, long firstEpochDay, boolean steady) {
+        CalendarEvent[][] out = new CalendarEvent[7][];
+        if (!steady) {
+            for (int d = 0; d < 7; d++) {
+                List<CalendarEvent> list = byDay.get(firstEpochDay + d);
+                out[d] = list == null ? new CalendarEvent[0] : list.toArray(new CalendarEvent[0]);
+            }
+            return out;
+        }
+        Set<CalendarEvent> distinct = Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        List<CalendarEvent> week = new ArrayList<>();
+        for (int d = 0; d < 7; d++) {
+            for (CalendarEvent ev : byDay.getOrDefault(firstEpochDay + d, Collections.emptyList())) {
+                if (distinct.add(ev)) week.add(ev);
+            }
+        }
+        sortEvents(week);
+        List<CalendarEvent[]> rows = new ArrayList<>();
+        int[] used = new int[7];
+        for (CalendarEvent ev : week) {
+            int from = (int) Math.max(0L, ev.startEpochDay - firstEpochDay);
+            int to = (int) Math.min(6L, ev.endEpochDay - firstEpochDay);
+            int row = 0;
+            for (; row < rows.size(); row++) {
+                boolean free = true;
+                for (int d = from; d <= to && free; d++) free = rows.get(row)[d] == null;
+                if (free) break;
+            }
+            if (row == rows.size()) rows.add(new CalendarEvent[7]);
+            for (int d = from; d <= to; d++) {
+                rows.get(row)[d] = ev;
+                used[d] = Math.max(used[d], row + 1);
+            }
+        }
+        for (int d = 0; d < 7; d++) {
+            out[d] = new CalendarEvent[used[d]];
+            for (int row = 0; row < used[d]; row++) out[d][row] = rows.get(row)[d];
+        }
+        return out;
     }
 
     public static void sortEvents(List<CalendarEvent> list) {
@@ -733,26 +781,49 @@ public final class CalendarDataRepository {
         });
     }
 
-    public static List<CalendarEvent> searchEvents(
-            Context context, String rawQuery, Set<String> hiddenCalendars) {
-        String q = rawQuery == null ? "" : rawQuery.trim().toLowerCase(Locale.ROOT);
-        if (q.isEmpty()) return Collections.emptyList();
-
+    /** Everything the search box looks through: from 2 years back to 3 years ahead. */
+    static List<CalendarEvent> loadSearchPool(Context context, Set<String> hiddenCalendars) {
         LocalDate today = LocalDate.now();
-        List<CalendarEvent> pool = loadEventsInRange(
-                context, today.minusDays(180), today.plusDays(270), hiddenCalendars);
-        List<CalendarEvent> matched = new ArrayList<>();
+        return loadEventsInRange(context, today.minusYears(2), today.plusYears(3), hiddenCalendars);
+    }
+
+    /** How often one repeating event may appear among the future results, and again among the past ones. */
+    static final int SEARCH_REPEATS = 5;
+
+    static final class SearchResult {
+        final List<CalendarEvent> upcoming = new ArrayList<>();
+        final List<CalendarEvent> past = new ArrayList<>();
+        boolean repeatsCut;
+    }
+
+    /** Matching events, nearest first in both directions. */
+    static SearchResult search(List<CalendarEvent> pool, String rawQuery, long nowMillis) {
+        SearchResult out = new SearchResult();
+        String q = rawQuery == null ? "" : rawQuery.trim().toLowerCase(Locale.ROOT);
+        if (q.isEmpty()) return out;
+        long today = Instant.ofEpochMilli(nowMillis).atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay();
         for (CalendarEvent ev : pool) {
-            if (ev.title.toLowerCase(Locale.ROOT).contains(q)
-                    || ev.location.toLowerCase(Locale.ROOT).contains(q)
-                    || ev.description.toLowerCase(Locale.ROOT).contains(q)
-                    || ev.calendarName.toLowerCase(Locale.ROOT).contains(q)
-                    || ev.statusLabel.toLowerCase(Locale.ROOT).contains(q)) {
-                matched.add(ev);
-                if (matched.size() >= 150) break;
+            if (!ev.title.toLowerCase(Locale.ROOT).contains(q)
+                    && !ev.location.toLowerCase(Locale.ROOT).contains(q)
+                    && !ev.description.toLowerCase(Locale.ROOT).contains(q)
+                    && !ev.calendarName.toLowerCase(Locale.ROOT).contains(q)
+                    && !ev.statusLabel.toLowerCase(Locale.ROOT).contains(q)) {
+                continue;
             }
+            boolean over = ev.allDay ? ev.endEpochDay < today : Math.max(ev.beginMillis, ev.endMillis) < nowMillis;
+            (over ? out.past : out.upcoming).add(ev);
         }
-        return matched;
+        Comparator<CalendarEvent> byStart = Comparator.<CalendarEvent>comparingLong(ev -> ev.startEpochDay)
+                .thenComparingLong(ev -> ev.allDay ? 0L : ev.beginMillis);
+        out.upcoming.sort(byStart);
+        out.past.sort(byStart.reversed());
+        out.repeatsCut = keepNearestRepeats(out.upcoming) | keepNearestRepeats(out.past);
+        return out;
+    }
+
+    private static boolean keepNearestRepeats(List<CalendarEvent> list) {
+        Map<Long, Integer> seen = new HashMap<>();
+        return list.removeIf(ev -> ev.eventId >= 0L && seen.merge(ev.eventId, 1, Integer::sum) > SEARCH_REPEATS);
     }
 
     public static long insertSystemEvent(
@@ -1161,7 +1232,7 @@ public final class CalendarDataRepository {
         } else {
             java.time.LocalTime startTime = Instant.ofEpochMilli(beginMillis).atZone(zone).toLocalTime();
             long dtStart = seriesStartDate.atTime(startTime).atZone(zone).toInstant().toEpochMilli();
-            long durSec = Math.max(900L, (Math.max(beginMillis + 900_000L, endMillis) - beginMillis) / 1000L);
+            long durSec = (validEnd(beginMillis, endMillis) - beginMillis) / 1000L;
             cv.put(CalendarContract.Events.ALL_DAY, 0);
             cv.put(CalendarContract.Events.DTSTART, dtStart);
             cv.putNull(CalendarContract.Events.DTEND);
@@ -1478,7 +1549,7 @@ public final class CalendarDataRepository {
             repaired = "P" + days + "D";
         } else {
             long sec = series.dtEnd > series.dtStart
-                    ? Math.max(900L, (series.dtEnd - series.dtStart) / 1000L) : 3600L;
+                    ? (series.dtEnd - series.dtStart) / 1000L : 3600L;
             repaired = "P" + sec + "S";
         }
         ContentValues fix = new ContentValues();
@@ -1505,8 +1576,12 @@ public final class CalendarDataRepository {
             long days = Math.max(1L, (endDate.toEpochDay() - startDate.toEpochDay()) + 1L);
             return "P" + days + "D";
         }
-        long sec = Math.max(900L, (Math.max(beginMillis + 900_000L, endMillis) - beginMillis) / 1000L);
-        return "P" + sec + "S";
+        return "P" + (validEnd(beginMillis, endMillis) - beginMillis) / 1000L + "S";
+    }
+
+    /** The end as given, however short the event is; 15 minutes when there is no usable end. */
+    private static long validEnd(long beginMillis, long endMillis) {
+        return endMillis > beginMillis ? endMillis : beginMillis + 900_000L;
     }
 
     private static boolean appendExdateFallback(
@@ -1558,6 +1633,18 @@ public final class CalendarDataRepository {
     }
 
     /** Batch-loads reminder offsets (minutes before start) keyed by eventId in a single query. */
+    /** The longest lead time, in minutes, of any reminder in the phone's calendars. */
+    static int longestReminder(Context context) {
+        if (!hasReadPermission(context)) return 0;
+        try (Cursor c = context.getContentResolver().query(CalendarContract.Reminders.CONTENT_URI,
+                new String[]{CalendarContract.Reminders.MINUTES}, null, null,
+                CalendarContract.Reminders.MINUTES + " DESC")) {
+            return c != null && c.moveToFirst() ? Math.max(0, c.getInt(0)) : 0;
+        } catch (RuntimeException e) {
+            return 0;
+        }
+    }
+
     public static Map<Long, List<Integer>> loadRemindersForEvents(Context context, Set<Long> eventIds) {
         Map<Long, List<Integer>> map = new HashMap<>();
         if (eventIds == null || eventIds.isEmpty() || !hasReadPermission(context)) return map;
@@ -1640,7 +1727,7 @@ public final class CalendarDataRepository {
         } else {
             cv.put(CalendarContract.Events.ALL_DAY, 0);
             cv.put(CalendarContract.Events.DTSTART, beginMillis);
-            cv.put(CalendarContract.Events.DTEND, Math.max(beginMillis + 900_000L, endMillis));
+            cv.put(CalendarContract.Events.DTEND, validEnd(beginMillis, endMillis));
             cv.put(CalendarContract.Events.EVENT_TIMEZONE, TimeZone.getDefault().getID());
         }
     }

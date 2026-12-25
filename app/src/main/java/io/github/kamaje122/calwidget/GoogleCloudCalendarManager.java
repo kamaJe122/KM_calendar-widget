@@ -43,6 +43,7 @@ import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
@@ -1205,7 +1206,7 @@ public final class GoogleCloudCalendarManager {
                 if (items != null) {
                     for (int i = 0; i < items.length(); i++) {
                         JSONObject item = items.optJSONObject(i);
-                        if (item != null && applyCloudEventToLocal(cr, bind, item)) {
+                        if (item != null && applyCloudEventToLocal(appCtx, cr, bind, item)) {
                             applied++;
                         }
                     }
@@ -1220,8 +1221,44 @@ public final class GoogleCloudCalendarManager {
         return applied;
     }
 
+    /** Address of the video call attached to a Google event, or "". */
+    private static String meetingLinkOf(JSONObject item) {
+        String meet = item.optString("hangoutLink", "").trim();
+        if (!meet.isEmpty()) return meet;
+        JSONObject conference = item.optJSONObject("conferenceData");
+        JSONArray entries = conference == null ? null : conference.optJSONArray("entryPoints");
+        for (int i = 0; entries != null && i < entries.length(); i++) {
+            JSONObject entry = entries.optJSONObject(i);
+            if (entry != null && "video".equals(entry.optString("entryPointType"))) return entry.optString("uri", "");
+        }
+        return "";
+    }
+
+    /**
+     * Looks up the video call of an event, which the phone's calendar storage does not hold.
+     * Only reads, and only when the account is connected directly.
+     */
+    static void fetchMeetingLinkAsync(
+            Context context, CalendarDataRepository.SystemEventMeta meta, java.util.function.Consumer<String> onFound) {
+        Context appCtx = context.getApplicationContext();
+        if (meta == null || TextUtils.isEmpty(meta.syncId) || !isAccountConnected(appCtx, meta.accountName)) return;
+        CLOUD_EXEC.execute(() -> {
+            LocalCalendarBinding bind = loadGoogleCalendarBindings(appCtx).get(meta.calendarId);
+            if (bind == null) return;
+            HttpResp r = executeApiWith401Retry(appCtx, bind.accountName, new HashMap<>(), "GET", "/calendars/"
+                    + urlEncPath(bind.cloudCalendarId) + "/events/" + urlEncPath(meta.syncId), null);
+            if (r.code != 200) return;
+            try {
+                String url = meetingLinkOf(new JSONObject(r.body));
+                MeetingLinks.remember(appCtx, meta.eventId, url);
+                if (!url.isEmpty()) MAIN_HANDLER.post(() -> onFound.accept(url));
+            } catch (JSONException ignored) {
+            }
+        });
+    }
+
     private static boolean applyCloudEventToLocal(
-            ContentResolver cr, LocalCalendarBinding bind, JSONObject item) {
+            Context context, ContentResolver cr, LocalCalendarBinding bind, JSONObject item) {
         String cloudId = item.optString("id", "").trim();
         if (cloudId.isEmpty()) return false;
 
@@ -1361,11 +1398,13 @@ public final class GoogleCloudCalendarManager {
 
         try {
             if (existingId > 0L) {
+                MeetingLinks.remember(context, existingId, meetingLinkOf(item));
                 Uri u = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, existingId);
                 return cr.update(asSyncAdapter(u, bind.accountName, bind.accountType), cv, null, null) > 0;
             } else {
                 Uri res = cr.insert(asSyncAdapter(
                         CalendarContract.Events.CONTENT_URI, bind.accountName, bind.accountType), cv);
+                if (res != null) MeetingLinks.remember(context, ContentUris.parseId(res), meetingLinkOf(item));
                 return res != null;
             }
         } catch (RuntimeException ignored) {
@@ -1577,7 +1616,8 @@ public final class GoogleCloudCalendarManager {
         } else {
             long effectiveEnd = dtEnd > dtStart
                     ? dtEnd
-                    : (dtStart + Math.max(900_000L, parseDurationMillis(durationStr)));
+                    : (dtStart + (parseDurationMillis(durationStr) > 0L
+                    ? parseDurationMillis(durationStr) : 900_000L));
             ZonedDateTime sZdt = Instant.ofEpochMilli(dtStart).atZone(zone);
             ZonedDateTime eZdt = Instant.ofEpochMilli(effectiveEnd).atZone(zone);
             DateTimeFormatter fmt = DateTimeFormatter.ISO_OFFSET_DATE_TIME;

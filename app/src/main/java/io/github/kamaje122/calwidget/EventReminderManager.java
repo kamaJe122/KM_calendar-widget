@@ -51,6 +51,7 @@ public final class EventReminderManager {
 
     private static final int REQ_NEXT_ALARM = 920_001;
     private static final int REQ_PERIODIC_REFRESH = 920_002;
+    private static final int MAX_REMINDER_DAYS = 60;
     private static final long PERIODIC_REFRESH_MS = 3L * 3_600_000L; // 3h rolling sync & reschedule
 
     private static final ExecutorService SCHED_EXECUTOR = Executors.newSingleThreadExecutor();
@@ -132,9 +133,8 @@ public final class EventReminderManager {
 
         ZoneId zone = ZoneId.systemDefault();
         LocalDate today = LocalDate.now(zone);
-        Set<String> hidden = AppPrefs.getAppHiddenCalendars(context);
         List<CalendarEvent> events = CalendarDataRepository.loadEventsInRange(
-                context, today.minusDays(1), today.plusDays(7), hidden);
+                context, today.minusDays(1), today.plusDays(lookAheadDays(context)), silentCalendars(context));
 
         // Batch-load Google/System reminders if mode includes Google/System calendars
         Map<Long, List<Integer>> sysReminders = new HashMap<>();
@@ -232,6 +232,19 @@ public final class EventReminderManager {
         schedulePeriodicRefresh(context, am);
     }
 
+    /** Calendars whose events give no reminders. */
+    private static Set<String> silentCalendars(Context context) {
+        return Features.on(context, Features.REMIND_UNCHECKED)
+                ? new HashSet<>() : AppPrefs.getAppHiddenCalendars(context);
+    }
+
+    /** Far enough to see every event whose earliest reminder can fall within the next week. */
+    private static int lookAheadDays(Context context) {
+        int minutes = Math.max(AppPrefs.longestNotionReminder(context),
+                CalendarDataRepository.longestReminder(context));
+        return 7 + Math.min(MAX_REMINDER_DAYS, (minutes + 1439) / 1440);
+    }
+
     /** 3h rolling refresh (also refreshes Notion cache in background). */
     private static void schedulePeriodicRefresh(Context context, AlarmManager am) {
         PendingIntent refreshPi = PendingIntent.getBroadcast(
@@ -294,7 +307,7 @@ public final class EventReminderManager {
         ZoneId zone = ZoneId.systemDefault();
         LocalDate today = LocalDate.now(zone);
         List<CalendarEvent> upcoming = CalendarDataRepository.loadEventsInRange(
-                context, today, today.plusDays(14), AppPrefs.getAppHiddenCalendars(context));
+                context, today, today.plusDays(14), silentCalendars(context));
 
         long now = System.currentTimeMillis();
         List<CalendarEvent> picks = new ArrayList<>();
@@ -428,8 +441,20 @@ public final class EventReminderManager {
                 .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
                 .addAction(snoozeAction);
 
+        String meeting = Features.on(context, Features.JOIN_MEETING) ? MeetingLinks.of(context, ev) : "";
+        if (!meeting.isEmpty()) {
+            Intent joinIntent = new Intent(context, OpenActivity.class)
+                    .setAction(OpenActivity.ACTION_OPEN_ADDRESS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .putExtra(OpenActivity.EXTRA_ADDRESS, meeting);
+            builder.addAction(new Notification.Action.Builder((Icon) null, "加入會議",
+                    PendingIntent.getActivity(context, notifId + 400_000, joinIntent,
+                            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)).build());
+        }
+
         String address = ev.addressToOpen();
-        if (!address.isEmpty()) {
+        boolean isMeetingLink = !meeting.isEmpty() && address.contains(meeting);
+        if (!address.isEmpty() && !isMeetingLink) {
             Intent mapIntent = new Intent(context, OpenActivity.class)
                     .setAction(OpenActivity.ACTION_OPEN_ADDRESS)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -560,7 +585,7 @@ public final class EventReminderManager {
                     .replaceAll("\\s*\\r?\\n\\s*", ", ");
             return "📍 " + (!place.isEmpty() ? place : MapLinks.opensMap(address) ? "地圖連結" : address);
         }
-        String desc = ev.description == null ? "" : ev.description.trim().replaceAll("\\s*\\r?\\n\\s*", " ");
+        String desc = EventShareHelper.toPlainText(ev.description).replaceAll("\\s*\\r?\\n\\s*", " ");
         if (desc.length() > 160) desc = desc.substring(0, 160) + "…";
         String status = ev.statusLabel == null ? "" : ev.statusLabel.trim();
         if (!desc.isEmpty() && !status.isEmpty()) {

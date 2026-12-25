@@ -46,6 +46,16 @@ public final class LunarCalendarHelper {
         }
     }
 
+    /**
+     * Months that begin a day off in Android's own lunar calendar (every month of 2026–2035 checked).
+     * Each row: first day, last day, and a day of the same lunar month that Android does name correctly.
+     */
+    private static final LocalDate[][] CORRECTED = {
+            {LocalDate.of(2027, 2, 6), LocalDate.of(2027, 3, 7), LocalDate.of(2027, 2, 20)},
+            {LocalDate.of(2030, 1, 4), LocalDate.of(2030, 2, 2), LocalDate.of(2030, 1, 20)},
+            {LocalDate.of(2030, 2, 3), LocalDate.of(2030, 3, 3), LocalDate.of(2030, 2, 20)},
+    };
+
     private static final Map<Long, LunarInfo> CACHE = new ConcurrentHashMap<>(512);
     private static final ThreadLocal<ChineseCalendar> THREAD_CAL =
             ThreadLocal.withInitial(() -> new ChineseCalendar(TimeZone.GMT_ZONE, Locale.TAIWAN));
@@ -62,6 +72,20 @@ public final class LunarCalendarHelper {
         if (CACHE.size() > 2500) {
             CACHE.clear();
         }
+        for (LocalDate[] month : CORRECTED) {
+            if (date.isBefore(month[0]) || date.isAfter(month[1])) continue;
+            LunarInfo named = fromAndroid(month[2]);
+            int day = (int) (key - month[0].toEpochDay()) + 1;
+            LunarInfo info = new LunarInfo(named.yearGanZhi, named.monthName, LUNAR_DAYS[day - 1], day);
+            CACHE.put(key, info);
+            return info;
+        }
+        LunarInfo info = fromAndroid(date);
+        CACHE.put(key, info);
+        return info;
+    }
+
+    private static LunarInfo fromAndroid(LocalDate date) {
         ChineseCalendar cc = THREAD_CAL.get();
         cc.clear();
         // IMPORTANT: Do NOT call cc.set(y, m, d) because ChineseCalendar interprets (y,m,d)
@@ -80,9 +104,7 @@ public final class LunarCalendarHelper {
         int dom = Math.max(1, Math.min(30, cc.get(ChineseCalendar.DAY_OF_MONTH)));
         String dName = LUNAR_DAYS[dom - 1];
 
-        LunarInfo info = new LunarInfo(ganZhi, mName, dName, dom);
-        CACHE.put(key, info);
-        return info;
+        return new LunarInfo(ganZhi, mName, dName, dom);
     }
 
     /** Returns compact lunar day string such as "十八" or "初一". */

@@ -1965,7 +1965,10 @@ public final class NotionManager {
             ev.title = TextUtils.isEmpty(nev.title) ? context.getString(R.string.untitled) : nev.title;
 
             StringBuilder sub = new StringBuilder();
-            if (nev.allDay) {
+            String onDay = CalendarWidgetProvider.timeOnDay(context, ev, targetEpochDay, zone);
+            if (!onDay.isEmpty()) {
+                sub.append(onDay);
+            } else if (nev.allDay) {
                 sub.append(context.getString(R.string.all_day));
             } else if (nev.hasExplicitEnd) {
                 sub.append(CalendarWidgetProvider.hm(nev.beginMillis, zone))
@@ -3294,7 +3297,9 @@ public final class NotionManager {
                     endMillis = beginMillis + 3_600_000L;
                 }
                 LocalDate startDay = Instant.ofEpochMilli(beginMillis).atZone(zone).toLocalDate();
-                LocalDate endDay = Instant.ofEpochMilli(endMillis).atZone(zone).toLocalDate();
+                // An event that ends at midnight belongs to the day before, as it does for Google.
+                LocalDate endDay = Instant.ofEpochMilli(Math.max(beginMillis, endMillis - 1L))
+                        .atZone(zone).toLocalDate();
                 NotionCachedEvent ev = new NotionCachedEvent(
                         src.sourceKey, page.optString("id"), titleText, statusText, url,
                         false, startDay.toEpochDay(), Math.max(startDay.toEpochDay(), endDay.toEpochDay()),
