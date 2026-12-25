@@ -26,8 +26,8 @@ android {
         applicationId = "io.github.kamaje122.calwidget"
         minSdk = 31
         targetSdk = 36
-        versionCode = 52
-        versionName = "3.25.0"
+        versionCode = 53
+        versionName = "3.25.1"
     }
 
     signingConfigs {

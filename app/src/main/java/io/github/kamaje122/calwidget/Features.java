@@ -36,8 +36,9 @@ final class Features {
     private static final String KEY_FIRST_EVENT_MINUTES = "firstEventMinutes";
     private static final List<Item> ALL = new ArrayList<>();
 
-    static final Item NIGHT_ON_GRID = add("nightOnGrid", GROUP_DISPLAY, "跨午夜的行程畫在時間格",
-            "23:00–07:00 會出現在深夜和清晨。關閉後收在最上面的全天列。", true);
+    static final Item TIMED_ON_GRID = add("nightOnGrid", GROUP_DISPLAY, "跨天的行程照時間畫在時間格",
+            "週五 20:00 到週日 17:00 會從週五 20:00 一路畫到週日 17:00。設定全天的才放在最上面的全天列。"
+                    + "關閉後，跨天的行程都收在全天列。", true);
     static final Item DAY_COUNT = add("dayCount", GROUP_DISPLAY, "多天行程標出第幾天",
             "時間表和小工具在中間那天寫「第 2 天，共 3 天」。", true);
     static final Item STEADY_BARS = add("steadyBars", GROUP_DISPLAY, "月視圖的跨日長條排在同一列",

@@ -35,7 +35,7 @@ import java.util.Locale;
  *
  * Features:
  * - Pinned weekday + Gregorian date + Lunar day header with Today circle highlight
- * - Pinned collapsible All-Day multi-day spanning banner row ("⌄" / "+N")
+ * - Pinned collapsible banner row for events set to all day ("⌄" / "+N")
  * - Continuous horizontal panning showing neighboring days' events live on both sides (clipped cleanly at time gutter)
  * - Configurable long-press hold duration to drag & reschedule events across hours (15-min snap) and days
  * - 24-hour rounded slot grid with OverScroller fling & pinch-to-zoom hour height
@@ -124,7 +124,7 @@ public final class MultiDayTimelineView extends View {
     private int[] colOverflowCounts = new int[32];
     private int maxAllDayLaneUsed = 0;
     private boolean allDayExpanded = false;
-    private boolean nightOnGrid = true;
+    private boolean timedOnGrid = true;
     private boolean clearBlocks = true;
     private boolean bigHeader = true;
 
@@ -466,14 +466,17 @@ public final class MultiDayTimelineView extends View {
     }
 
     private void readSwitches() {
-        nightOnGrid = Features.on(getContext(), Features.NIGHT_ON_GRID);
+        timedOnGrid = Features.on(getContext(), Features.TIMED_ON_GRID);
         clearBlocks = Features.on(getContext(), Features.CLEAR_BLOCKS);
         bigHeader = Features.on(getContext(), Features.BIG_HEADER);
     }
 
-    /** All-day events and those of a day or longer live in the strip above the hour grid. */
+    /**
+     * Only events set to all day live in the strip above the hour grid. One with a start and an end time
+     * is drawn at those hours, however many days it covers, unless the user switched that off.
+     */
     private boolean inStrip(CalendarEvent ev) {
-        return ev.allDay || ev.isMultiDay() && !(nightOnGrid && ev.crossesMidnight());
+        return ev.allDay || ev.isMultiDay() && !timedOnGrid;
     }
 
     private boolean isSingleDay() {
@@ -863,7 +866,7 @@ public final class MultiDayTimelineView extends View {
         isDraggingEvent = true;
         draggingAllDay = false;
         draggingEvent = b.event;
-        // The block may be the second half of an event that began the evening before.
+        // The block may be a later part of an event that began on an earlier day.
         ZonedDateTime begin = Instant.ofEpochMilli(b.event.beginMillis).atZone(zoneForDraw);
         dragTargetCol = (int) (begin.toLocalDate().toEpochDay() - startDate.toEpochDay());
         dragTargetStartMin = begin.getHour() * 60 + begin.getMinute();
@@ -925,7 +928,7 @@ public final class MultiDayTimelineView extends View {
         float pinnedH = getPinnedHeaderHeight();
         float rawMin = ((y - pinnedH + scrollYOffset) / getEffectiveHourPx()) * 60f - dragGrabOffsetMin;
         int snappedMin = Math.round(rawMin / 15f) * 15;
-        if (draggingEvent.crossesMidnight()) {
+        if (draggingEvent.isMultiDay()) {
             hoveredCol += Math.floorDiv(snappedMin, 1440);
             snappedMin = Math.floorMod(snappedMin, 1440);
         } else {
@@ -1105,7 +1108,7 @@ public final class MultiDayTimelineView extends View {
         long baseEpoch = startDate.toEpochDay();
         ZoneId zone = ZoneId.systemDefault();
 
-        // 1. All-Day & Multi-Day Spanning Events across [minRenderCol, maxRenderCol]
+        // 1. All-Day Events across [minRenderCol, maxRenderCol]
         List<AllDaySpan> rawAllDay = new ArrayList<>();
         for (CalendarEvent ev : events) {
             if (ev.endEpochDay < minEpoch || ev.startEpochDay > maxEpoch) continue;
@@ -1138,7 +1141,7 @@ public final class MultiDayTimelineView extends View {
             }
         }
 
-        // 2. Single-day Timed Events across [minRenderCol, maxRenderCol]
+        // 2. Timed Events across [minRenderCol, maxRenderCol]; one of several days gets a block on each of them
         for (int col = minRenderCol; col <= maxRenderCol; col++) {
             LocalDate day = startDate.plusDays(col);
             long dayStartMs = day.atStartOfDay(zone).toInstant().toEpochMilli();
@@ -1580,11 +1583,13 @@ public final class MultiDayTimelineView extends View {
 
         // Elevated Floating Preview Card when dragging a timed event
         if (isDraggingEvent && !draggingAllDay && draggingEvent != null) {
+            // The parts after midnight, on each of the following days
             int overMin = dragTargetStartMin + dragDurationMin - 1440;
-            if (overMin > 0) {
-                // The part after midnight, on the next day
-                float nLeft = gutterW + (dragTargetCol + 1) * colW + dp(1.5f);
-                tmpRect.set(nLeft, 0f, nLeft + colW - dp(3f), Math.max(dp(6f), overMin / 60f * hourPx));
+            for (int c = dragTargetCol + 1; overMin > 0 && c <= lastVisCol; c++, overMin -= 1440) {
+                if (c < firstVisCol) continue;
+                float nLeft = gutterW + c * colW + dp(1.5f);
+                tmpRect.set(nLeft, 0f, nLeft + colW - dp(3f),
+                        Math.max(dp(6f), Math.min(1440, overMin) / 60f * hourPx));
                 pillPaint.setColor(AppTheme.displayEventColor(draggingEvent.color, palette));
                 canvas.drawRoundRect(tmpRect, dp(6.5f), dp(6.5f), pillPaint);
             }
@@ -1787,18 +1792,22 @@ public final class MultiDayTimelineView extends View {
                 int endTotal = dragTargetStartMin + dragDurationMin;
                 int eH = (endTotal / 60) % 24;
                 int eM = endTotal % 60;
-                badgeText = String.format(Locale.TAIWAN,
-                        endTotal > 1440 ? "%d/%d (%s)  %02d:%02d – 隔天 %02d:%02d" : "%d/%d (%s)  %02d:%02d – %02d:%02d",
+                LocalDate dEnd = dDate.plusDays(endTotal / 1440);
+                String endDay = endTotal <= 1440 ? "" : endTotal < 2880 ? "隔天 "
+                        : dEnd.getMonthValue() + "/" + dEnd.getDayOfMonth() + " ";
+                badgeText = String.format(Locale.TAIWAN, "%d/%d (%s)  %02d:%02d – %s%02d:%02d",
                         dDate.getMonthValue(), dDate.getDayOfMonth(),
                         DOW_LABELS[dDate.getDayOfWeek().getValue() - 1],
-                        sH, sM, eH, eM);
+                        sH, sM, endDay, eH, eM);
                 float colCenter = gutterW + dragTargetCol * colW + colW * 0.5f - horizScrollPx;
                 float blockScreenTop = pinnedH - scrollYOffset + (dragTargetStartMin / 60f) * hourPx;
                 float blockScreenBot = blockScreenTop + (dragDurationMin / 60f) * hourPx;
                 badgeCenterX = colCenter;
                 badgeTopY = (blockScreenTop - dp(28f) >= pinnedH + dp(2f))
                         ? (blockScreenTop - dp(26f))
-                        : Math.min(h - dp(28f), blockScreenBot + dp(4f));
+                        : blockScreenBot + dp(4f);
+                // The start may be on another day or scrolled out of sight.
+                badgeTopY = Math.max(pinnedH + dp(2f), Math.min(h - dp(28f), badgeTopY));
             }
 
             dragBadgePaint.setTextSize(sp(11.5f));

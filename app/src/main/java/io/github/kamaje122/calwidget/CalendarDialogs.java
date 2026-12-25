@@ -2982,11 +2982,12 @@ public final class CalendarDialogs {
                 } else {
                     LocalTime sLt = Instant.ofEpochMilli(newBeginMillis).atZone(zone).toLocalTime();
                     LocalTime eLt = Instant.ofEpochMilli(newEndMillis).atZone(zone).toLocalTime();
-                    boolean overnight = newEndMillis - newBeginMillis < 86_400_000L && eLt.isBefore(sLt);
-                    summary = String.format(Locale.TAIWAN, overnight
-                                    ? "✅ 已移至 %d/%d %02d:%02d–隔天 %02d:%02d" : "✅ 已移至 %d/%d %02d:%02d–%02d:%02d",
+                    long days = newEndDate.toEpochDay() - newStartDate.toEpochDay();
+                    String endDay = days <= 0 ? "" : days == 1 ? "隔天 "
+                            : newEndDate.getMonthValue() + "/" + newEndDate.getDayOfMonth() + " ";
+                    summary = String.format(Locale.TAIWAN, "✅ 已移至 %d/%d %02d:%02d–%s%02d:%02d",
                             newStartDate.getMonthValue(), newStartDate.getDayOfMonth(),
-                            sLt.getHour(), sLt.getMinute(), eLt.getHour(), eLt.getMinute());
+                            sLt.getHour(), sLt.getMinute(), endDay, eLt.getHour(), eLt.getMinute());
                 }
                 Toast.makeText(activity, summary, Toast.LENGTH_SHORT).show();
                 callbacks.onEventsMutated();
