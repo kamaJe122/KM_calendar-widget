@@ -219,6 +219,106 @@
                     android:fontFamily="serif" />
             </LinearLayout>
 
+            <!-- The four extras below are off until switched on in the widget's settings. -->
+            <TextView
+                android:id="@+id/extra_big"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:autoSizeMaxTextSize="24dp"
+                android:autoSizeMinTextSize="14dp"
+                android:autoSizeTextType="uniform"
+                android:ellipsize="end"
+                android:fontFamily="serif"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:paddingBottom="5dp"
+                android:textColor="@color/text_primary"
+                android:visibility="gone" />
+
+            <LinearLayout
+                android:id="@+id/extra_countdown"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:paddingBottom="5dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/extra_countdown_title"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="middle"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:textColor="@color/text_muted"
+                    android:textSize="12dp" />
+
+                <Chronometer
+                    android:id="@+id/extra_countdown_time"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:layout_marginStart="6dp"
+                    android:textColor="@color/accent"
+                    android:textSize="16dp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/extra_clocks"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:paddingBottom="5dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/extra_clock_here_name"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:textColor="@color/text_muted"
+                    android:textSize="11dp" />
+
+                <TextClock
+                    android:id="@+id/extra_clock_here"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:layout_marginStart="3dp"
+                    android:format12Hour="HH:mm"
+                    android:format24Hour="HH:mm"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13dp" />
+
+                <TextView
+                    android:id="@+id/extra_clock_there_name"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:layout_marginStart="10dp"
+                    android:textColor="@color/text_muted"
+                    android:textSize="11dp" />
+
+                <TextClock
+                    android:id="@+id/extra_clock_there"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:layout_height="wrap_content"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:layout_marginStart="3dp"
+                    android:format12Hour="HH:mm E"
+                    android:format24Hour="HH:mm E"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13dp" />
+            </LinearLayout>
+
             <ListView
                 android:id="@+id/agenda_list"
                 android:layout_width="match_parent"

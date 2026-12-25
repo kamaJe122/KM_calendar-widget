@@ -705,6 +705,83 @@ public class WidgetConfigActivity extends Activity {
                     }));
         }
         bodyContent.addView(dispCard);
+        if (!MonthGridWidgetProvider.isMonthGridWidget(this, pid)) bodyContent.addView(makeExtrasCard(pid));
+    }
+
+    /** What can be added above the agenda of a 5×2 widget. */
+    private View makeExtrasCard(int pid) {
+        final WidgetExtras.Setup s = WidgetExtras.load(this, pid);
+        final Runnable save = () -> {
+            WidgetExtras.save(this, pid, s);
+            CalendarWidgetProvider.updateWidget(this, pid);
+            rebuildActiveTabBody();
+        };
+        LinearLayout card = makeCard();
+        card.addView(makeCardTitle("加值顯示"));
+        card.addView(makeSubtleNote("加在右側清單上面。小工具太矮的話，請把它拉高一點。"));
+        card.addView(makeSwitchRow("大字顯示今天的班別或行程", s.big, on -> {
+            s.big = on;
+            save.run();
+        }));
+        card.addView(makeSwitchRow("倒數到下一個行程", s.countdown, on -> {
+            s.countdown = on;
+            save.run();
+        }));
+        if (s.countdown) {
+            card.addView(makePillButton(s.countdownWord.isEmpty() ? "倒數哪些行程：全部 ▾"
+                    : "倒數哪些行程：標題有「" + s.countdownWord + "」 ▾", false, () -> askText(
+                    "只倒數標題有這個字的行程", "例如：開播、出餐。留空就是全部", s.countdownWord, text -> {
+                        s.countdownWord = text;
+                        save.run();
+                    })));
+        }
+        card.addView(makeCardDivider());
+        card.addView(makePillButton("第二個時區：" + (s.city.isEmpty() ? "不顯示" : WidgetExtras.cityName(s.city)) + " ▾",
+                false, () -> {
+                    String[] names = new String[WidgetExtras.CITIES.length + 1];
+                    names[0] = "不顯示";
+                    int now = 0;
+                    for (int i = 1; i < names.length; i++) {
+                        names[i] = WidgetExtras.CITIES[i - 1][0];
+                        if (WidgetExtras.CITIES[i - 1][1].equals(s.city)) now = i;
+                    }
+                    new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
+                            .setTitle("第二個時區")
+                            .setSingleChoiceItems(names, now, (d, w) -> {
+                                d.dismiss();
+                                s.city = w == 0 ? "" : WidgetExtras.CITIES[w - 1][1];
+                                save.run();
+                            })
+                            .setNegativeButton("取消", null)
+                            .show();
+                }));
+        card.addView(makeSubtleNote("同時顯示這裡和那裡的現在時間。"));
+        card.addView(makePillButton("每位家人一行：" + (s.people.isEmpty() ? "不顯示" : String.join("、", s.people)) + " ▾",
+                false, () -> askText("每位家人一行", "例如：小明、小美、爸爸", String.join("、", s.people), text -> {
+                    s.people = WidgetExtras.split(text);
+                    save.run();
+                })));
+        card.addView(makeSubtleNote("看標題或日曆名稱裡有沒有這個名字，列出每個人接下來的行程。最多 6 位。"));
+        return card;
+    }
+
+    private void askText(String title, String hint, String now, java.util.function.Consumer<String> onText) {
+        EditText input = new EditText(this);
+        input.setHint(hint);
+        input.setText(now);
+        input.setTextColor(palette.textPrimary);
+        input.setHintTextColor(palette.textSecondary);
+        input.setSingleLine(true);
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setPadding(dp(20), dp(12), dp(20), 0);
+        wrap.addView(input, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
+                .setTitle(title)
+                .setView(wrap)
+                .setPositiveButton("儲存", (d, w) -> onText.accept(input.getText().toString().trim()))
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private void buildShortcutProfilesCard() {

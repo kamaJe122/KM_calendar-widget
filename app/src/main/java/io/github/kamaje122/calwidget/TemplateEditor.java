@@ -164,7 +164,7 @@ final class TemplateEditor {
         });
     }
 
-    private static EditText field(Activity activity, AppTheme.Palette palette, String hint, String value) {
+    static EditText field(Activity activity, AppTheme.Palette palette, String hint, String value) {
         EditText e = new EditText(activity);
         e.setHint(hint);
         e.setText(value);
@@ -177,7 +177,7 @@ final class TemplateEditor {
         return e;
     }
 
-    private static void label(LinearLayout box, Activity activity, AppTheme.Palette palette, String text) {
+    static void label(LinearLayout box, Activity activity, AppTheme.Palette palette, String text) {
         TextView t = RepeatDialog.text(activity, palette, 13f, false);
         t.setText(text);
         box.addView(t, RepeatDialog.margins(activity, 14));

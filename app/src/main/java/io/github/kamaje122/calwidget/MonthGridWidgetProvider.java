@@ -1186,7 +1186,7 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
                                 textX += StatusStage.draw(canvas, ev.statusStage, textX,
                                         (pillTop + pillBottom) * 0.5f, pillTextPaint);
                             }
-                            canvas.drawText(ev.title, textX, pBase, pillTextPaint);
+                            canvas.drawText(ev.shownTitle(), textX, pBase, pillTextPaint);
                             canvas.restore();
                         }
                     }

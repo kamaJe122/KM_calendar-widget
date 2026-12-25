@@ -113,6 +113,9 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         int calendarColor = 0;
         boolean hasExplicitEnd = true;
         int color;
+        /** See {@link CalendarEvent}. */
+        String badge = "";
+        boolean ruledColor;
     }
 
     @Override
@@ -270,6 +273,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         SharedPreferences.Editor ed = prefs(context).edit();
         for (int id : appWidgetIds) {
             if (id <= 0) continue;
+            WidgetExtras.forget(context, id);
             ed.remove(KEY_INIT_PREFIX + id)
                     .remove(KEY_NAME_PREFIX + id)
                     .remove(scopedKey(KEY_DAYS, id))
@@ -325,6 +329,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
             defHidden = hiddenCalendars(context, defProfile);
         }
 
+        if (!isMonth) WidgetExtras.copy(context, PROFILE_DEFAULT, appWidgetId);
         sp.edit()
                 .putBoolean(KEY_INIT_PREFIX + appWidgetId, true)
                 .putInt(scopedKey(KEY_DAYS, appWidgetId), defDays)
@@ -386,6 +391,9 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
 
         if (MonthGridWidgetProvider.isMonthGridWidget(context, sourceProfileId)) {
             MonthGridWidgetProvider.copyMonthDisplaySettingsToAll(context, sourceProfileId);
+        } else {
+            WidgetExtras.copy(context, sourceProfileId, PROFILE_DEFAULT);
+            for (int id : getActiveWidgetIds(context)) WidgetExtras.copy(context, sourceProfileId, id);
         }
         updateAll(context);
     }
@@ -694,6 +702,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
             views.setViewVisibility(R.id.empty, View.GONE);
             views.setViewVisibility(R.id.agenda_list, View.VISIBLE);
             views.setOnClickPendingIntent(R.id.day_header, openDayIntent);
+            WidgetExtras.apply(context, views, appWidgetId, selected, today, zone, openDayIntent);
             views.setRemoteAdapter(R.id.agenda_list, buildAgenda(context, appWidgetId, selected, today, zone));
 
             Intent tpl = new Intent(context, OpenActivity.class)
@@ -735,6 +744,9 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         boolean mono = AppPrefs.isMonochromeMode(context);
         boolean sysDark = AppTheme.resolveIsDark(context);
 
+        for (RemoteViews person : WidgetExtras.people(context, appWidgetId, startDay, today, zone, mono, sysDark)) {
+            builder.addItem(itemId++, person);
+        }
         for (int offset = 0; offset < days; offset++) {
             LocalDate day = startDay.plusDays(offset);
             long dayMillis = day.atStartOfDay(zone).toInstant().toEpochMilli();
@@ -766,7 +778,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                             ? (sysDark ? 0xFFFFFFFF : 0xFF111111)
                             : (ev.color | 0xFF000000);
                     row.setInt(R.id.item_bar, "setColorFilter", barColor);
-                    row.setTextViewText(R.id.item_title, ev.title);
+                    row.setTextViewText(R.id.item_title, TitleRules.shown(ev.badge, ev.title));
                     if (statusIcon && ev.statusStage != StatusStage.NONE) {
                         row.setImageViewResource(R.id.item_status, StatusStage.drawableRes(ev.statusStage));
                         row.setViewVisibility(R.id.item_status, View.VISIBLE);
@@ -787,6 +799,8 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                     ce.notionUrl = ev.notionUrl == null ? "" : ev.notionUrl;
                     ce.color = ev.color | 0xFF000000;
                     ce.calendarColor = ev.calendarColor;
+                    ce.badge = ev.badge;
+                    ce.ruledColor = ev.ruledColor;
                     if (ce.hasOwnColor() && !mono) {
                         row.setViewVisibility(R.id.item_calendar_bar, View.VISIBLE);
                         row.setInt(R.id.item_calendar_bar, "setColorFilter", ev.calendarColor | 0xFF000000);
@@ -877,7 +891,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                 .setData(Uri.parse("calwidget://month/" + appWidgetId + "/" + delta)));
     }
 
-    private static List<Event> loadEvents(
+    static List<Event> loadEvents(
             Context context, int appWidgetId, LocalDate day, ZoneId zone, boolean filterEndedToday) {
         List<Event> list = new ArrayList<>();
         long dayStart = day.atStartOfDay(zone).toInstant().toEpochMilli();
@@ -1002,6 +1016,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
             }
             return Long.compare(a.begin, b.begin);
         });
+        TitleRules.applyToWidget(context, list);
         return list;
     }
 
@@ -1050,6 +1065,12 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                 .plusHours(1)
                 .toInstant()
                 .toEpochMilli() + 1000L;
-        am.set(AlarmManager.RTC, nextHourMillis, tickIntent(context));
+        // A count-down has to move on to the following event the moment one begins.
+        long next = WidgetExtras.nextChange(context, getActiveWidgetIds(context));
+        if (next < nextHourMillis && am.canScheduleExactAlarms()) {
+            am.setExact(AlarmManager.RTC, next + 500L, tickIntent(context));
+        } else {
+            am.set(AlarmManager.RTC, Math.min(next + 500L, nextHourMillis), tickIntent(context));
+        }
     }
 }
