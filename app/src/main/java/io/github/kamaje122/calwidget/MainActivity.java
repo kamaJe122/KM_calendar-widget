@@ -63,6 +63,8 @@ public class MainActivity extends Activity {
 
     public static final String EXTRA_TARGET_EPOCH_DAY = "km_target_epoch_day";
     public static final String EXTRA_OPEN_CREATE_EVENT = "km_open_create_event";
+    static final String EXTRA_SHARED_TEXT = "km_shared_text";
+    static final String EXTRA_SHARED_SUBJECT = "km_shared_subject";
     public static final String EXTRA_OPEN_DAY_OVERVIEW = "km_open_day_overview";
     public static final String EXTRA_FORCE_VIEW_MODE = "km_force_view_mode";
     public static final String EXTRA_SOURCE_WIDGET_ID = "km_source_widget_id";
@@ -454,6 +456,12 @@ public class MainActivity extends Activity {
             intent.removeExtra(CalendarEvent.EXTRA_HAS_EVENT);
             mainHandler.post(() -> CalendarDialogs.showEventDetailDialog(
                     this, tappedEvent, palette, dialogCallbacks));
+        } else if (intent.hasExtra(EXTRA_SHARED_TEXT)) {
+            final String sharedText = intent.getStringExtra(EXTRA_SHARED_TEXT);
+            final String sharedSubject = intent.getStringExtra(EXTRA_SHARED_SUBJECT);
+            intent.removeExtra(EXTRA_SHARED_TEXT);
+            mainHandler.post(() -> CalendarDialogs.showCreateFromSharedText(
+                    this, sharedSubject, sharedText, palette, dialogCallbacks));
         } else if (intent.getBooleanExtra(EXTRA_OPEN_CREATE_EVENT, false)) {
             intent.removeExtra(EXTRA_OPEN_CREATE_EVENT);
             mainHandler.post(() -> CalendarDialogs.showCreateEventDialog(
@@ -683,8 +691,9 @@ public class MainActivity extends Activity {
             }
 
             @Override
-            public void onEmptySlotClicked(LocalDate date, int hour) {
-                CalendarDialogs.showCreateEventDialog(MainActivity.this, date, hour, palette, dialogCallbacks);
+            public void onEmptySlotClicked(LocalDate date, int minuteOfDay) {
+                CalendarDialogs.showCreateEventDialog(
+                        MainActivity.this, date, minuteOfDay, palette, dialogCallbacks);
             }
 
             @Override
@@ -1167,6 +1176,16 @@ public class MainActivity extends Activity {
         });
         drawerContent.addView(cloudDirectRow);
 
+        LinearLayout featureRow = new LinearLayout(this);
+        featureRow.setOrientation(LinearLayout.HORIZONTAL);
+        featureRow.setPadding(dp(4), dp(4), dp(4), dp(2));
+        addSegmentPill(featureRow, "功能開關", false, () -> {
+            drawerLayout.closeDrawer();
+            startActivity(new Intent(this, WidgetConfigActivity.class)
+                    .putExtra(WidgetConfigActivity.EXTRA_INITIAL_TAB, WidgetConfigActivity.TAB_FEATURES));
+        });
+        drawerContent.addView(featureRow);
+
         addDrawerDivider();
 
         // 4. Unified Drag-and-Drop Reorderable Calendar List (affects Month View All-Day order!)
@@ -1343,8 +1362,10 @@ public class MainActivity extends Activity {
         boolean active = (viewMode == targetMode);
         TextView tab = new TextView(this);
         tab.setText(title);
-        tab.setTextSize(13.5f);
-        tab.setSingleLine(true);
+        tab.setMaxLines(1);
+        tab.setAutoSizeTextTypeUniformWithConfiguration(
+                dp(9), Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 13.5f,
+                        getResources().getDisplayMetrics())), 1, TypedValue.COMPLEX_UNIT_PX);
         tab.setGravity(Gravity.CENTER);
         tab.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         tab.setTextColor(active ? palette.textPrimary : palette.textSecondary);
@@ -1821,7 +1842,6 @@ public class MainActivity extends Activity {
         @Override
         protected void onDraw(Canvas canvas) {
             float d = getResources().getDisplayMetrics().density;
-            float sd = getResources().getDisplayMetrics().scaledDensity;
             float cx = getWidth() * 0.5f;
             float cy = getHeight() * 0.5f;
             float half = 9.5f * d;
@@ -1832,7 +1852,7 @@ public class MainActivity extends Activity {
             canvas.drawRoundRect(box, 4f * d, 4f * d, stroke);
 
             text.setColor(palette.textPrimary);
-            text.setTextSize(10.5f * sd);
+            text.setTextSize(10.5f * d);
             Paint.FontMetrics fm = text.getFontMetrics();
             float baseline = cy - (fm.ascent + fm.descent) * 0.5f + 0.5f * d;
             canvas.drawText(String.valueOf(dayNumber), cx, baseline, text);

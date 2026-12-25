@@ -68,6 +68,16 @@ final class EventLinks {
                 ? toOpenableUrl(text.subSequence(m.start(), trimmedEnd(text, m.start(), m.end())).toString()) : "";
     }
 
+    static java.util.List<String> urls(CharSequence text) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (text == null) return out;
+        Matcher m = URL.matcher(text);
+        while (m.find()) {
+            out.add(toOpenableUrl(text.subSequence(m.start(), trimmedEnd(text, m.start(), m.end())).toString()));
+        }
+        return out;
+    }
+
     static String withoutUrls(String text) {
         return URL.matcher(text).replaceAll("").replaceAll("\\s+", " ").trim();
     }

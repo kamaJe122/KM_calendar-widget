@@ -10,6 +10,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -227,6 +228,19 @@ public final class AppPrefs {
         }
         Collections.sort(out);
         return out;
+    }
+
+    /** The longest lead time, in minutes, that any Notion event can be reminded with. */
+    static int longestNotionReminder(Context context) {
+        int longest = Math.max(0, getNotionDefaultReminderMinutes(context));
+        for (Map.Entry<String, ?> e : sp(context).getAll().entrySet()) {
+            if (!e.getKey().startsWith(PREFIX_NOTION_REMINDERS)) continue;
+            for (Integer m : getCustomNotionReminders(
+                    context, e.getKey().substring(PREFIX_NOTION_REMINDERS.length()))) {
+                longest = Math.max(longest, m);
+            }
+        }
+        return longest;
     }
 
     public static void setCustomNotionReminders(Context context, String notionPageId, List<Integer> minutes) {

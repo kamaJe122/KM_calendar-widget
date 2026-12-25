@@ -106,6 +106,8 @@ public final class CalendarDialogs {
         String description = "";
         boolean targetNotion;
         long preferredCalendarId = -1L;
+        /** Filled in from text shared by another app, not from an existing event. */
+        boolean fromShare;
         String preferredNotionSourceKey = "";
         String notionStatus = "";
         boolean customColorEnabled;
@@ -348,8 +350,8 @@ public final class CalendarDialogs {
             }
 
             @Override
-            public void onEmptySlotClicked(LocalDate d, int hour) {
-                showEventEditorDialog(activity, null, d, hour, palette, inner);
+            public void onEmptySlotClicked(LocalDate d, int minuteOfDay) {
+                showEventEditorDialog(activity, null, d, minuteOfDay, palette, inner);
             }
 
             @Override
@@ -455,13 +457,34 @@ public final class CalendarDialogs {
                 ev != null ? LocalDate.ofEpochDay(ev.startEpochDay) : LocalDate.now(), -1, palette, callbacks);
     }
 
+    /** @param initialMinuteOrNeg start time in minutes after midnight, or -1 for the usual one */
     public static void showCreateEventDialog(
             Activity activity,
             LocalDate initialDate,
-            int initialHourOrNeg,
+            int initialMinuteOrNeg,
             AppTheme.Palette palette,
             Callbacks callbacks) {
-        showEventEditorDialog(activity, null, initialDate, initialHourOrNeg, palette, callbacks);
+        showEventEditorDialog(activity, null, initialDate, initialMinuteOrNeg, palette, callbacks);
+    }
+
+    /** Opens a new event filled in from text that another app shared. */
+    static void showCreateFromSharedText(
+            Activity activity, String subject, String text, AppTheme.Palette palette, Callbacks callbacks) {
+        SharedEventText shared = SharedEventText.parse(subject, text, LocalDate.now());
+        EventDraft draft = new EventDraft();
+        draft.fromShare = true;
+        draft.title = shared.title;
+        draft.location = shared.location;
+        draft.description = shared.description;
+        draft.allDay = shared.allDay;
+        java.time.LocalDateTime start = shared.start != null ? shared.start
+                : java.time.LocalDateTime.now().withMinute(0).plusHours(1);
+        java.time.LocalDateTime end = shared.start != null ? shared.end : start.plusHours(1);
+        draft.startDate = start.toLocalDate();
+        draft.endDate = end.toLocalDate();
+        draft.startTime = shared.allDay ? LocalTime.of(9, 0) : start.toLocalTime().withSecond(0).withNano(0);
+        draft.endTime = shared.allDay ? LocalTime.of(10, 0) : end.toLocalTime().withSecond(0).withNano(0);
+        showEventEditorDialogInternal(activity, null, draft, draft.startDate, -1, palette, callbacks);
     }
 
     /**
@@ -472,11 +495,11 @@ public final class CalendarDialogs {
             Activity activity,
             CalendarEvent existingEvent,
             LocalDate fallbackDate,
-            int initialHourOrNeg,
+            int initialMinuteOrNeg,
             AppTheme.Palette palette,
             Callbacks callbacks) {
         showEventEditorDialogInternal(
-                activity, existingEvent, null, fallbackDate, initialHourOrNeg, palette, callbacks);
+                activity, existingEvent, null, fallbackDate, initialMinuteOrNeg, palette, callbacks);
     }
 
     private static void showEventEditorDialogInternal(
@@ -484,7 +507,7 @@ public final class CalendarDialogs {
             CalendarEvent existingEvent,
             EventDraft draft,
             LocalDate fallbackDate,
-            int initialHourOrNeg,
+            int initialMinuteOrNeg,
             AppTheme.Palette palette,
             Callbacks callbacks) {
 
@@ -586,14 +609,14 @@ public final class CalendarDialogs {
             }
         } else {
             allDay[0] = false;
-            int defHour = initialHourOrNeg >= 0
-                    ? initialHourOrNeg
-                    : (fallbackDate.equals(LocalDate.now())
+            int startMin = initialMinuteOrNeg >= 0
+                    ? initialMinuteOrNeg
+                    : 60 * (fallbackDate.equals(LocalDate.now())
                     ? Math.min(22, LocalTime.now().getHour() + 1) : 9);
             startDate[0] = fallbackDate;
             endDate[0] = fallbackDate;
-            startTime[0] = LocalTime.of(defHour, 0);
-            endTime[0] = defHour >= 23 ? LocalTime.of(23, 59) : LocalTime.of(defHour + 1, 0);
+            startTime[0] = LocalTime.of(startMin / 60, startMin % 60);
+            endTime[0] = startMin >= 1380 ? LocalTime.of(23, 59) : startTime[0].plusHours(1);
         }
 
         final boolean[] targetNotion = {editingNotion
@@ -634,10 +657,11 @@ public final class CalendarDialogs {
                     activity, existingEvent.notionPageId, existingEvent.color);
         }
 
-        final boolean[] userTouchedReminders = {isCopyDraft};
+        final boolean copiesEvent = isCopyDraft && !draft.fromShare;
+        final boolean[] userTouchedReminders = {copiesEvent};
         final List<Integer> reminders = new ArrayList<>();
         final List<Integer> originalReminders = new ArrayList<>();
-        if (isCopyDraft) {
+        if (copiesEvent) {
             reminders.addAll(draft.reminders);
             originalReminders.addAll(reminders);
         } else if (editingSystem) {
@@ -796,6 +820,15 @@ public final class CalendarDialogs {
         titleRow.addView(titleInput, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         body.addView(titleRow);
 
+        // ---- 加入會議 (only when the event has a video-call link)
+        final String[] meeting = {""};
+        TextView joinBtn = makeChipButton(activity, "", palette.todayText, palette.todayFill, 15f);
+        LinearLayout joinRow = new LinearLayout(activity);
+        joinRow.setPadding(dp(activity, 44), dp(activity, 2), 0, dp(activity, 4));
+        joinRow.addView(joinBtn, new LinearLayout.LayoutParams(0, dp(activity, 44), 1f));
+        joinBtn.setOnClickListener(v -> EventLinks.open(activity, meeting[0]));
+        body.addView(joinRow);
+
         // ---- Time row: 🕒 09:00 → 18:00      9 小時
         LinearLayout timeContent = new LinearLayout(activity);
         timeContent.setOrientation(LinearLayout.HORIZONTAL);
@@ -846,6 +879,14 @@ public final class CalendarDialogs {
         TextView allDayChip = makeChipButton(activity, "", palette.textPrimary, palette.chipBg, 13f);
         allDayChip.setPadding(dp(activity, 12), 0, dp(activity, 12), 0);
         chipRow.addView(allDayChip, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 32)));
+        TextView delayChip = makeChipButton(activity, "後面全部延後", palette.textPrimary, palette.chipBg, 13f);
+        delayChip.setPadding(dp(activity, 12), 0, dp(activity, 12), 0);
+        LinearLayout.LayoutParams delayLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 32));
+        delayLp.setMarginStart(dp(activity, 8));
+        if (isEdit && !readOnly && !existingEvent.allDay && Features.on(activity, Features.DELAY_REST)) {
+            chipRow.addView(delayChip, delayLp);
+        }
         TextView tzChip = makeChipButton(activity,
                 shortTzName(),
                 palette.textSecondary, palette.chipBg, 12.5f);
@@ -994,6 +1035,9 @@ public final class CalendarDialogs {
 
         // ---- 📝 Description / Notion note
         final boolean[] userEditedDesc = {false};
+        final String shownDesc = !isEdit || editingNotion ? ""
+                : Features.on(activity, Features.PLAIN_NOTES)
+                ? EventShareHelper.toPlainText(existingEvent.description) : existingEvent.description.trim();
         EditText descInput = makeBorderlessInput(activity, palette, "新增說明");
         descInput.setSingleLine(false);
         descInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
@@ -1003,7 +1047,7 @@ public final class CalendarDialogs {
         if (isCopyDraft) {
             descInput.setText(draft.description);
         } else if (isEdit && !editingNotion) {
-            descInput.setText(existingEvent.description);
+            descInput.setText(shownDesc);
         }
         // Show the note from the last sync at once; the live page replaces it when it arrives.
         final String cachedNote = editingNotion
@@ -1013,6 +1057,23 @@ public final class CalendarDialogs {
         EventLinks.attach(activity, descInput, palette.selectedStroke);
         descInput.addTextChangedListener(new SimpleWatcher(() -> userEditedDesc[0] = true));
         body.addView(makeSheetRow(activity, palette, LineIconView.NOTE, descInput));
+
+        final boolean joinOn = isEdit && Features.on(activity, Features.JOIN_MEETING);
+        final Runnable showMeeting = () -> {
+            meeting[0] = !joinOn ? "" : MeetingLinks.find(locInput.getText().toString(),
+                    existingEvent.mapTarget, descInput.getText().toString());
+            if (joinOn && meeting[0].isEmpty() && editingSystem) {
+                meeting[0] = MeetingLinks.remembered(activity, existingEvent.eventId);
+            }
+            joinRow.setVisibility(meeting[0].isEmpty() ? View.GONE : View.VISIBLE);
+            joinBtn.setText("加入會議 · " + MeetingLinks.serviceOf(meeting[0]));
+        };
+        showMeeting.run();
+        locInput.addTextChangedListener(new SimpleWatcher(showMeeting));
+        descInput.addTextChangedListener(new SimpleWatcher(showMeeting));
+        if (joinOn && editingSystem) {
+            GoogleCloudCalendarManager.fetchMeetingLinkAsync(activity, sysMeta, url -> showMeeting.run());
+        }
 
         // ---- 🏷️ Notion status (shown when schema has status/select)
         final boolean[] statusPicked = {false};
@@ -1534,7 +1595,8 @@ public final class CalendarDialogs {
         startTimeTv.setOnClickListener(v -> new TimePickerDialog(activity, AppTheme.dialogTheme(activity), (tp, h, min) -> {
             java.time.LocalDateTime oldStart = startDate[0].atTime(startTime[0]);
             java.time.LocalDateTime oldEnd = endDate[0].atTime(endTime[0]);
-            long dur = Math.max(15, java.time.Duration.between(oldStart, oldEnd).toMinutes());
+            long dur = java.time.Duration.between(oldStart, oldEnd).toMinutes();
+            if (dur <= 0) dur = 60;
             java.time.LocalDateTime ns = startDate[0].atTime(h, min);
             java.time.LocalDateTime ne = ns.plusMinutes(dur);
             startTime[0] = ns.toLocalTime();
@@ -1816,6 +1878,11 @@ public final class CalendarDialogs {
                         .setTitle("移至 Notion 垃圾桶")
                         .setMessage("確定要在 Notion 將「" + existingEvent.title + "」移至垃圾桶嗎？")
                         .setPositiveButton("刪除", (d, w) -> {
+                            if (Features.on(activity, Features.UNDO_DELETE)) {
+                                dialog.dismiss();
+                                trashNotionWithUndo(activity, existingEvent, callbacks);
+                                return;
+                            }
                             deleteBtn.setEnabled(false);
                             NotionManager.trashNotionEventAsync(activity, existingEvent.notionPageId,
                                     new NotionManager.MutationCallback() {
@@ -1846,6 +1913,13 @@ public final class CalendarDialogs {
             }
             if (isRecurring) {
                 promptRecurringScope(activity, "刪除重複活動", "刪除", scope -> {
+                    if (Features.on(activity, Features.UNDO_DELETE)) {
+                        dialog.dismiss();
+                        deleteSystemWithUndo(activity, existingEvent, true, scope, callbacks,
+                                () -> CalendarDataRepository.deleteSystemEvent(activity, sysMeta, scope,
+                                        existingEvent.beginMillis, existingEvent.allDay));
+                        return;
+                    }
                     boolean ok = CalendarDataRepository.deleteSystemEvent(activity, sysMeta, scope,
                             existingEvent.beginMillis, existingEvent.allDay);
                     afterSystemDelete(activity, dialog, callbacks, ok);
@@ -1855,6 +1929,14 @@ public final class CalendarDialogs {
                         .setTitle("刪除活動")
                         .setMessage("確定要刪除「" + existingEvent.title + "」並同步回來源日曆嗎？")
                         .setPositiveButton("刪除", (d, w) -> {
+                            if (Features.on(activity, Features.UNDO_DELETE)) {
+                                dialog.dismiss();
+                                deleteSystemWithUndo(activity, existingEvent, false,
+                                        CalendarDataRepository.EDIT_SCOPE_ALL, callbacks,
+                                        () -> CalendarDataRepository.deleteSystemEvent(
+                                                activity, existingEvent.eventId));
+                                return;
+                            }
                             boolean ok = CalendarDataRepository.deleteSystemEvent(activity, existingEvent.eventId);
                             if (ok) EventAlarmManager.clear(activity, existingEvent);
                             afterSystemDelete(activity, dialog, callbacks, ok);
@@ -2024,7 +2106,9 @@ public final class CalendarDialogs {
                 return;
             }
             final String locVal = locInput.getText().toString().trim();
-            final String descVal = descInput.getText().toString().trim();
+            final String typedDesc = descInput.getText().toString().trim();
+            // Untouched text goes back as it came, formatting included.
+            final String descVal = isEdit && typedDesc.equals(shownDesc) ? existingEvent.description : typedDesc;
             final long beginMs = finalBegin.toInstant().toEpochMilli();
             final long endMs = finalEnd.toInstant().toEpochMilli();
             final CalendarDataRepository.EventColorSelection colorSel = customColorEnabled[0]
@@ -2160,8 +2244,10 @@ public final class CalendarDialogs {
             if (confirmShowing[0]) return;
             confirmShowing[0] = true;
             AlertDialog confirm = new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
-                    .setTitle(isCopyDraft ? "尚未儲存複製的行程" : "尚未儲存變更")
-                    .setMessage(isCopyDraft
+                    .setTitle(copiesEvent ? "尚未儲存複製的行程" : isCopyDraft ? "尚未儲存新行程" : "尚未儲存變更")
+                    .setMessage(isCopyDraft && !copiesEvent
+                            ? "這筆從其他 App 分享來的行程還沒儲存，是否要儲存？"
+                            : isCopyDraft
                             ? "您剛複製了此行程但尚未儲存，是否要儲存？"
                             : "偵測到您已修改內容但尚未儲存，是否要儲存變更？")
                     .setPositiveButton("儲存", (d, w) -> performSave.run())
@@ -2173,6 +2259,14 @@ public final class CalendarDialogs {
         };
 
         closeBtn.setOnClickListener(v -> attemptCloseRef[0].run());
+        delayChip.setOnClickListener(v -> {
+            if (hasUnsavedChanges.getAsBoolean()) {
+                Toast.makeText(activity, "請先儲存這筆的修改，再延後後面的行程", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            dialog.dismiss();
+            DelayRestDialog.show(activity, existingEvent, palette, callbacks);
+        });
         attachSwipeToDismiss(handleArea, card, dialog, hasUnsavedChanges, () -> attemptCloseRef[0].run());
         attachSwipeToDismiss(topBar, card, dialog, hasUnsavedChanges, () -> attemptCloseRef[0].run());
 
@@ -2414,46 +2508,18 @@ public final class CalendarDialogs {
                 callbacks.onEventsMutated();
                 return;
             }
-            NotionManager.fetchEditableSchemaAsync(activity, ev.sourceKey, null,
-                    new NotionManager.SchemaCallback() {
+            moveNotionEvent(activity, ev, allDay, newStartDate, newEndDate, newBeginMillis, newEndMillis,
+                    new NotionManager.MutationCallback() {
                         @Override
-                        public void onReady(NotionManager.NotionEditableSchema schema) {
-                            if (!schema.dateEditable) {
-                                Toast.makeText(activity,
-                                        "⚠️ 此 Notion 日期來自公式／關聯欄位，無法拖曳更改時間",
-                                        Toast.LENGTH_LONG).show();
-                                callbacks.onEventsMutated();
-                                return;
-                            }
-                            ZonedDateTime bZdt = allDay
-                                    ? newStartDate.atStartOfDay(zone)
-                                    : Instant.ofEpochMilli(newBeginMillis).atZone(zone);
-                            ZonedDateTime eZdt = allDay
-                                    ? newEndDate.atStartOfDay(zone)
-                                    : Instant.ofEpochMilli(newEndMillis).atZone(zone);
-                            NotionManager.updateNotionEventAsync(activity, ev.sourceKey, ev.notionPageId,
-                                    schema, null, allDay, newStartDate, newEndDate,
-                                    bZdt, eZdt, "", null, null,
-                                    new NotionManager.MutationCallback() {
-                                        @Override
-                                        public void onSuccess() {
-                                            EventReminderManager.scheduleAsync(activity);
-                                            Toast.makeText(activity, "✅ 已拖曳調整時間並同步至 Notion",
-                                                    Toast.LENGTH_SHORT).show();
-                                            callbacks.onEventsMutated();
-                                        }
-
-                                        @Override
-                                        public void onError(String message) {
-                                            showError(activity, "拖曳同步 Notion 失敗", message);
-                                            callbacks.onEventsMutated();
-                                        }
-                                    });
+                        public void onSuccess() {
+                            EventReminderManager.scheduleAsync(activity);
+                            Toast.makeText(activity, "✅ 已拖曳調整時間並同步至 Notion", Toast.LENGTH_SHORT).show();
+                            callbacks.onEventsMutated();
                         }
 
                         @Override
                         public void onError(String message) {
-                            showError(activity, "讀取 Notion 欄位失敗", message);
+                            showError(activity, "拖曳同步 Notion 失敗", message);
                             callbacks.onEventsMutated();
                         }
                     });
@@ -2474,27 +2540,10 @@ public final class CalendarDialogs {
             return;
         }
 
-        final CalendarDataRepository.EventColorSelection colorSel = sysMeta.hasCustomColor
-                ? CalendarDataRepository.EventColorSelection.custom(
-                sysMeta.eventColorKey, sysMeta.eventColor != 0 ? sysMeta.eventColor : ev.color)
-                : CalendarDataRepository.EventColorSelection.calendarDefault();
-        final boolean alarmWasOn = EventAlarmManager.isOn(activity, ev, sysMeta);
-        final List<Integer> existingRems =
-                CalendarDataRepository.loadEventReminders(activity, ev.eventId);
-
         java.util.function.IntConsumer applyMove = scope -> {
-            long resId = CalendarDataRepository.updateSystemEvent(
-                    activity, sysMeta, scope, sysMeta.calendarId,
-                    ev.beginMillis, ev.allDay,
-                    ev.title, ev.location, ev.description,
-                    allDay, newStartDate, newEndDate, newBeginMillis, newEndMillis, colorSel);
+            long resId = moveSystemEvent(activity, ev, sysMeta, scope,
+                    allDay, newStartDate, newEndDate, newBeginMillis, newEndMillis);
             if (resId >= 0) {
-                if (resId != ev.eventId && !existingRems.isEmpty()) {
-                    CalendarDataRepository.saveEventReminders(activity, resId, existingRems);
-                }
-                if (resId != ev.eventId) {
-                    EventAlarmManager.set(activity, EventAlarmManager.systemKey(resId), alarmWasOn, true);
-                }
                 EventReminderManager.scheduleAsync(activity);
                 String summary;
                 if (allDay) {
@@ -2503,7 +2552,9 @@ public final class CalendarDialogs {
                 } else {
                     LocalTime sLt = Instant.ofEpochMilli(newBeginMillis).atZone(zone).toLocalTime();
                     LocalTime eLt = Instant.ofEpochMilli(newEndMillis).atZone(zone).toLocalTime();
-                    summary = String.format(Locale.TAIWAN, "✅ 已移至 %d/%d %02d:%02d–%02d:%02d",
+                    boolean overnight = newEndMillis - newBeginMillis < 86_400_000L && eLt.isBefore(sLt);
+                    summary = String.format(Locale.TAIWAN, overnight
+                                    ? "✅ 已移至 %d/%d %02d:%02d–隔天 %02d:%02d" : "✅ 已移至 %d/%d %02d:%02d–%02d:%02d",
                             newStartDate.getMonthValue(), newStartDate.getDayOfMonth(),
                             sLt.getHour(), sLt.getMinute(), eLt.getHour(), eLt.getMinute());
                 }
@@ -2520,6 +2571,57 @@ public final class CalendarDialogs {
         } else {
             applyMove.accept(CalendarDataRepository.EDIT_SCOPE_SINGLE);
         }
+    }
+
+    /** Changes only the time of a Google event; returns the id of the row that now holds it, or -1. */
+    static long moveSystemEvent(Activity activity, CalendarEvent ev,
+            CalendarDataRepository.SystemEventMeta sysMeta, int scope, boolean allDay,
+            LocalDate newStartDate, LocalDate newEndDate, long newBeginMillis, long newEndMillis) {
+        CalendarDataRepository.EventColorSelection colorSel = sysMeta.hasCustomColor
+                ? CalendarDataRepository.EventColorSelection.custom(
+                sysMeta.eventColorKey, sysMeta.eventColor != 0 ? sysMeta.eventColor : ev.color)
+                : CalendarDataRepository.EventColorSelection.calendarDefault();
+        boolean alarmWasOn = EventAlarmManager.isOn(activity, ev, sysMeta);
+        List<Integer> existingRems = CalendarDataRepository.loadEventReminders(activity, ev.eventId);
+        long resId = CalendarDataRepository.updateSystemEvent(
+                activity, sysMeta, scope, sysMeta.calendarId,
+                ev.beginMillis, ev.allDay,
+                ev.title, ev.location, ev.description,
+                allDay, newStartDate, newEndDate, newBeginMillis, newEndMillis, colorSel);
+        if (resId >= 0 && resId != ev.eventId) {
+            if (!existingRems.isEmpty()) {
+                CalendarDataRepository.saveEventReminders(activity, resId, existingRems);
+            }
+            EventAlarmManager.set(activity, EventAlarmManager.systemKey(resId), alarmWasOn, true);
+        }
+        return resId;
+    }
+
+    /** Changes only the date of a Notion page. */
+    static void moveNotionEvent(Activity activity, CalendarEvent ev, boolean allDay,
+            LocalDate newStartDate, LocalDate newEndDate, long newBeginMillis, long newEndMillis,
+            NotionManager.MutationCallback callback) {
+        ZoneId zone = ZoneId.systemDefault();
+        NotionManager.fetchEditableSchemaAsync(activity, ev.sourceKey, null, new NotionManager.SchemaCallback() {
+            @Override
+            public void onReady(NotionManager.NotionEditableSchema schema) {
+                if (!schema.dateEditable) {
+                    callback.onError("這個 Notion 日期來自公式或關聯欄位，不能從這裡改時間。");
+                    return;
+                }
+                ZonedDateTime bZdt = allDay
+                        ? newStartDate.atStartOfDay(zone) : Instant.ofEpochMilli(newBeginMillis).atZone(zone);
+                ZonedDateTime eZdt = allDay
+                        ? newEndDate.atStartOfDay(zone) : Instant.ofEpochMilli(newEndMillis).atZone(zone);
+                NotionManager.updateNotionEventAsync(activity, ev.sourceKey, ev.notionPageId,
+                        schema, null, allDay, newStartDate, newEndDate, bZdt, eZdt, "", null, null, callback);
+            }
+
+            @Override
+            public void onError(String message) {
+                callback.onError("讀取 Notion 欄位失敗：" + message);
+            }
+        });
     }
 
     // ---------------------------- Sheet helpers ----------------------------
@@ -2557,6 +2659,42 @@ public final class CalendarDialogs {
                 ? EventAlarmManager.notionKey(ev.notionPageId)
                 : EventAlarmManager.systemKey(ev.eventId);
         EventAlarmManager.set(activity, key, on, meta != null && meta.recurring);
+    }
+
+    private static void deleteSystemWithUndo(Activity activity, CalendarEvent ev, boolean recurring, int scope,
+            Callbacks callbacks, java.util.function.BooleanSupplier delete) {
+        UndoDelete.Target target = new UndoDelete.Target(ev, recurring, scope);
+        UndoDelete.start(activity, ev.title, target, callbacks::onEventsMutated, () -> {
+            boolean ok = delete.getAsBoolean();
+            UndoDelete.settled(target);
+            if (ok && !recurring) EventAlarmManager.clear(activity, ev);
+            EventReminderManager.scheduleAsync(activity);
+            callbacks.onEventsMutated();
+            if (!ok && !activity.isFinishing()) showWriteError(activity, "刪除失敗", "行程沒有被刪除。");
+        });
+    }
+
+    private static void trashNotionWithUndo(Activity activity, CalendarEvent ev, Callbacks callbacks) {
+        UndoDelete.Target target = new UndoDelete.Target(ev, false, CalendarDataRepository.EDIT_SCOPE_ALL);
+        UndoDelete.start(activity, ev.title, target, callbacks::onEventsMutated,
+                () -> NotionManager.trashNotionEventAsync(activity, ev.notionPageId,
+                        new NotionManager.MutationCallback() {
+                            @Override
+                            public void onSuccess() {
+                                UndoDelete.settled(target);
+                                AppPrefs.clearCustomNotionEventColor(activity, ev.notionPageId);
+                                EventAlarmManager.clear(activity, ev);
+                                EventReminderManager.scheduleAsync(activity);
+                                callbacks.onEventsMutated();
+                            }
+
+                            @Override
+                            public void onError(String message) {
+                                UndoDelete.settled(target);
+                                callbacks.onEventsMutated();
+                                if (!activity.isFinishing()) showError(activity, "刪除失敗", message);
+                            }
+                        }));
     }
 
     private static void afterSystemDelete(Activity activity, Dialog dialog, Callbacks callbacks, boolean ok) {
@@ -2802,7 +2940,7 @@ public final class CalendarDialogs {
         list.addView(row);
     }
 
-    private static void showError(Activity activity, String title, String message) {
+    static void showError(Activity activity, String title, String message) {
         new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
                 .setTitle(title)
                 .setMessage(message)
@@ -2917,7 +3055,7 @@ public final class CalendarDialogs {
         return t;
     }
 
-    private static TextView makeChipButton(Context ctx, String label, int textColor, int bgColor, float sp) {
+    static TextView makeChipButton(Context ctx, String label, int textColor, int bgColor, float sp) {
         TextView t = new TextView(ctx);
         t.setText(label);
         t.setTextSize(sp);
@@ -2929,7 +3067,7 @@ public final class CalendarDialogs {
         return t;
     }
 
-    private static GradientDrawable roundedBg(int color, int radiusPx) {
+    static GradientDrawable roundedBg(int color, int radiusPx) {
         GradientDrawable g = new GradientDrawable();
         g.setColor(color);
         g.setCornerRadius(radiusPx);
@@ -3248,7 +3386,8 @@ public final class CalendarDialogs {
         root.addView(searchInput);
 
         TextView countHint = new TextView(activity);
-        countHint.setText("請輸入關鍵字即時篩選近一年行程");
+        final String idleHint = "可以找到 2 年前到 3 年後的行程";
+        countHint.setText(idleHint);
         countHint.setTextSize(12.5f);
         countHint.setTextColor(palette.textSecondary);
         countHint.setPadding(0, dp(activity, 4), 0, dp(activity, 6));
@@ -3257,6 +3396,7 @@ public final class CalendarDialogs {
         ListView resultList = new ListView(activity);
         resultList.setDividerHeight(0);
         final List<CalendarEvent> results = new ArrayList<>();
+        final int[] upcoming = {0};
 
         AlertDialog dialog = new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
                 .setView(root)
@@ -3307,7 +3447,17 @@ public final class CalendarDialogs {
                 card.addView(sub);
 
                 LinearLayout wrap = new LinearLayout(activity);
+                wrap.setOrientation(LinearLayout.VERTICAL);
                 wrap.setPadding(0, dp(activity, 4), 0, dp(activity, 4));
+                if (position == 0 || position == upcoming[0]) {
+                    TextView section = new TextView(activity);
+                    section.setText(position < upcoming[0] ? "未來" : "過去");
+                    section.setTextSize(13.5f);
+                    section.setTypeface(Typeface.DEFAULT_BOLD);
+                    section.setTextColor(palette.textPrimary);
+                    section.setPadding(dp(activity, 2), dp(activity, 6), 0, dp(activity, 6));
+                    wrap.addView(section);
+                }
                 wrap.addView(card, new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 return wrap;
@@ -3324,27 +3474,37 @@ public final class CalendarDialogs {
         root.addView(resultList, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 340)));
 
-        searchInput.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+        final List<CalendarEvent> pool = new ArrayList<>();
+        final boolean[] poolReady = {false};
+        final Runnable runSearch = () -> {
+            String q = searchInput.getText().toString().trim();
+            results.clear();
+            upcoming[0] = 0;
+            if (q.isEmpty()) {
+                countHint.setText(idleHint);
+            } else if (!poolReady[0]) {
+                countHint.setText("正在讀取行程…");
+            } else {
+                CalendarDataRepository.SearchResult found =
+                        CalendarDataRepository.search(pool, q, System.currentTimeMillis());
+                results.addAll(found.upcoming);
+                results.addAll(found.past);
+                upcoming[0] = found.upcoming.size();
+                countHint.setText("未來 " + found.upcoming.size() + " 筆 · 過去 " + found.past.size() + " 筆"
+                        + (found.repeatsCut ? "（重複活動各列最近 " + CalendarDataRepository.SEARCH_REPEATS
+                        + " 次）" : ""));
             }
-
-            @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {
-            }
-
-            @Override
-            public void afterTextChanged(Editable s) {
-                String q = s.toString().trim();
-                results.clear();
-                if (q.isEmpty()) {
-                    countHint.setText("請輸入關鍵字即時篩選近一年行程");
-                } else {
-                    results.addAll(CalendarDataRepository.searchEvents(activity, q, hiddenCalendars));
-                    countHint.setText("找到 " + results.size() + " 筆相符行程");
-                }
-                resAdapter.notifyDataSetChanged();
-            }
+            resAdapter.notifyDataSetChanged();
+        };
+        searchInput.addTextChangedListener(new SimpleWatcher(runSearch));
+        final Context appCtx = activity.getApplicationContext();
+        DIALOG_IO.execute(() -> {
+            List<CalendarEvent> loaded = CalendarDataRepository.loadSearchPool(appCtx, hiddenCalendars);
+            activity.runOnUiThread(() -> {
+                pool.addAll(loaded);
+                poolReady[0] = true;
+                runSearch.run();
+            });
         });
 
         dialog.show();
@@ -3475,7 +3635,7 @@ public final class CalendarDialogs {
         return b;
     }
 
-    private static int dp(Context ctx, int v) {
+    static int dp(Context ctx, int v) {
         return Math.round(v * ctx.getResources().getDisplayMetrics().density);
     }
 }

@@ -1035,10 +1035,13 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
         boolean compactLunarNoSpace = colW < 47f * d;
 
         RectF rect = new RectF();
+        boolean steadyBars = Features.on(context, Features.STEADY_BARS);
 
         for (int r = 0; r < rowCount; r++) {
             float top = Math.round(weekdayPx + r * rowH);
             float bottom = Math.round(weekdayPx + (r + 1) * rowH);
+            CalendarEvent[][] week = CalendarDataRepository.weekRows(
+                    eventsByDay, gridStart.plusDays(r * 7L).toEpochDay(), steadyBars);
 
             for (int c = 0; c < 7; c++) {
                 LocalDate date = gridStart.plusDays(r * 7L + c);
@@ -1117,18 +1120,18 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
                 }
 
                 // 2. Stacked Colored Event Pills + Smart ••• Overflow Indicator
-                List<CalendarEvent> dayEvents = eventsByDay.get(epochDay);
-                if (dayEvents == null || dayEvents.isEmpty()) continue;
+                CalendarEvent[] dayEvents = week[c];
+                if (dayEvents.length == 0) continue;
 
                 float pillsTop = top + dayHeaderH;
                 float availH = (bottom - Math.round(2.0f * d)) - pillsTop;
                 if (availH < pillH * 0.75f) continue;
 
                 int fullSlots = Math.max(1, (int) ((availH + pillGap) / (pillH + pillGap)));
-                boolean hasOverflow = dayEvents.size() > fullSlots;
+                boolean hasOverflow = dayEvents.length > fullSlots;
                 int renderCount;
                 if (!hasOverflow) {
-                    renderCount = dayEvents.size();
+                    renderCount = dayEvents.length;
                 } else {
                     float usedByFull = fullSlots * pillH + Math.max(0, fullSlots - 1) * pillGap;
                     float dotsReserve = 7.4f * d * Math.min(1.1f, cellScale);
@@ -1141,7 +1144,11 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
                 Paint.FontMetrics pfm = pillTextPaint.getFontMetrics();
 
                 for (int i = 0; i < renderCount; i++) {
-                    CalendarEvent ev = dayEvents.get(i);
+                    CalendarEvent ev = dayEvents[i];
+                    if (ev == null) {
+                        yCursor = Math.round(yCursor) + pillH + pillGap;
+                        continue;
+                    }
                     boolean contLeft = c > 0 && ev.startEpochDay < epochDay;
                     boolean contRight = c < 6 && ev.endEpochDay > epochDay;
 

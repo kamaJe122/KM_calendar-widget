@@ -966,7 +966,8 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                         ev.calendarName = c.getString(12) == null ? "" : c.getString(12);
                         ev.accountName = c.getString(13) == null ? "" : c.getString(13);
 
-                        String timePart = ev.allDay
+                        String onDay = timeOnDay(context, ev, day.toEpochDay(), zone);
+                        String timePart = !onDay.isEmpty() ? onDay : ev.allDay
                                 ? context.getString(R.string.all_day)
                                 : (hm(ev.begin, zone) + "–" + hm(ev.end, zone));
                         if (!TextUtils.isEmpty(ev.location)) {
@@ -1002,6 +1003,19 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
             return Long.compare(a.begin, b.begin);
         });
         return list;
+    }
+
+    /** What to write for one day of an event that covers several; empty for all others. */
+    static String timeOnDay(Context context, Event ev, long epochDay, ZoneId zone) {
+        if (!Features.on(context, Features.DAY_COUNT)) return "";
+        CalendarEvent ce = new CalendarEvent();
+        ce.allDay = ev.allDay;
+        ce.startEpochDay = ev.startEpochDay;
+        ce.endEpochDay = ev.endEpochDay;
+        ce.beginMillis = ev.begin;
+        ce.endMillis = ev.end;
+        ce.hasExplicitEnd = ev.hasExplicitEnd;
+        return ce.timeOnDay(epochDay, zone);
     }
 
     static String hm(long millis, ZoneId zone) {
