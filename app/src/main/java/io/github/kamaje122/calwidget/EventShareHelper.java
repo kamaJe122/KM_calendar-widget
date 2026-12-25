@@ -52,11 +52,15 @@ final class EventShareHelper {
             Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
     static String buildPlainText(Snapshot s) {
+        return buildPlainText(s, true, true);
+    }
+
+    static String buildPlainText(Snapshot s, boolean withNote, boolean withPlace) {
         StringBuilder sb = new StringBuilder(displayTitle(s));
         sb.append("\n時間：").append(formatWhen(s));
         String loc = clean(s.location);
-        if (!loc.isEmpty()) sb.append("\n地點：").append(loc);
-        String desc = stripHtml(s.description);
+        if (withPlace && !loc.isEmpty()) sb.append("\n地點：").append(loc);
+        String desc = withNote ? stripHtml(s.description) : "";
         if (!desc.isEmpty()) {
             sb.append("\n說明：").append(desc.indexOf('\n') >= 0 ? "\n" : "").append(desc);
         }

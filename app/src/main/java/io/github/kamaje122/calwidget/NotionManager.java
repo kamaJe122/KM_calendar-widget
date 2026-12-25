@@ -8,6 +8,7 @@ import android.os.SystemClock;
 import android.text.TextUtils;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
@@ -111,7 +112,7 @@ public final class NotionManager {
     };
 
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
-    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+    static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
     private static final AtomicBoolean SYNC_IN_PROGRESS = new AtomicBoolean(false);
 
     private static volatile long cachedFileMtime = -1L;
@@ -344,6 +345,10 @@ public final class NotionManager {
         String note;
         /** The address column; null when it has not been read yet or the database has none. */
         NotionAddress address;
+        /** Minutes from the travel time column; 0 when it is empty or the database has none. */
+        int travel;
+        /** Linked page ids by relation column; null when the database has no relations. */
+        JSONObject links;
 
         NotionCachedEvent(String sourceKey, String pageId, String title, String statusLabel,
                           String notionUrl, boolean allDay, long startEpochDay, long endEpochDay,
@@ -2032,33 +2037,53 @@ public final class NotionManager {
                 continue;
             }
 
-            CalendarEvent ce = new CalendarEvent();
-            ce.eventId = -1L;
-            ce.notionPageId = nev.pageId == null ? "" : nev.pageId;
-            ce.sourceKey = nev.sourceKey;
-            ce.orderKey = src.databaseGroupKey();
-            ce.title = TextUtils.isEmpty(nev.title) ? context.getString(R.string.untitled) : nev.title;
-            ce.calendarName = src.fullTitleWithIcon();
-            ce.accountName = accountLabel;
-            ce.statusLabel = nev.statusLabel == null ? "" : nev.statusLabel;
-            ce.statusStage = stageOf(stages, src, ce.statusLabel);
-            ce.location = nev.address == null ? "" : MapLinks.label(nev.address.text);
-            ce.mapTarget = nev.address == null ? ""
-                    : nev.address.map.isEmpty() ? nev.address.text : nev.address.map;
-            ce.notionUrl = nev.notionUrl == null ? "" : nev.notionUrl;
-            int baseColor = sourceColors.getOrDefault(nev.sourceKey, NOTION_PALETTE[0]);
-            ce.color = AppTheme.normalizePillColor(
-                    AppPrefs.resolveNotionEventColor(context, nev.pageId, baseColor));
-            ce.calendarColor = AppTheme.normalizePillColor(baseColor);
-            ce.allDay = nev.allDay;
-            ce.startEpochDay = nev.startEpochDay;
-            ce.endEpochDay = Math.max(nev.startEpochDay, nev.endEpochDay);
-            ce.beginMillis = nev.beginMillis;
-            ce.endMillis = nev.endMillis;
-            ce.hasExplicitEnd = nev.hasExplicitEnd;
-            out.add(ce);
+            out.add(toCalendarEvent(context, nev, src, stages, accountLabel,
+                    sourceColors.getOrDefault(nev.sourceKey, NOTION_PALETTE[0])));
         }
         return out;
+    }
+
+    /** Query results as events of the app, in the same order; pages without a date are left out. */
+    static List<CalendarEvent> toEvents(Context context, NotionSource src, JSONArray pages, ZoneId zone) {
+        CachedWorkspace ws = loadCache(context);
+        List<CalendarEvent> out = new ArrayList<>();
+        for (int i = 0; pages != null && i < pages.length(); i++) {
+            NotionCachedEvent ev = parsePageToEvent(pages.optJSONObject(i), src, zone);
+            if (ev != null) {
+                out.add(toCalendarEvent(context, ev, src, loadStatusStages(context),
+                        "Notion · " + (ws == null ? "" : ws.workspaceName), getSourceColor(context, src)));
+            }
+        }
+        return out;
+    }
+
+    private static CalendarEvent toCalendarEvent(Context context, NotionCachedEvent nev, NotionSource src,
+                                                 JSONObject stages, String accountLabel, int baseColor) {
+        CalendarEvent ce = new CalendarEvent();
+        ce.eventId = -1L;
+        ce.notionPageId = nev.pageId == null ? "" : nev.pageId;
+        ce.sourceKey = nev.sourceKey;
+        ce.orderKey = src.databaseGroupKey();
+        ce.title = TextUtils.isEmpty(nev.title) ? context.getString(R.string.untitled) : nev.title;
+        ce.calendarName = src.fullTitleWithIcon();
+        ce.accountName = accountLabel;
+        ce.statusLabel = nev.statusLabel == null ? "" : nev.statusLabel;
+        ce.statusStage = stageOf(stages, src, ce.statusLabel);
+        ce.location = nev.address == null ? "" : MapLinks.label(nev.address.text);
+        ce.mapTarget = nev.address == null ? ""
+                : nev.address.map.isEmpty() ? nev.address.text : nev.address.map;
+        ce.notionUrl = nev.notionUrl == null ? "" : nev.notionUrl;
+        ce.travelMinutes = nev.travel;
+        ce.color = AppTheme.normalizePillColor(
+                AppPrefs.resolveNotionEventColor(context, nev.pageId, baseColor));
+        ce.calendarColor = AppTheme.normalizePillColor(baseColor);
+        ce.allDay = nev.allDay;
+        ce.startEpochDay = nev.startEpochDay;
+        ce.endEpochDay = Math.max(nev.startEpochDay, nev.endEpochDay);
+        ce.beginMillis = nev.beginMillis;
+        ce.endMillis = nev.endMillis;
+        ce.hasExplicitEnd = nev.hasExplicitEnd;
+        return ce;
     }
 
     public static synchronized CachedWorkspace loadCache(Context context) {
@@ -2202,6 +2227,8 @@ public final class NotionManager {
                     );
                     cached.note = e.has("note") ? e.optString("note") : null;
                     cached.address = NotionAddress.fromCache(e.optJSONObject("address"));
+                    cached.travel = e.optInt("travel");
+                    cached.links = e.optJSONObject("links");
                     events.add(cached);
                 }
             }
@@ -2300,6 +2327,8 @@ public final class NotionManager {
                 o.put("hasExplicitEnd", e.hasExplicitEnd);
                 if (e.note != null) o.put("note", e.note);
                 if (e.address != null) o.put("address", e.address.toCache());
+                if (e.travel > 0) o.put("travel", e.travel);
+                if (e.links != null) o.put("links", e.links);
                 eArr.put(o);
             }
             root.put("events", eArr);
@@ -3262,6 +3291,8 @@ public final class NotionManager {
         String noteText = noteProp.isEmpty() ? null
                 : extractPlainText(props.optJSONObject(noteProp).optJSONArray("rich_text")).trim();
         NotionAddress address = NotionAddress.find(props);
+        int travel = NotionLinks.travelMinutes(props);
+        JSONObject links = linksOf(props);
 
         String url = optCleanString(page, "url");
         boolean isAllDay = !startStr.contains("T") && startStr.length() >= 10;
@@ -3278,6 +3309,8 @@ public final class NotionManager {
                         true, startDay.toEpochDay(), endDay.toEpochDay(), 0L, 0L, false);
                 ev.note = noteText;
                 ev.address = address;
+                ev.travel = travel;
+                ev.links = links;
                 return ev;
             } else {
                 long beginMillis = parseIsoToMillis(startStr, zone);
@@ -3306,11 +3339,34 @@ public final class NotionManager {
                         beginMillis, endMillis, hasExplicitEnd);
                 ev.note = noteText;
                 ev.address = address;
+                ev.travel = travel;
+                ev.links = links;
                 return ev;
             }
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /** The linked page ids of every relation column that is not empty, or null. */
+    private static JSONObject linksOf(JSONObject props) {
+        JSONObject out = null;
+        for (Iterator<String> it = props.keys(); it.hasNext(); ) {
+            String k = it.next();
+            JSONObject p = props.optJSONObject(k);
+            JSONArray pages = p == null || !"relation".equals(p.optString("type")) ? null : p.optJSONArray("relation");
+            if (pages == null || pages.length() == 0) continue;
+            JSONArray ids = new JSONArray();
+            for (int i = 0; i < pages.length(); i++) {
+                ids.put(normalizeUuid(optCleanString(pages.optJSONObject(i), "id")));
+            }
+            try {
+                if (out == null) out = new JSONObject();
+                out.put(k, ids);
+            } catch (JSONException ignored) {
+            }
+        }
+        return out;
     }
 
     private static String[] extractDateStartEndFromPage(
@@ -3384,7 +3440,7 @@ public final class NotionManager {
         return "";
     }
 
-    private static String formatUuid(String raw) {
+    static String formatUuid(String raw) {
         String hex = raw.replace("-", "").toLowerCase();
         if (hex.length() != 32) return raw;
         return hex.substring(0, 8) + "-" + hex.substring(8, 12) + "-"
@@ -3452,7 +3508,7 @@ public final class NotionManager {
                 || viewName.equals(dbTitle);
     }
 
-    private static String extractPlainText(JSONArray richTextArr) {
+    static String extractPlainText(JSONArray richTextArr) {
         if (richTextArr == null) return "";
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < richTextArr.length(); i++) {
@@ -3502,7 +3558,7 @@ public final class NotionManager {
         return "◆";
     }
 
-    private static String optCleanString(JSONObject obj, String key) {
+    static String optCleanString(JSONObject obj, String key) {
         if (obj == null || obj.isNull(key)) return "";
         String v = obj.optString(key, "");
         return "null".equals(v) ? "" : v;
@@ -3649,6 +3705,91 @@ public final class NotionManager {
         });
     }
 
+    /** The columns of an event's database, or null when they cannot be read. */
+    static JSONObject schemaProps(String token, NotionSource src) throws Exception {
+        resolveSchemaBlocking(token, src, null);
+        return DS_SCHEMA_MEM_CACHE.get(src.dataSourceId);
+    }
+
+    private static JSONObject answer(HttpResult res) throws Exception {
+        if (res.code >= 200 && res.code < 300) return new JSONObject(res.body);
+        throw new Exception(res.code == 403 ? "Notion 權限不足 (HTTP 403)：請到 Notion 整合（Integration）設定頁，"
+                + "確認「讀取、更新、新增內容」都有勾選。"
+                : res.code == 404 ? "Notion 說找不到這個頁面 (HTTP 404)：請到那個資料庫的 ⋯ → 連線，加入你的整合（Integration）。"
+                : res.code < 0 ? "連不上 Notion：" + res.errorMsg
+                : "Notion 回覆錯誤 (HTTP " + res.code + ")：" + res.errorMsg);
+    }
+
+    static JSONObject getObject(String token, String path) throws Exception {
+        return answer(requestNotion(token, "GET", path, null, null));
+    }
+
+    static JSONObject postObject(String token, String path, JSONObject body) throws Exception {
+        return answer(requestNotion(token, "POST", path, body.toString(), null));
+    }
+
+    /** Writes only the given columns of an event's page. */
+    static void patchProps(Context appContext, String sourceKey, String pageId, JSONObject props) throws Exception {
+        NotionSource src = exactSource(appContext, sourceKey);
+        if (src == null || TextUtils.isEmpty(pageId)) throw new Exception("找不到這個行程的 Notion 頁面，請先同步一次");
+        JSONObject page = answer(requestNotion(getToken(appContext), "PATCH", "/pages/" + formatUuid(pageId),
+                new JSONObject().put("properties", props).toString(), null));
+        applyWrite(appContext, pageId, src.dataSourceId, page);
+    }
+
+    /** Puts a file at the end of a page's content. */
+    static void addFileToPage(Context appContext, String pageId, File file, String name, String mime) throws Exception {
+        String token = getToken(appContext);
+        String id = postObject(token, "/file_uploads", new JSONObject().put("mode", "single_part")
+                .put("filename", name).put("content_type", mime)).getString("id");
+        answer(sendFile(token, id, file, name, mime));
+        String type = mime.startsWith("image/") ? "image" : mime.startsWith("audio/") ? "audio"
+                : mime.startsWith("video/") ? "video" : "application/pdf".equals(mime) ? "pdf" : "file";
+        JSONObject block = new JSONObject().put("object", "block").put("type", type).put(type, new JSONObject()
+                .put("type", "file_upload").put("file_upload", new JSONObject().put("id", id)));
+        answer(requestNotion(token, "PATCH", "/blocks/" + formatUuid(pageId) + "/children",
+                new JSONObject().put("children", new JSONArray().put(block)).toString(), null));
+    }
+
+    private static HttpResult sendFile(String token, String uploadId, File file, String name, String mime)
+            throws Exception {
+        String boundary = "km" + java.util.UUID.randomUUID().toString().replace("-", "");
+        byte[] head = ("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\""
+                + name.replaceAll("[\"\\\\\\r\\n]", "_") + "\"\r\nContent-Type: " + mime + "\r\n\r\n")
+                .getBytes(StandardCharsets.UTF_8);
+        byte[] tail = ("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8);
+        HttpURLConnection conn = (HttpURLConnection) new URL(
+                API_BASE + "/file_uploads/" + uploadId + "/send").openConnection();
+        try {
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(15_000);
+            conn.setReadTimeout(60_000);
+            conn.setDoOutput(true);
+            conn.setFixedLengthStreamingMode(head.length + file.length() + tail.length);
+            conn.setRequestProperty("Authorization", "Bearer " + token);
+            conn.setRequestProperty("Notion-Version", NOTION_VERSION_PRIMARY);
+            conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
+            try (OutputStream out = conn.getOutputStream(); InputStream in = new FileInputStream(file)) {
+                out.write(head);
+                byte[] buf = new byte[16_384];
+                for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+                out.write(tail);
+            }
+            int code = conn.getResponseCode();
+            ByteArrayOutputStream text = new ByteArrayOutputStream();
+            try (InputStream in = code < 300 ? conn.getInputStream() : conn.getErrorStream()) {
+                byte[] buf = new byte[4096];
+                for (int n; in != null && (n = in.read(buf)) > 0; ) text.write(buf, 0, n);
+            }
+            String body = new String(text.toByteArray(), StandardCharsets.UTF_8);
+            return new HttpResult(code, body, code < 300 ? "" : new JSONObject(body).optString("message", body));
+        } catch (IOException e) {
+            return new HttpResult(-1, "", networkError(e));
+        } finally {
+            conn.disconnect();
+        }
+    }
+
     /** The status column of one event's database, with everything the status menu shows. */
     static final class StatusField {
         String propName = "";
@@ -3674,8 +3815,8 @@ public final class NotionManager {
     }
 
     // What the user is waiting for never queues behind a sync, which can take minutes with many views.
-    private static final ExecutorService READ_IO = Executors.newSingleThreadExecutor();
-    private static final ExecutorService WRITE_IO = Executors.newSingleThreadExecutor();
+    static final ExecutorService READ_IO = Executors.newSingleThreadExecutor();
+    static final ExecutorService WRITE_IO = Executors.newSingleThreadExecutor();
 
     /** A page written from this app; {@code page} is null when it was moved to the trash. */
     private static final class PageWrite {
@@ -3715,7 +3856,7 @@ public final class NotionManager {
     }
 
     /** Server-side view filters may now hide or show the page. The filters themselves need no re-read. */
-    private static void refreshAfterWrite(Context appContext) {
+    static void refreshAfterWrite(Context appContext) {
         CalendarWidgetProvider.updateAll(appContext);
         MAIN_HANDLER.postDelayed(() -> refreshEventsOnlyAsync(appContext, 1L, null), 1200L);
     }
@@ -3733,7 +3874,7 @@ public final class NotionManager {
                 : "儲存至 Notion 失敗 (HTTP " + res.code + ")：" + res.errorMsg;
     }
 
-    private static NotionSource exactSource(Context context, String sourceKey) {
+    static NotionSource exactSource(Context context, String sourceKey) {
         CachedWorkspace ws = loadCache(context);
         if (ws == null) return null;
         for (NotionSource s : ws.sources) {
@@ -3906,7 +4047,7 @@ public final class NotionManager {
          * Reads page properties or a database schema (whose columns have no text). With several address
          * columns, one that is filled in comes first, then one that can be edited here.
          */
-        private static NotionAddress find(JSONObject props) {
+        static NotionAddress find(JSONObject props) {
             if (props == null) return null;
             Map<String, NotionAddress> found = new LinkedHashMap<>();
             for (String keyword : ADDRESS_PROP_KEYWORDS) {
@@ -4169,6 +4310,26 @@ public final class NotionManager {
             String noteText,
             String location,
             MutationCallback callback) {
+        createNotionEventAsync(context, sourceKey, schemaOrNull, title, allDay, startDate, endDate, beginZdt, endZdt,
+                statusOption, noteText, location, null, callback);
+    }
+
+    /** {@code moreProps}: further columns to fill in, such as linked customers; may be null. */
+    static void createNotionEventAsync(
+            Context context,
+            String sourceKey,
+            NotionEditableSchema schemaOrNull,
+            String title,
+            boolean allDay,
+            LocalDate startDate,
+            LocalDate endDate,
+            ZonedDateTime beginZdt,
+            ZonedDateTime endZdt,
+            String statusOption,
+            String noteText,
+            String location,
+            JSONObject moreProps,
+            MutationCallback callback) {
 
         final Context appContext = context.getApplicationContext();
         String token = getToken(appContext);
@@ -4196,6 +4357,11 @@ public final class NotionManager {
                 JSONObject props = buildMutationPropertiesJson(
                         schema, title, allDay, startDate, endDate, beginZdt, endZdt, statusOption, note,
                         hasLocation && ownColumn ? schema.address.withText(location) : null);
+                for (Iterator<String> it = moreProps == null ? Collections.<String>emptyIterator()
+                        : moreProps.keys(); it.hasNext(); ) {
+                    String k = it.next();
+                    props.put(k, moreProps.get(k));
+                }
 
                 JSONObject body = new JSONObject();
                 body.put("parent", new JSONObject()
@@ -4493,7 +4659,7 @@ public final class NotionManager {
                 ws.workspaceName, ws.sources, ws.databases, kept, ws.diagnosticNote));
     }
 
-    private static void postMutErr(MutationCallback cb, String msg) {
+    static void postMutErr(MutationCallback cb, String msg) {
         if (cb != null) {
             MAIN_HANDLER.post(() -> cb.onError(msg));
         }

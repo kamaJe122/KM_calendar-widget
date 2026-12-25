@@ -20,6 +20,8 @@ final class LineIconView extends View {
     static final int SHARE = 8;
     static final int COPY = 9;
     static final int ALARM = 10;
+    static final int CLIP = 11;
+    static final int PERSON = 12;
 
     private final int icon;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -71,6 +73,20 @@ final class LineIconView extends View {
                 line(10f, 5.5f, 5f, 5.5f, 5f, 19f, 18.5f, 19f, 18.5f, 14f);
                 line(13.5f, 5f, 19f, 5f, 19f, 10.5f);
                 line(19f, 5f, 11.5f, 12.5f);
+                break;
+            case CLIP:
+                line(18.5f, 11f, 11.5f, 18f);
+                path.cubicTo(8f, 21.5f, 2.5f, 16f, 6f, 12.5f);
+                line(6f, 12.5f, 13f, 5.5f);
+                path.cubicTo(15.5f, 3f, 19.5f, 7f, 17f, 9.5f);
+                line(17f, 9.5f, 10.2f, 16.3f);
+                path.cubicTo(8.8f, 17.7f, 6.8f, 15.7f, 8.2f, 14.3f);
+                line(8.2f, 14.3f, 14.5f, 8f);
+                break;
+            case PERSON:
+                path.addCircle(12f, 8f, 3.8f, Path.Direction.CW);
+                path.moveTo(4.5f, 20f);
+                path.cubicTo(5f, 12.5f, 19f, 12.5f, 19.5f, 20f);
                 break;
             case BELL:
                 path.moveTo(5f, 17f);

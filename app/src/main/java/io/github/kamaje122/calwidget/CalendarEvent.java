@@ -22,6 +22,7 @@ public final class CalendarEvent {
     public static final String EXTRA_TITLE = "km_title";
     public static final String EXTRA_LOCATION = "km_location";
     private static final String EXTRA_MAP_TARGET = "km_map_target";
+    private static final String EXTRA_TRAVEL = "km_travel_minutes";
     public static final String EXTRA_DESCRIPTION = "km_description";
     public static final String EXTRA_CALENDAR_NAME = "km_calendar_name";
     public static final String EXTRA_ACCOUNT_NAME = "km_account_name";
@@ -62,6 +63,8 @@ public final class CalendarEvent {
     public long endMillis;
     public boolean hasExplicitEnd = true;
     public int calendarSortRank = Integer.MAX_VALUE;
+    /** Travel time from the event's Notion column, in minutes; 0 when there is none. */
+    int travelMinutes;
 
     public boolean isNotion() {
         return !TextUtils.isEmpty(notionPageId)
@@ -175,6 +178,7 @@ public final class CalendarEvent {
                 .putExtra(EXTRA_TITLE, title)
                 .putExtra(EXTRA_LOCATION, location)
                 .putExtra(EXTRA_MAP_TARGET, mapTarget)
+                .putExtra(EXTRA_TRAVEL, travelMinutes)
                 .putExtra(EXTRA_DESCRIPTION, description)
                 .putExtra(EXTRA_CALENDAR_NAME, calendarName)
                 .putExtra(EXTRA_ACCOUNT_NAME, accountName)
@@ -202,6 +206,7 @@ public final class CalendarEvent {
         ev.title = nonNull(intent.getStringExtra(EXTRA_TITLE));
         ev.location = nonNull(intent.getStringExtra(EXTRA_LOCATION));
         ev.mapTarget = nonNull(intent.getStringExtra(EXTRA_MAP_TARGET));
+        ev.travelMinutes = intent.getIntExtra(EXTRA_TRAVEL, 0);
         ev.description = nonNull(intent.getStringExtra(EXTRA_DESCRIPTION));
         ev.calendarName = nonNull(intent.getStringExtra(EXTRA_CALENDAR_NAME));
         ev.accountName = nonNull(intent.getStringExtra(EXTRA_ACCOUNT_NAME));

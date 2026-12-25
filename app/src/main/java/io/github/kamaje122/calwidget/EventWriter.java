@@ -31,6 +31,9 @@ final class EventWriter {
         /** Minutes before the start at which the alarm rings; negative = no alarm. */
         int alarmLead = -1;
         boolean important;
+        TravelTime travel;
+        /** Further columns of a Notion page; may be null. */
+        org.json.JSONObject moreProps;
         String rrule = "";
         String status = "";
     }
@@ -96,7 +99,7 @@ final class EventWriter {
         final ZoneId zone = ZoneId.systemDefault();
         NotionManager.createNotionEventAsync(app, dest.notionSrc.sourceKey, schema, d.title, d.allDay,
                 d.start.toLocalDate(), d.end.toLocalDate(), d.start.atZone(zone), d.end.atZone(zone),
-                d.status, d.description, d.location, new NotionManager.MutationCallback() {
+                d.status, d.description, d.location, d.moreProps, new NotionManager.MutationCallback() {
                     @Override
                     public void onCreatedPage(String pageId) {
                         if (!TextUtils.isEmpty(pageId)) {
@@ -129,6 +132,7 @@ final class EventWriter {
 
     private static void setAlarm(Context app, String key, Draft d) {
         if (d.important) ImportantEvents.set(app, key, true, false);
+        if (d.travel != null) TravelTime.set(app, key, d.travel, d.location);
         if (d.alarmLead < 0) return;
         EventAlarmManager.set(app, key, true, false);
         EventAlarmManager.setLead(app, key, d.alarmLead);

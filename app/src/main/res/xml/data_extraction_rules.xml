@@ -7,6 +7,11 @@
         <exclude domain="sharedpref" path="km_recent_edits.xml" />
         <exclude domain="sharedpref" path="km_timers.xml" />
         <exclude domain="sharedpref" path="km_meeting_links.xml" />
+        <exclude domain="sharedpref" path="km_travel.xml" />
+        <exclude domain="sharedpref" path="km_route.xml" />
+        <exclude domain="sharedpref" path="km_notion_links.xml" />
+        <exclude domain="sharedpref" path="km_attachments.xml" />
+        <exclude domain="file" path="attach/" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="km_event_alarms.xml" />
@@ -14,5 +19,10 @@
         <exclude domain="sharedpref" path="km_recent_edits.xml" />
         <exclude domain="sharedpref" path="km_timers.xml" />
         <exclude domain="sharedpref" path="km_meeting_links.xml" />
+        <exclude domain="sharedpref" path="km_travel.xml" />
+        <exclude domain="sharedpref" path="km_route.xml" />
+        <exclude domain="sharedpref" path="km_notion_links.xml" />
+        <exclude domain="sharedpref" path="km_attachments.xml" />
+        <exclude domain="file" path="attach/" />
     </device-transfer>
 </data-extraction-rules>

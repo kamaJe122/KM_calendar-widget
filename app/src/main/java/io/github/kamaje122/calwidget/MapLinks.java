@@ -13,7 +13,7 @@ import java.util.regex.Pattern;
 /** Opens an event's address in Google Maps, whether it is a place name, a street address or a map link. */
 final class MapLinks {
 
-    private static final String MAPS_APP = "com.google.android.apps.maps";
+    static final String MAPS_APP = "com.google.android.apps.maps";
 
     private static final Pattern PLACE_PATH =
             Pattern.compile("^/maps/(?:search/|place/)?(?!(?:search|place|dir|d|embed)(?:/|$))([^/@]+)");
