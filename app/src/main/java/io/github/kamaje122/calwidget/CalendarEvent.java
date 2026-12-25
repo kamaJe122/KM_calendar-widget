@@ -30,6 +30,8 @@ public final class CalendarEvent {
     private static final String EXTRA_STATUS_STAGE = "km_status_stage";
     public static final String EXTRA_NOTION_URL = "km_notion_url";
     public static final String EXTRA_COLOR = "km_color";
+    private static final String EXTRA_BADGE = "km_color_badge";
+    private static final String EXTRA_RULED_COLOR = "km_color_ruled";
     public static final String EXTRA_CALENDAR_COLOR = "km_calendar_color";
     public static final String EXTRA_ALL_DAY = "km_all_day";
     public static final String EXTRA_START_EPOCH_DAY = "km_start_epoch_day";
@@ -65,6 +67,24 @@ public final class CalendarEvent {
     public int calendarSortRank = Integer.MAX_VALUE;
     /** Travel time from the event's Notion column, in minutes; 0 when there is none. */
     int travelMinutes;
+    /** Icon that a title rule puts in front of the title, or "". */
+    String badge = "";
+    /** {@link #color} comes from a title rule; the event itself has the color of its calendar. */
+    boolean ruledColor;
+    /** Linked page ids by relation column; null for Google events. */
+    org.json.JSONObject links;
+    /** From the amount column of a Notion page; NaN when there is none. */
+    double amount = Double.NaN;
+
+    /** The title with the icon of a title rule. Only for showing, never for saving. */
+    String shownTitle() {
+        return TitleRules.shown(badge, title);
+    }
+
+    /** The color of the event itself, without title rules. */
+    int ownColor() {
+        return ruledColor ? calendarColor : color;
+    }
 
     public boolean isNotion() {
         return !TextUtils.isEmpty(notionPageId)
@@ -186,6 +206,8 @@ public final class CalendarEvent {
                 .putExtra(EXTRA_STATUS_STAGE, statusStage)
                 .putExtra(EXTRA_NOTION_URL, notionUrl)
                 .putExtra(EXTRA_COLOR, color)
+                .putExtra(EXTRA_BADGE, badge)
+                .putExtra(EXTRA_RULED_COLOR, ruledColor)
                 .putExtra(EXTRA_CALENDAR_COLOR, calendarColor)
                 .putExtra(EXTRA_ALL_DAY, allDay)
                 .putExtra(EXTRA_START_EPOCH_DAY, startEpochDay)
@@ -214,6 +236,8 @@ public final class CalendarEvent {
         ev.statusStage = intent.getIntExtra(EXTRA_STATUS_STAGE, StatusStage.NONE);
         ev.notionUrl = nonNull(intent.getStringExtra(EXTRA_NOTION_URL));
         ev.color = intent.getIntExtra(EXTRA_COLOR, 0xFF4285F4);
+        ev.badge = nonNull(intent.getStringExtra(EXTRA_BADGE));
+        ev.ruledColor = intent.getBooleanExtra(EXTRA_RULED_COLOR, false);
         ev.calendarColor = intent.getIntExtra(EXTRA_CALENDAR_COLOR, 0);
         ev.allDay = intent.getBooleanExtra(EXTRA_ALL_DAY, false);
         ev.startEpochDay = intent.getLongExtra(EXTRA_START_EPOCH_DAY, LocalDate.now().toEpochDay());

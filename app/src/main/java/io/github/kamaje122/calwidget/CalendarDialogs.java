@@ -491,6 +491,19 @@ public final class CalendarDialogs {
         showEventEditorDialogInternal(activity, null, draft, draft.startDate, -1, palette, callbacks);
     }
 
+    /** A new event at this time, such as in a gap the user picked. */
+    static void showCreateAt(Activity activity, LocalDate day, LocalTime start, int minutes,
+                             AppTheme.Palette palette, Callbacks callbacks) {
+        EventDraft draft = new EventDraft();
+        draft.fromShare = true;
+        java.time.LocalDateTime end = day.atTime(start).plusMinutes(minutes);
+        draft.startDate = day;
+        draft.startTime = start;
+        draft.endDate = end.toLocalDate();
+        draft.endTime = end.toLocalTime();
+        showEventEditorDialogInternal(activity, null, draft, day, -1, palette, callbacks);
+    }
+
     /**
      * One floating sheet for viewing, editing, duplicating and creating events — for BOTH
      * Google/system calendars (incl. reminders + 3-scope recurring edits) and Notion databases.
@@ -630,13 +643,13 @@ public final class CalendarDialogs {
         final int initialBaseCalColor;
         if (editingNotion) {
             initialBaseCalColor = NotionManager.getSourceColorByKey(
-                    activity, existingEvent.sourceKey, existingEvent.color);
+                    activity, existingEvent.sourceKey, existingEvent.ownColor());
         } else if (editingSystem && sysMeta != null) {
             initialBaseCalColor = sysMeta.calendarColor;
         } else if (!destinations.isEmpty()) {
             initialBaseCalColor = destinations.get(preselectDestIdx).color;
         } else {
-            initialBaseCalColor = isEdit ? existingEvent.color : palette.todayFill;
+            initialBaseCalColor = isEdit ? existingEvent.ownColor() : palette.todayFill;
         }
         final int[] baseCalColor = {initialBaseCalColor};
         final boolean[] customColorEnabled = {false};
@@ -653,12 +666,12 @@ public final class CalendarDialogs {
         } else if (editingSystem && sysMeta != null && sysMeta.hasCustomColor) {
             customColorEnabled[0] = true;
             chosenColorKey[0] = sysMeta.eventColorKey;
-            chosenCustomColor[0] = sysMeta.eventColor != 0 ? sysMeta.eventColor : existingEvent.color;
+            chosenCustomColor[0] = sysMeta.eventColor != 0 ? sysMeta.eventColor : existingEvent.ownColor();
         } else if (editingNotion && AppPrefs.hasCustomNotionEventColor(activity, existingEvent.notionPageId)) {
             customColorEnabled[0] = true;
             chosenColorKey[0] = "";
             chosenCustomColor[0] = AppPrefs.getCustomNotionEventColor(
-                    activity, existingEvent.notionPageId, existingEvent.color);
+                    activity, existingEvent.notionPageId, existingEvent.ownColor());
         }
 
         final boolean copiesEvent = isCopyDraft && !draft.fromShare;
@@ -2996,7 +3009,7 @@ public final class CalendarDialogs {
             LocalDate newStartDate, LocalDate newEndDate, long newBeginMillis, long newEndMillis) {
         CalendarDataRepository.EventColorSelection colorSel = sysMeta.hasCustomColor
                 ? CalendarDataRepository.EventColorSelection.custom(
-                sysMeta.eventColorKey, sysMeta.eventColor != 0 ? sysMeta.eventColor : ev.color)
+                sysMeta.eventColorKey, sysMeta.eventColor != 0 ? sysMeta.eventColor : ev.ownColor())
                 : CalendarDataRepository.EventColorSelection.calendarDefault();
         boolean alarmWasOn = EventAlarmManager.isOn(activity, ev, sysMeta);
         int alarmLead = EventAlarmManager.lead(activity, ev, sysMeta);
@@ -4029,7 +4042,7 @@ public final class CalendarDialogs {
                 }
 
                 TextView t = new TextView(activity);
-                t.setText(StatusStage.prefix(ev.title,
+                t.setText(StatusStage.prefix(ev.shownTitle(),
                         AppPrefs.isStatusIconShown(activity, AppPrefs.STATUS_ICON_IN_SEARCH)
                                 ? ev.statusStage : StatusStage.NONE));
                 t.setTextSize(14.5f);

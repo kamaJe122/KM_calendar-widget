@@ -1,8 +1,10 @@
 package io.github.kamaje122.calwidget;
 
+import android.content.ContentUris;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.CalendarContract;
 import android.text.TextUtils;
 
 import java.time.LocalDateTime;
@@ -36,6 +38,8 @@ final class EventWriter {
         org.json.JSONObject moreProps;
         String rrule = "";
         String status = "";
+        /** Set once it exists: what {@link #removeAll} needs to take it back. */
+        String createdKey = "";
     }
 
     interface Done {
@@ -43,6 +47,8 @@ final class EventWriter {
         void onDone(int created, String error);
     }
 
+    private static final String SYSTEM = "event:";
+    private static final String PAGE = "page:";
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
@@ -74,6 +80,7 @@ final class EventWriter {
                         d.allDay, d.start.toLocalDate(), d.end.toLocalDate(), begin.toInstant().toEpochMilli(),
                         end.toInstant().toEpochMilli(), pickColor(colors, d.color), d.rrule);
                 if (id < 0L) break;
+                d.createdKey = SYSTEM + id;
                 if (!d.reminders.isEmpty()) CalendarDataRepository.saveEventReminders(app, id, d.reminders);
                 setAlarm(app, EventAlarmManager.systemKey(id), d);
                 created++;
@@ -103,6 +110,7 @@ final class EventWriter {
                     @Override
                     public void onCreatedPage(String pageId) {
                         if (!TextUtils.isEmpty(pageId)) {
+                            d.createdKey = PAGE + pageId;
                             AppPrefs.setCustomNotionReminders(app, pageId, d.reminders);
                             setAlarm(app, EventAlarmManager.notionKey(pageId), d);
                             if (d.color != 0) AppPrefs.setCustomNotionEventColor(app, pageId, d.color);
@@ -128,6 +136,52 @@ final class EventWriter {
                         done.onDone(index, message);
                     }
                 });
+    }
+
+    /** Deletes events that were just created. {@code done} gets the number that is still there, on the main thread. */
+    static void removeAll(Context context, List<String> createdKeys, IntConsumer done) {
+        final Context app = context.getApplicationContext();
+        IO.execute(() -> {
+            int left = 0;
+            List<String> pages = new ArrayList<>();
+            boolean local = false;
+            for (String key : createdKeys) {
+                if (key.startsWith(PAGE)) {
+                    pages.add(key.substring(PAGE.length()));
+                    continue;
+                }
+                local = true;
+                try {
+                    if (app.getContentResolver().delete(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI,
+                            Long.parseLong(key.substring(SYSTEM.length()))), null, null) < 1) left++;
+                } catch (RuntimeException e) {
+                    left++;
+                }
+            }
+            if (local) {
+                CalendarSyncEngine.requestAllExpeditedPull(app);
+                CalendarWidgetProvider.updateAll(app);
+            }
+            removePages(app, pages, 0, left, done);
+        });
+    }
+
+    private static void removePages(Context app, List<String> pages, int index, int left, IntConsumer done) {
+        if (index >= pages.size()) {
+            MAIN.post(() -> done.accept(left));
+            return;
+        }
+        NotionManager.trashNotionEventAsync(app, pages.get(index), new NotionManager.MutationCallback() {
+            @Override
+            public void onSuccess() {
+                removePages(app, pages, index + 1, left, done);
+            }
+
+            @Override
+            public void onError(String message) {
+                removePages(app, pages, index + 1, left + 1, done);
+            }
+        });
     }
 
     private static void setAlarm(Context app, String key, Draft d) {

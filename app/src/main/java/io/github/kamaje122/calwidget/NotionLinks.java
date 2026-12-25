@@ -31,6 +31,7 @@ final class NotionLinks {
     private static final long TARGET_FRESH_MS = 24L * 3_600_000L;
 
     private static final String[] TRAVEL_NAMES = {"路程", "車程", "交通時間", "通勤", "travel time"};
+    private static final String[] AMOUNT_NAMES = {"金額", "價格", "價錢", "費用", "報價", "酬勞", "鐘點費", "amount", "price"};
     private static final String[] BIRTHDAY_NAMES = {"生日", "出生", "birthday", "birth"};
     private static final String[] COUNT_NAMES = {"剩餘", "堂數", "次數", "點數"};
     private static final String[] PHONE_NAMES = {"電話", "手機", "phone", "mobile"};
@@ -127,6 +128,40 @@ final class NotionLinks {
         JSONObject p = prop.isEmpty() ? null : pageProps.optJSONObject(prop);
         double v = p == null || p.isNull("number") ? 0 : p.optDouble("number", 0);
         return v > 0 && v <= 24 * 60 ? (int) Math.round(v) : 0;
+    }
+
+    /** The first number or formula column named like an amount of money; NaN when it is empty or there is none. */
+    static double amount(JSONObject pageProps) {
+        for (String wanted : AMOUNT_NAMES) {
+            for (Iterator<String> it = pageProps.keys(); it.hasNext(); ) {
+                String k = it.next();
+                JSONObject p = pageProps.optJSONObject(k);
+                String type = p == null ? "" : p.optString("type");
+                if (!"number".equals(type) && !"formula".equals(type)
+                        || !k.toLowerCase(Locale.ROOT).contains(wanted)) continue;
+                String v = number(p);
+                if (!v.isEmpty()) return Double.parseDouble(v);
+            }
+        }
+        return Double.NaN;
+    }
+
+    /** Reads pages whose names the phone does not know yet, at most 40 at a time. Runs {@code done} if any was read. */
+    static void readNames(Context context, List<String> ids, Runnable done) {
+        final Context app = context.getApplicationContext();
+        NotionManager.READ_IO.execute(() -> {
+            String token = NotionManager.getToken(app);
+            boolean any = false;
+            for (String id : token.isEmpty() ? Collections.<String>emptyList() : ids.subList(0, Math.min(40, ids.size()))) {
+                try {
+                    readPage(app, NotionManager.getObject(token, "/pages/" + NotionManager.formatUuid(id)));
+                    any = true;
+                } catch (Exception ignored) {
+                    // Not shared, or no network: the name stays unknown.
+                }
+            }
+            if (any) done.run();
+        });
     }
 
     /**

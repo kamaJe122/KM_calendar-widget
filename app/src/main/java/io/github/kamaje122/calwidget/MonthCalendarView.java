@@ -375,7 +375,7 @@ public final class MonthCalendarView extends View {
                             textAvailW -= iconW;
                         }
                         CharSequence ellip = TextUtils.ellipsize(
-                                ev.title, pillTextPaint, textAvailW, TextUtils.TruncateAt.END);
+                                ev.shownTitle(), pillTextPaint, textAvailW, TextUtils.TruncateAt.END);
                         Paint.FontMetrics fm = pillTextPaint.getFontMetrics();
                         float baseline = yCursor + (pillH - fm.bottom - fm.top) * 0.5f;
                         canvas.drawText(ellip, 0, ellip.length(), textX, baseline, pillTextPaint);

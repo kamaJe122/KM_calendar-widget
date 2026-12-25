@@ -349,6 +349,8 @@ public final class NotionManager {
         int travel;
         /** Linked page ids by relation column; null when the database has no relations. */
         JSONObject links;
+        /** The amount column; NaN when it is empty or the database has none. */
+        double amount = Double.NaN;
 
         NotionCachedEvent(String sourceKey, String pageId, String title, String statusLabel,
                           String notionUrl, boolean allDay, long startEpochDay, long endEpochDay,
@@ -2074,6 +2076,8 @@ public final class NotionManager {
                 : nev.address.map.isEmpty() ? nev.address.text : nev.address.map;
         ce.notionUrl = nev.notionUrl == null ? "" : nev.notionUrl;
         ce.travelMinutes = nev.travel;
+        ce.links = nev.links;
+        ce.amount = nev.amount;
         ce.color = AppTheme.normalizePillColor(
                 AppPrefs.resolveNotionEventColor(context, nev.pageId, baseColor));
         ce.calendarColor = AppTheme.normalizePillColor(baseColor);
@@ -2229,6 +2233,7 @@ public final class NotionManager {
                     cached.address = NotionAddress.fromCache(e.optJSONObject("address"));
                     cached.travel = e.optInt("travel");
                     cached.links = e.optJSONObject("links");
+                    cached.amount = e.optDouble("amount");
                     events.add(cached);
                 }
             }
@@ -2329,6 +2334,7 @@ public final class NotionManager {
                 if (e.address != null) o.put("address", e.address.toCache());
                 if (e.travel > 0) o.put("travel", e.travel);
                 if (e.links != null) o.put("links", e.links);
+                if (!Double.isNaN(e.amount)) o.put("amount", e.amount);
                 eArr.put(o);
             }
             root.put("events", eArr);
@@ -3293,6 +3299,7 @@ public final class NotionManager {
         NotionAddress address = NotionAddress.find(props);
         int travel = NotionLinks.travelMinutes(props);
         JSONObject links = linksOf(props);
+        double amount = NotionLinks.amount(props);
 
         String url = optCleanString(page, "url");
         boolean isAllDay = !startStr.contains("T") && startStr.length() >= 10;
@@ -3311,6 +3318,7 @@ public final class NotionManager {
                 ev.address = address;
                 ev.travel = travel;
                 ev.links = links;
+                ev.amount = amount;
                 return ev;
             } else {
                 long beginMillis = parseIsoToMillis(startStr, zone);
@@ -3341,6 +3349,7 @@ public final class NotionManager {
                 ev.address = address;
                 ev.travel = travel;
                 ev.links = links;
+                ev.amount = amount;
                 return ev;
             }
         } catch (Exception e) {

@@ -49,6 +49,9 @@ final class Features {
     static final Item PLAIN_NOTES = add("plainNotes", GROUP_DISPLAY, "網頁格式的說明排成一般文字",
             "關閉後會看到 <b> 這類原始符號。", true);
 
+    static final Item TITLE_RULES = add("titleRules", GROUP_DISPLAY, "標題規則",
+            "標題裡有「大夜」「小明」這類字時，自動換顏色或加圖示。側邊欄 → 標題規則 可以修改。", true);
+
     static final Item UNDO_DELETE = add("undoDelete", GROUP_ACTIONS, "刪除後可以復原",
             "刪除後畫面下方會有幾秒鐘的「復原」按鈕，時間到才真的刪除。", true);
     static final Item JOIN_MEETING = add("joinMeeting", GROUP_ACTIONS, "「加入會議」按鈕",
@@ -85,6 +88,13 @@ final class Features {
             "行程裡可以拍照、加照片、PDF 和錄音檔。", true);
     static final Item ROUTE = add("route", GROUP_ACTIONS, "側邊欄的「今日路線」",
             "把當天的地址排成一條路線，一站一站導航。", true);
+
+    static final Item FREE_TIME = add("freeTime", GROUP_ACTIONS, "側邊欄的「找空檔」",
+            "列出這幾天可以約的時間，複製或傳給對方，也能和對方的空檔比對。", true);
+    static final Item STATS = add("stats", GROUP_ACTIONS, "側邊欄的「統計」",
+            "加總時數、次數和金額，可以填時薪和每月工時上限。關閉後，工時快滿的通知也會停。", true);
+    static final Item IMPORT_EXPORT = add("importExport", GROUP_ACTIONS, "側邊欄的「匯入·匯出」",
+            "讀寫 .ics 行事曆檔和 .csv 試算表。", true);
 
     static final Item TRAVEL = add("travel", GROUP_REMIND, "出門提醒",
             "行程裡填路程和準備時間，時間到通知「該出門了」。", true);

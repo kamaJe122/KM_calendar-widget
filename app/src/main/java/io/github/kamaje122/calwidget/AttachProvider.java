@@ -13,9 +13,12 @@ import android.webkit.MimeTypeMap;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /** Hands one attachment to another app: to show it, or for the camera to put a new photo in. */
 public final class AttachProvider extends ContentProvider {
+
+    private static final Pattern NAME = Pattern.compile("[A-Za-z0-9_]+\\.[A-Za-z0-9]+");
 
     static Uri uri(Context context, String kind, String name) {
         return new Uri.Builder().scheme("content").authority(context.getPackageName() + ".attach")
@@ -28,13 +31,21 @@ public final class AttachProvider extends ContentProvider {
         return new File(dir, name);
     }
 
+    /** A file written for the user to save or send; the folder never holds more than the last one. */
+    static File export(Context context, String name) {
+        File dir = new File(context.getCacheDir(), "export");
+        dir.mkdirs();
+        return new File(dir, NAME.matcher(name).matches() ? name : "invalid");
+    }
+
     private File resolve(Uri uri) throws FileNotFoundException {
         List<String> path = uri.getPathSegments();
-        if (path.size() != 2 || !path.get(1).matches("[A-Za-z0-9_]+\\.[A-Za-z0-9]+")) {
+        if (path.size() != 2 || !NAME.matcher(path.get(1)).matches()) {
             throw new FileNotFoundException("Invalid path");
         }
         Context context = getContext();
         if ("shot".equals(path.get(0))) return shot(context, path.get(1));
+        if ("export".equals(path.get(0))) return export(context, path.get(1));
         if ("attach".equals(path.get(0))) return new File(Attachments.dir(context), path.get(1));
         throw new FileNotFoundException("Invalid path");
     }

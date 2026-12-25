@@ -1223,7 +1223,38 @@ public class MainActivity extends Activity {
                 RouteDialog.show(this, palette, LocalDate.now(), dialogCallbacks);
             });
         }
+        if (Features.on(this, Features.STATS)) {
+            addSegmentPill(toolRow, "統計", false, () -> {
+                drawerLayout.closeDrawer();
+                StatsDialog.show(this, palette, dialogCallbacks);
+            });
+        }
+        if (Features.on(this, Features.FREE_TIME)) {
+            addSegmentPill(toolRow, "找空檔", false, () -> {
+                drawerLayout.closeDrawer();
+                FreeTimeDialog.show(this, palette, dialogCallbacks);
+            });
+        }
         if (toolRow.getChildCount() > 0) drawerContent.addView(toolRow);
+        LinearLayout moreRow = new LinearLayout(this);
+        moreRow.setOrientation(LinearLayout.HORIZONTAL);
+        moreRow.setPadding(dp(4), dp(4), dp(4), dp(2));
+        if (Features.on(this, Features.TITLE_RULES)) {
+            addSegmentPill(moreRow, "標題規則", false, () -> {
+                drawerLayout.closeDrawer();
+                TitleRulesDialog.show(this, palette, () -> {
+                    CalendarWidgetProvider.updateAll(this);
+                    dialogCallbacks.onEventsMutated();
+                });
+            });
+        }
+        if (Features.on(this, Features.IMPORT_EXPORT)) {
+            addSegmentPill(moreRow, "匯入·匯出", false, () -> {
+                drawerLayout.closeDrawer();
+                ExportDialog.show(this, palette);
+            });
+        }
+        if (moreRow.getChildCount() > 0) drawerContent.addView(moreRow);
 
         addDrawerDivider();
 

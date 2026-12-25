@@ -288,7 +288,7 @@ public final class ScheduleAgendaView extends FrameLayout {
             int subColor = palette.textSecondary;
 
             TextView titleTv = new TextView(ctx);
-            titleTv.setText(showStatusIcon ? StatusStage.prefix(ev.title, ev.statusStage) : ev.title);
+            titleTv.setText(showStatusIcon ? StatusStage.prefix(ev.shownTitle(), ev.statusStage) : ev.shownTitle());
             titleTv.setTextSize(14.8f);
             titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             titleTv.setTextColor(mainColor);

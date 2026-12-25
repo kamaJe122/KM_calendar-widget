@@ -133,6 +133,8 @@ public final class EventReminderManager {
             state.edit().putLong(KEY_BASELINE_MS, baselineMs).apply();
         }
 
+        if (Features.on(context, Features.STATS)) Stats.checkLimits(context);
+
         Map<String, Long> firedMap = loadFiredMap(state, now);
 
         ZoneId zone = ZoneId.systemDefault();
@@ -459,6 +461,23 @@ public final class EventReminderManager {
         postSingleChildNotification(context, picks.get(1), 910_902, now);
         syncGroupSummary(context);
         return true;
+    }
+
+    /** A message that belongs to no event; a tap opens the app. */
+    static void postPlain(Context context, int id, String title, String text) {
+        NotificationManager nm = context.getSystemService(NotificationManager.class);
+        if (nm == null) return;
+        ensureChannel(context);
+        nm.notify("plain", id, new Notification.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_calendar_31)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(new Notification.BigTextStyle().bigText(text))
+                .setAutoCancel(true)
+                .setContentIntent(PendingIntent.getActivity(context, id, new Intent(context, MainActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE))
+                .build());
     }
 
     private static void postSingleChildNotification(
