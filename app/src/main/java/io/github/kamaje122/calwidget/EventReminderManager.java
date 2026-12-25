@@ -54,6 +54,8 @@ public final class EventReminderManager {
     private static final int MAX_REMINDER_DAYS = 60;
     /** Stands in for the minutes of the morning reminder of an event nobody confirmed. */
     private static final int NAG_OFFSET = -1;
+    /** Added to the minutes of a reminder that says it is time to leave. */
+    private static final int LEAVE_OFFSET = 10_000_000;
     private static final long PERIODIC_REFRESH_MS = 3L * 3_600_000L; // 3h rolling sync & reschedule
 
     private static final ExecutorService SCHED_EXECUTOR = Executors.newSingleThreadExecutor();
@@ -156,6 +158,9 @@ public final class EventReminderManager {
         Set<CalendarEvent> firstOfDay = Features.on(context, Features.FIRST_EVENT)
                 ? firstOfEachDay(context, events, mode, zone) : new HashSet<>();
 
+        boolean travelOn = Features.on(context, Features.TRAVEL);
+        Map<String, String> occurrences = travelOn ? TravelTime.occurrences(context) : new HashMap<>();
+
         List<PendingTrigger> dueNow = new ArrayList<>();
         long nextWakeupMillis = Long.MAX_VALUE;
         long graceWindowStart = Math.max(baselineMs, now - 15L * 60_000L);
@@ -174,6 +179,12 @@ public final class EventReminderManager {
             offsets = offsets == null ? new ArrayList<>() : new ArrayList<>(offsets);
             if (firstOfDay.contains(ev) && !offsets.contains(Features.firstEventMinutes(context))) {
                 offsets.add(Features.firstEventMinutes(context));
+            }
+            TravelTime travel = travelOn && !ev.allDay
+                    ? TravelTime.of(context, ev, occurrences.get(String.valueOf(ev.eventId))) : null;
+            if (travel != null && travel.total() > 0) {
+                offsets.remove((Integer) travel.total()); // one notification is enough
+                offsets.add(LEAVE_OFFSET + travel.total());
             }
             if (markedOn != null && offsets.isEmpty()) offsets.add(0);
             if (offsets.isEmpty()) continue;
@@ -202,7 +213,7 @@ public final class EventReminderManager {
 
             for (Integer minBefore : offsets) {
                 if (minBefore == null) continue;
-                long triggerAt = anchorMillis - (minBefore * 60_000L);
+                long triggerAt = anchorMillis - minutesOf(minBefore) * 60_000L;
                 String key = buildDedupKey(ev, anchorMillis, minBefore);
                 if (firedMap.containsKey(key)) continue;
 
@@ -225,7 +236,9 @@ public final class EventReminderManager {
             for (PendingTrigger pt : dueNow) {
                 boolean stays = important.containsKey(RecentEdits.keyOf(pt.event));
                 int notifId = stableNotificationId(pt.event, stays ? NAG_OFFSET : pt.offsetMinutes);
-                postSingleChildNotification(context, pt.event, notifId, now);
+                postSingleChildNotification(context, pt.event, notifId, now, false,
+                        pt.offsetMinutes < LEAVE_OFFSET ? null : TravelTime.of(context, pt.event,
+                                occurrences.get(String.valueOf(pt.event.eventId))));
                 firedMap.put(pt.dedupKey, now);
                 postedAny = true;
             }
@@ -263,11 +276,15 @@ public final class EventReminderManager {
         schedulePeriodicRefresh(context, am);
     }
 
+    private static long minutesOf(int offset) {
+        return offset >= LEAVE_OFFSET ? offset - LEAVE_OFFSET : offset;
+    }
+
     /** The latest reminder that should already have been seen, or -1 when none was due yet. */
     private static long lastDue(long anchorMillis, List<Integer> offsets, long now) {
         long last = -1L;
         for (Integer minutes : offsets) {
-            long at = anchorMillis - minutes * 60_000L;
+            long at = anchorMillis - minutesOf(minutes) * 60_000L;
             if (at <= now) last = Math.max(last, at);
         }
         return last;
@@ -321,7 +338,7 @@ public final class EventReminderManager {
     /** An important event was swiped away without 「知道了」: put it back, without a sound. */
     static void putBackIfWaiting(Context context, CalendarEvent ev, int notifId, long shownAt) {
         if (ev != null && canPostNotifications(context) && isWaiting(context, ev, shownAt)) {
-            postSingleChildNotification(context, ev, notifId, shownAt, true);
+            postSingleChildNotification(context, ev, notifId, shownAt, true, null);
         }
         syncGroupSummary(context);
     }
@@ -446,17 +463,22 @@ public final class EventReminderManager {
 
     private static void postSingleChildNotification(
             Context context, CalendarEvent ev, int notifId, long whenMillis) {
-        postSingleChildNotification(context, ev, notifId, whenMillis, false);
+        postSingleChildNotification(context, ev, notifId, whenMillis, false, null);
     }
 
     private static void postSingleChildNotification(
-            Context context, CalendarEvent ev, int notifId, long whenMillis, boolean quiet) {
+            Context context, CalendarEvent ev, int notifId, long whenMillis, boolean quiet, TravelTime leave) {
         NotificationManager nm = context.getSystemService(NotificationManager.class);
         if (nm == null) return;
 
         ZoneId zone = ZoneId.systemDefault();
         String title = TextUtils.isEmpty(ev.title) ? context.getString(R.string.untitled) : ev.title;
         String timeLine = formatCompactTimeRange(ev, zone);
+        if (leave != null) {
+            title = "該出門了：" + title;
+            timeLine += "（路程 " + TravelTime.minutes(leave.travel)
+                    + (leave.prep > 0 ? "＋準備 " + TravelTime.minutes(leave.prep) : "") + "）";
+        }
         String detail = resolveDetailLine(ev);
         boolean stays = isWaiting(context, ev, whenMillis);
 

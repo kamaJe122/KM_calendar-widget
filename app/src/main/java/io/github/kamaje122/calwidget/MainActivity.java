@@ -1214,6 +1214,16 @@ public class MainActivity extends Activity {
             CountdownDialog.show(this, palette);
         });
         drawerContent.addView(featureRow);
+        LinearLayout toolRow = new LinearLayout(this);
+        toolRow.setOrientation(LinearLayout.HORIZONTAL);
+        toolRow.setPadding(dp(4), dp(4), dp(4), dp(2));
+        if (Features.on(this, Features.ROUTE)) {
+            addSegmentPill(toolRow, "今日路線", false, () -> {
+                drawerLayout.closeDrawer();
+                RouteDialog.show(this, palette, LocalDate.now(), dialogCallbacks);
+            });
+        }
+        if (toolRow.getChildCount() > 0) drawerContent.addView(toolRow);
 
         addDrawerDivider();
 

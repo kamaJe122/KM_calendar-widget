@@ -75,7 +75,7 @@ final class Conflicts {
         return Instant.ofEpochMilli(millis).atZone(zone).toLocalDate();
     }
 
-    private static String normal(String place) {
+    static String normal(String place) {
         return place.replaceAll("[\\s,，。()（）-]", "").toLowerCase(Locale.ROOT);
     }
 

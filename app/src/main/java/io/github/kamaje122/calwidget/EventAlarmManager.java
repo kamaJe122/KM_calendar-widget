@@ -161,6 +161,8 @@ final class EventAlarmManager {
     static void clear(Context context, CalendarEvent ev) {
         sp(context).edit().remove(KEY_STATE + keyOf(ev)).remove(KEY_LEAD + keyOf(ev)).apply();
         ImportantEvents.set(context, keyOf(ev), false, false);
+        TravelTime.set(context, keyOf(ev), null, "");
+        Attachments.removeAll(context, keyOf(ev));
     }
 
     static void setLead(Context context, String key, int minutes) {

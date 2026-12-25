@@ -118,6 +118,8 @@ public final class CalendarDialogs {
         boolean alarmOn;
         int alarmLead;
         boolean important;
+        TravelTime travel;
+        List<NotionLinks.Field> links = new ArrayList<>();
     }
 
     static final class TargetDestination {
@@ -687,6 +689,9 @@ public final class CalendarDialogs {
         final boolean[] important = {isCopyDraft ? draft.important
                 : isEdit && ImportantEvents.isOn(activity, existingEvent, sysMeta)};
         final boolean baseImportant = important[0];
+        final TravelTime[] travel = {isCopyDraft ? draft.travel
+                : isEdit ? TravelTime.of(activity, existingEvent, sysMeta) : null};
+        final TravelTime baseTravel = travel[0];
         final Repeat[] repeat = {new Repeat()};
         final LocalDate[] repeatStart = {null};
         /** More than 0: the time is cut into one event for every this many minutes. */
@@ -861,6 +866,14 @@ public final class CalendarDialogs {
         joinRow.addView(joinBtn, new LinearLayout.LayoutParams(0, dp(activity, 44), 1f));
         joinBtn.setOnClickListener(v -> EventLinks.open(activity, meeting[0]));
         body.addView(joinRow);
+
+        // ---- What to do about the event: call, write, look back
+        LinearLayout actionRow = new LinearLayout(activity);
+        actionRow.setPadding(dp(activity, 44), dp(activity, 2), 0, dp(activity, 4));
+        HorizontalScrollView actionScroll = new HorizontalScrollView(activity);
+        actionScroll.setHorizontalScrollBarEnabled(false);
+        actionScroll.addView(actionRow);
+        body.addView(actionScroll);
 
         // ---- Time row: 🕒 09:00 → 18:00      9 小時
         LinearLayout timeContent = new LinearLayout(activity);
@@ -1119,6 +1132,81 @@ public final class CalendarDialogs {
         if (joinOn && editingSystem) {
             GoogleCloudCalendarManager.fetchMeetingLinkAsync(activity, sysMeta, url -> showMeeting.run());
         }
+
+        // ---- Photos and files
+        if (isEdit && !readOnly && Features.on(activity, Features.FILES)) {
+            body.addView(makeSheetRow(activity, palette, LineIconView.CLIP, new AttachmentsRow(activity, palette,
+                    Attachments.keyOf(existingEvent, sysMeta),
+                    editingNotion ? existingEvent.notionPageId : "").view));
+        }
+
+        // ---- Notion relation columns: customers, students, projects
+        final java.util.function.Supplier<MessageDialog.Details> messageDetails = () -> {
+            MessageDialog.Details d = new MessageDialog.Details();
+            d.title = titleInput.getText().toString().trim();
+            d.place = locInput.getText().toString().trim();
+            d.date = startDate[0];
+            d.time = allDay[0] ? "" : String.format(java.util.Locale.US, "%02d:%02d",
+                    startTime[0].getHour(), startTime[0].getMinute());
+            return d;
+        };
+        final Runnable[] showActions = {() -> {
+        }};
+        final NotionLinksRow links = new NotionLinksRow(activity, palette, readOnly, new NotionLinksRow.Host() {
+            @Override
+            public void onLinksChanged() {
+                showActions[0].run();
+            }
+
+            @Override
+            public MessageDialog.Details details() {
+                return messageDetails.get();
+            }
+
+            @Override
+            public Callbacks callbacks() {
+                return callbacks;
+            }
+        });
+        if (isCopyDraft) links.prefill(draft.links);
+        LinearLayout linksRow = makeSheetRow(activity, palette, LineIconView.PERSON, links.view);
+        linksRow.setVisibility(View.GONE);
+        final boolean linksOn = Features.on(activity, Features.NOTION_LINKS);
+        if (linksOn) body.addView(linksRow);
+        showActions[0] = () -> {
+            actionRow.removeAllViews();
+            if (!isEdit) return;
+            java.util.Map<String, String> phones = new java.util.LinkedHashMap<>();
+            for (NotionLinks.Page p : links.people()) {
+                for (String n : p.values(NotionLinks.PHONE)) phones.putIfAbsent(Phones.digits(n), p.shownTitle() + " " + n);
+            }
+            for (String n : Phones.find(titleInput.getText() + "\n" + locInput.getText() + "\n" + descInput.getText())) {
+                phones.putIfAbsent(Phones.digits(n), n);
+            }
+            if (Features.on(activity, Features.PHONE)) {
+                for (java.util.Map.Entry<String, String> e : phones.entrySet()) {
+                    TextView chip = addAction(activity, palette, actionRow, "☎ " + e.getValue(),
+                            () -> Phones.dial(activity, e.getKey()));
+                    chip.setContentDescription("撥打 " + e.getValue());
+                }
+            }
+            if (Features.on(activity, Features.MESSAGE)) {
+                addAction(activity, palette, actionRow, "傳訊息", () -> {
+                    MessageDialog.Details d = messageDetails.get();
+                    List<NotionLinks.Page> people = links.people();
+                    if (people.size() == 1) d.person = people.get(0).title;
+                    MessageDialog.show(activity, palette, d, new ArrayList<>(phones.keySet()));
+                });
+            }
+            if (Features.on(activity, Features.HISTORY)) {
+                addAction(activity, palette, actionRow, "歷次紀錄", () ->
+                        HistoryDialog.show(activity, palette, existingEvent, callbacks));
+            }
+            actionScroll.setVisibility(actionRow.getChildCount() == 0 ? View.GONE : View.VISIBLE);
+        };
+        showActions[0].run();
+        if (!isEdit) actionScroll.setVisibility(View.GONE);
+        descInput.addTextChangedListener(new SimpleWatcher(() -> showActions[0].run()));
 
         // ---- 🏷️ Notion status (shown when schema has status/select)
         final boolean[] statusPicked = {false};
@@ -1452,6 +1540,30 @@ public final class CalendarDialogs {
         };
         renderReminders[0].run();
 
+        // ---- 🚪 Time to leave
+        TextView travelTv = new TextView(activity);
+        travelTv.setTextSize(15f);
+        travelTv.setPadding(0, dp(activity, 9), 0, dp(activity, 9));
+        final boolean canTravel = !readOnly && Features.on(activity, Features.TRAVEL);
+        final Runnable showTravel = () -> {
+            boolean set = travel[0] != null && travel[0].total() > 0;
+            travelTv.setText(set ? travel[0].label() : "出門提醒");
+            travelTv.setTextColor(set ? palette.textPrimary : palette.textSecondary);
+            travelTv.setVisibility(canTravel && !allDay[0] ? View.VISIBLE : View.GONE);
+        };
+        travelTv.setOnClickListener(v -> {
+            String place = locInput.getText().toString().trim();
+            boolean exact = address[0] != null && !address[0].map.isEmpty() && place.equals(address[0].text);
+            TravelTime.pick(activity, palette, travel[0], place, exact ? address[0].map : place,
+                    targetNotion[0] && Features.on(activity, Features.TRAVEL_NOTION) ? links.travelProp() : "",
+                    picked -> {
+                        travel[0] = picked;
+                        showTravel.run();
+                    });
+        });
+        reminderSection.addView(travelTv);
+        showTravel.run();
+
         // ---- ⏰ Alarm (kept on this device only; also available for read-only calendars)
         LinearLayout alarmTexts = new LinearLayout(activity);
         alarmTexts.setOrientation(LinearLayout.VERTICAL);
@@ -1606,6 +1718,11 @@ public final class CalendarDialogs {
             boolean notion = targetNotion[0];
             TargetDestination td = (showDestSpinner && !destinations.isEmpty())
                     ? destinations.get(Math.max(0, destSpinner.getSelectedItemPosition())) : null;
+            if (linksOn || canTravel) {
+                links.show(editingNotion ? existingEvent.sourceKey
+                                : notion && td != null && td.notionSrc != null ? td.notionSrc.sourceKey : "",
+                        editingNotion ? existingEvent.notionPageId : "");
+            }
             baseCalColor[0] = td != null ? td.color : initialBaseCalColor;
 
             String accName = "";
@@ -1988,6 +2105,8 @@ public final class CalendarDialogs {
                 copied.alarmOn = alarmOn[0];
                 copied.alarmLead = alarmLead[0];
                 copied.important = important[0];
+                copied.travel = travel[0];
+                copied.links.addAll(links.fields());
 
                 dialog.dismiss();
                 Toast.makeText(activity, "📋 已複製整個事件，確認或修改後按「儲存」即可新增", Toast.LENGTH_SHORT).show();
@@ -2145,6 +2264,8 @@ public final class CalendarDialogs {
                     d.reminders.addAll(reminders);
                     d.alarmLead = alarmOn[0] && i == 0 ? alarmLead[0] : -1;
                     d.important = important[0];
+                    d.travel = i == 0 ? travel[0] : null;
+                    d.moreProps = targetNotion[0] ? moreProps(activity, links, linksOn, travel[0]) : null;
                     d.rrule = rrule;
                     int sp = statusSpinner.getSelectedItemPosition();
                     d.status = targetNotion[0] && statusRow.getVisibility() == View.VISIBLE
@@ -2221,6 +2342,19 @@ public final class CalendarDialogs {
                             }
                             saveEventAlarm(activity, existingEvent, null, alarmOn[0], alarmLead[0]);
                             ImportantEvents.set(activity, RecentEdits.keyOf(existingEvent), important[0], false);
+                            if (travel[0] != baseTravel) {
+                                TravelTime.set(activity, RecentEdits.keyOf(existingEvent), travel[0], locText);
+                                if (travel[0].travel > 0 && !links.travelProp().isEmpty()
+                                        && Features.on(activity, Features.TRAVEL_NOTION)) {
+                                    NotionLinks.saveTravel(activity, existingEvent.sourceKey,
+                                            existingEvent.notionPageId, links.travelProp(), travel[0].travel, why -> {
+                                                if (!activity.isDestroyed()) {
+                                                    showError(activity, "路程沒有存到 Notion",
+                                                            why + "\n\n這支手機的出門提醒已經設定好了。");
+                                                }
+                                            });
+                                }
+                            }
                             RecentEdits.add(activity, "修改", title, startDate[0], RecentEdits.keyOf(existingEvent));
                             if (customColorEnabled[0]) {
                                 AppPrefs.setCustomNotionEventColor(
@@ -2262,6 +2396,10 @@ public final class CalendarDialogs {
                             EventAlarmManager.set(activity, key, alarmOn[0], false);
                             EventAlarmManager.setLead(activity, key, alarmOn[0] ? alarmLead[0] : 0);
                             ImportantEvents.set(activity, key, important[0], false);
+                            TravelTime.set(activity, key, travel[0], locText);
+                            if (movingToNotion) {
+                                Attachments.move(activity, Attachments.keyOf(existingEvent, sysMeta), key);
+                            }
                             RecentEdits.add(activity, movingToNotion ? "修改" : "新增", title, startDate[0], key);
                             if (customColorEnabled[0]) {
                                 AppPrefs.setCustomNotionEventColor(activity, pageId, chosenCustomColor[0]);
@@ -2292,7 +2430,8 @@ public final class CalendarDialogs {
                     } else if (chosenDest != null && chosenDest.notionSrc != null) {
                         NotionManager.createNotionEventAsync(activity, chosenDest.notionSrc.sourceKey,
                                 activeNotionSchema[0], title, ad, startDate[0], endDate[0],
-                                finalBegin, finalEnd, chosenStatus, noteVal, locText, mutCb);
+                                finalBegin, finalEnd, chosenStatus, noteVal, locText,
+                                moreProps(activity, links, linksOn, travel[0]), mutCb);
                     }
                 };
                 if (!movingToNotion) {
@@ -2356,6 +2495,7 @@ public final class CalendarDialogs {
                     EventAlarmManager.set(activity, key, alarmOn[0], false);
                     EventAlarmManager.setLead(activity, key, alarmOn[0] ? alarmLead[0] : 0);
                     ImportantEvents.set(activity, key, important[0], false);
+                    TravelTime.set(activity, key, travel[0], locVal);
                     RecentEdits.add(activity, "新增", title, startDate[0], key);
                     EventReminderManager.scheduleAsync(activity);
                     dialog.dismiss();
@@ -2386,11 +2526,15 @@ public final class CalendarDialogs {
                     EventAlarmManager.set(activity, key, alarmOn[0], isRecurring);
                     EventAlarmManager.setLead(activity, key, alarmOn[0] ? alarmLead[0] : 0);
                     ImportantEvents.set(activity, key, important[0], isRecurring);
+                    if (newRow || travel[0] != baseTravel) TravelTime.set(activity, key, travel[0], locVal);
+                    Attachments.follow(activity, existingEvent, sysMeta, scope, resultId,
+                            startDate[0].plusDays(later).toEpochDay() - existingEvent.startEpochDay);
                     RecentEdits.add(activity, "修改", title, startDate[0], key);
                     if (newRow && scope == CalendarDataRepository.EDIT_SCOPE_ALL) {
                         // Opened from a changed occurrence: "all events" covers that one as well.
                         saveEventAlarm(activity, existingEvent, sysMeta, alarmOn[0], alarmLead[0]);
                         ImportantEvents.set(activity, RecentEdits.keyOf(existingEvent), important[0], true);
+                        TravelTime.set(activity, RecentEdits.keyOf(existingEvent), travel[0], locVal);
                     }
                     if (repeats) {
                         EventWriter.Draft first = drafts.get(0);
@@ -2504,6 +2648,7 @@ public final class CalendarDialogs {
             if (alarmOn[0] != baseAlarmOn[0]) return true;
             if (alarmOn[0] && alarmLead[0] != baseAlarmLead) return true;
             if (important[0] != baseImportant || repeat[0].freq != Repeat.NONE) return true;
+            if (travel[0] != baseTravel || !editingNotion && links.changed()) return true;
             return !new HashSet<>(reminders).equals(baseReminders);
         };
 
@@ -2856,6 +3001,7 @@ public final class CalendarDialogs {
         boolean alarmWasOn = EventAlarmManager.isOn(activity, ev, sysMeta);
         int alarmLead = EventAlarmManager.lead(activity, ev, sysMeta);
         boolean wasImportant = ImportantEvents.isOn(activity, ev, sysMeta);
+        TravelTime travel = TravelTime.of(activity, ev, sysMeta);
         List<Integer> existingRems = CalendarDataRepository.loadEventReminders(activity, ev.eventId);
         long resId = CalendarDataRepository.updateSystemEvent(
                 activity, sysMeta, scope, sysMeta.calendarId,
@@ -2870,6 +3016,7 @@ public final class CalendarDialogs {
             EventAlarmManager.set(activity, key, alarmWasOn, true);
             EventAlarmManager.setLead(activity, key, alarmWasOn ? alarmLead : 0);
             ImportantEvents.set(activity, key, wasImportant, true);
+            TravelTime.set(activity, key, travel, ev.location);
         }
         if (resId >= 0) {
             RecentEdits.add(activity, "修改", ev.title, newStartDate, EventAlarmManager.systemKey(resId));
@@ -3060,6 +3207,35 @@ public final class CalendarDialogs {
         EventAlarmManager.setLead(activity, key, on ? lead : 0);
     }
 
+    /** Links and travel time to write together with a new Notion page; null when there are none. */
+    private static org.json.JSONObject moreProps(Activity activity, NotionLinksRow links, boolean linksOn,
+                                                 TravelTime travel) {
+        org.json.JSONObject picked = linksOn ? links.picked() : null;
+        if (travel == null || travel.travel <= 0 || links.travelProp().isEmpty()
+                || !Features.on(activity, Features.TRAVEL_NOTION)) return picked;
+        try {
+            return (picked == null ? new org.json.JSONObject() : picked).put(links.travelProp(),
+                    new org.json.JSONObject().put("number", travel.travel));
+        } catch (org.json.JSONException e) {
+            return picked;
+        }
+    }
+
+    private static TextView addAction(Activity activity, AppTheme.Palette palette, LinearLayout row,
+                                      String label, Runnable run) {
+        TextView chip = makeChipButton(activity, label, palette.textPrimary, palette.chipBg, 13.5f);
+        chip.setPadding(dp(activity, 13), 0, dp(activity, 13), 0);
+        chip.setMaxWidth(dp(activity, 230));
+        chip.setSingleLine(true);
+        chip.setEllipsize(TextUtils.TruncateAt.END);
+        chip.setOnClickListener(v -> run.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 40));
+        lp.setMarginEnd(dp(activity, 8));
+        row.addView(chip, lp);
+        return chip;
+    }
+
     private static void deleteSystemWithUndo(Activity activity, CalendarEvent ev, boolean recurring, int scope,
             Callbacks callbacks, java.util.function.BooleanSupplier delete) {
         UndoDelete.Target target = new UndoDelete.Target(ev, recurring, scope);
@@ -3067,6 +3243,9 @@ public final class CalendarDialogs {
             boolean ok = delete.getAsBoolean();
             UndoDelete.settled(target);
             if (ok && !recurring) EventAlarmManager.clear(activity, ev);
+            else if (ok && scope == CalendarDataRepository.EDIT_SCOPE_ALL) {
+                Attachments.removeAll(activity, RecentEdits.keyOf(ev));
+            }
             EventReminderManager.scheduleAsync(activity);
             callbacks.onEventsMutated();
             if (!ok && !activity.isFinishing()) showWriteError(activity, "刪除失敗", "行程沒有被刪除。");
@@ -3300,6 +3479,14 @@ public final class CalendarDialogs {
         addShareRow(activity, palette, dialog, list, LineIconView.NOTE, "純文字",
                 "標題、時間、地點與說明，適合貼到聊天室",
                 snap, EventShareHelper.buildPlainText(snap));
+        if (!TextUtils.isEmpty(EventShareHelper.toPlainText(snap.description))) {
+            addShareRow(activity, palette, dialog, list, LineIconView.NOTE, "純文字，不含備註",
+                    "只有標題、時間、地點，內部備註不會給出去",
+                    snap, EventShareHelper.buildPlainText(snap, false, true));
+        }
+        addShareRow(activity, palette, dialog, list, LineIconView.CLOCK, "精簡版",
+                "只有標題和時間，適合給家人看",
+                snap, EventShareHelper.buildPlainText(snap, false, false));
         dialog.show();
     }
 
@@ -3738,7 +3925,7 @@ public final class CalendarDialogs {
         }
     }
 
-    private static final class SimpleWatcher implements TextWatcher {
+    static final class SimpleWatcher implements TextWatcher {
         private final Runnable onChange;
 
         SimpleWatcher(Runnable onChange) {

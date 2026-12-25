@@ -13,6 +13,7 @@ final class Features {
     static final String GROUP_DISPLAY = "畫面顯示";
     static final String GROUP_ACTIONS = "操作與按鈕";
     static final String GROUP_REMIND = "提醒";
+    static final String GROUP_NOTION = "Notion";
 
     static final class Item {
         final String key;
@@ -66,6 +67,27 @@ final class Features {
     static final Item WARN_SAME_PLACE = add("warnSamePlace", GROUP_ACTIONS, "同一天用同一個地點也警告",
             "適合攝影棚、教室、場地；時間沒有重疊也會提醒。", false);
 
+    static final Item NOTION_LINKS = add("notionLinks", GROUP_NOTION, "Notion 關聯欄位",
+            "行程資料庫連到客戶、學生、案子等資料庫的欄位，可以直接在行程裡看和選。看不到的話，"
+                    + "請到 Notion 打開那個資料庫 → ⋯ → 連線，加入你給這個 App 用的整合。", true);
+    static final Item TRAVEL_NOTION = add("travelNotion", GROUP_NOTION, "用 Notion 的「路程」欄位提醒出門",
+            "名稱有「路程」或「車程」的數字欄位，當成分鐘。在 App 改了也會寫回去。", true);
+    static final Item FILES_TO_NOTION = add("filesToNotion", GROUP_NOTION, "照片檔案也放進 Notion 頁面",
+            "加到 Notion 行程的附件會出現在頁面最下面。關閉後只存在手機裡。", true);
+
+    static final Item PHONE = add("phoneButton", GROUP_ACTIONS, "電話按鈕",
+            "標題、地點、說明或 Notion 客戶裡有電話時，點一下就撥號。", true);
+    static final Item MESSAGE = add("messageButton", GROUP_ACTIONS, "「傳訊息」按鈕",
+            "用範本寫好「明天見」「快到了」，再用簡訊或 LINE 傳。", true);
+    static final Item HISTORY = add("historyButton", GROUP_ACTIONS, "「歷次紀錄」按鈕",
+            "列出同一個地點、同一位客人或同樣標題的過去行程。", true);
+    static final Item FILES = add("files", GROUP_ACTIONS, "照片和檔案",
+            "行程裡可以拍照、加照片、PDF 和錄音檔。", true);
+    static final Item ROUTE = add("route", GROUP_ACTIONS, "側邊欄的「今日路線」",
+            "把當天的地址排成一條路線，一站一站導航。", true);
+
+    static final Item TRAVEL = add("travel", GROUP_REMIND, "出門提醒",
+            "行程裡填路程和準備時間，時間到通知「該出門了」。", true);
     static final Item FIRST_EVENT = add("firstEvent", GROUP_REMIND, "每天第一個行程前固定提醒",
             "不用一筆一筆設定。提前多久可以在上面選。", false);
     static final Item IMPORTANT = add("important", GROUP_REMIND, "「重要行程」選項",
