@@ -20,6 +20,8 @@ public final class EventAlarmReceiver extends BroadcastReceiver {
         if (intent == null || intent.getAction() == null) return;
         final Context app = context.getApplicationContext();
         if (EventAlarmManager.ACTION_FIRE_SNOOZED.equals(intent.getAction())) {
+            int timer = intent.getIntExtra(CountdownTimers.EXTRA_TIMER_ID, -1);
+            if (timer >= 0) CountdownTimers.finished(app, timer);
             EventAlarmService.ring(app, EventAlarmManager.Ring.from(intent));
             return;
         }

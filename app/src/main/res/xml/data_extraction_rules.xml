@@ -3,8 +3,16 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="km_event_alarms.xml" />
+        <exclude domain="sharedpref" path="km_important.xml" />
+        <exclude domain="sharedpref" path="km_recent_edits.xml" />
+        <exclude domain="sharedpref" path="km_timers.xml" />
+        <exclude domain="sharedpref" path="km_meeting_links.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="km_event_alarms.xml" />
+        <exclude domain="sharedpref" path="km_important.xml" />
+        <exclude domain="sharedpref" path="km_recent_edits.xml" />
+        <exclude domain="sharedpref" path="km_timers.xml" />
+        <exclude domain="sharedpref" path="km_meeting_links.xml" />
     </device-transfer>
 </data-extraction-rules>

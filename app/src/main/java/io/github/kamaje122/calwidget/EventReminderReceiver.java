@@ -22,6 +22,11 @@ public final class EventReminderReceiver extends BroadcastReceiver {
     public static final String ACTION_NOTIFICATION_DISMISSED =
             "io.github.kamaje122.calwidget.ACTION_NOTIFICATION_DISMISSED";
 
+    static final String ACTION_ACKNOWLEDGE =
+            "io.github.kamaje122.calwidget.ACTION_ACKNOWLEDGE";
+
+    static final String EXTRA_SHOWN_AT = "km_shown_at";
+
     public static final String EXTRA_NOTIF_ID = "km_notif_id";
 
     @Override
@@ -32,8 +37,17 @@ public final class EventReminderReceiver extends BroadcastReceiver {
 
         switch (action) {
             case ACTION_NOTIFICATION_DISMISSED:
-                EventReminderManager.syncGroupSummary(appCtx);
+                EventReminderManager.putBackIfWaiting(appCtx, CalendarEvent.fromIntent(intent),
+                        intent.getIntExtra(EXTRA_NOTIF_ID, 0), intent.getLongExtra(EXTRA_SHOWN_AT, 0L));
                 return;
+
+            case ACTION_ACKNOWLEDGE: {
+                CalendarEvent ev = CalendarEvent.fromIntent(intent);
+                if (ev != null) {
+                    EventReminderManager.acknowledge(appCtx, ev, intent.getIntExtra(EXTRA_NOTIF_ID, 0));
+                }
+                return;
+            }
 
             case ACTION_SNOOZE_REMINDER: {
                 int notifId = intent.getIntExtra(EXTRA_NOTIF_ID, 0);
@@ -65,6 +79,7 @@ public final class EventReminderReceiver extends BroadcastReceiver {
             case Intent.ACTION_BOOT_COMPLETED:
             case Intent.ACTION_MY_PACKAGE_REPLACED:
                 CalendarWidgetProvider.updateAll(appCtx);
+                CountdownTimers.rearm(appCtx);
                 runAsyncCheck(appCtx);
                 return;
 

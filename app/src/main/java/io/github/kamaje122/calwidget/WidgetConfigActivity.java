@@ -1214,6 +1214,13 @@ public class WidgetConfigActivity extends Activity {
                     Features.setSlotMinutes(this, val);
                     rebuildActiveTabBody();
                 }));
+        intro.addView(makeCompactChipSection("每天第一個行程，提前多久提醒（要先打開下面的開關）",
+                new String[]{"30 分", "1 小時", "1.5 小時", "2 小時"}, new int[]{30, 60, 90, 120},
+                Features.firstEventMinutes(this), val -> {
+                    Features.setFirstEventMinutes(this, val);
+                    EventReminderManager.scheduleAsync(this);
+                    rebuildActiveTabBody();
+                }));
         LinearLayout allRow = makeEqualRow();
         allRow.setPadding(0, dp(8), 0, 0);
         addEqualButton(allRow, "全部恢復成預設", false, () -> {

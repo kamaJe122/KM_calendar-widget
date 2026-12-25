@@ -52,6 +52,8 @@ public final class EventReminderManager {
     private static final int REQ_NEXT_ALARM = 920_001;
     private static final int REQ_PERIODIC_REFRESH = 920_002;
     private static final int MAX_REMINDER_DAYS = 60;
+    /** Stands in for the minutes of the morning reminder of an event nobody confirmed. */
+    private static final int NAG_OFFSET = -1;
     private static final long PERIODIC_REFRESH_MS = 3L * 3_600_000L; // 3h rolling sync & reschedule
 
     private static final ExecutorService SCHED_EXECUTOR = Executors.newSingleThreadExecutor();
@@ -133,8 +135,11 @@ public final class EventReminderManager {
 
         ZoneId zone = ZoneId.systemDefault();
         LocalDate today = LocalDate.now(zone);
+        Map<String, Long> important = Features.on(context, Features.IMPORTANT)
+                ? ImportantEvents.all(context) : new HashMap<>();
         List<CalendarEvent> events = CalendarDataRepository.loadEventsInRange(
-                context, today.minusDays(1), today.plusDays(lookAheadDays(context)), silentCalendars(context));
+                context, today.minusDays(important.isEmpty() ? 1 : ImportantEvents.NAG_DAYS),
+                today.plusDays(lookAheadDays(context)), silentCalendars(context));
 
         // Batch-load Google/System reminders if mode includes Google/System calendars
         Map<Long, List<Integer>> sysReminders = new HashMap<>();
@@ -147,6 +152,9 @@ public final class EventReminderManager {
             }
             sysReminders = CalendarDataRepository.loadRemindersForEvents(context, sysIds);
         }
+
+        Set<CalendarEvent> firstOfDay = Features.on(context, Features.FIRST_EVENT)
+                ? firstOfEachDay(context, events, mode, zone) : new HashSet<>();
 
         List<PendingTrigger> dueNow = new ArrayList<>();
         long nextWakeupMillis = Long.MAX_VALUE;
@@ -162,12 +170,34 @@ public final class EventReminderManager {
             } else {
                 offsets = sysReminders.get(ev.eventId);
             }
-            if (offsets == null || offsets.isEmpty()) continue;
+            Long markedOn = important.get(RecentEdits.keyOf(ev));
+            offsets = offsets == null ? new ArrayList<>() : new ArrayList<>(offsets);
+            if (firstOfDay.contains(ev) && !offsets.contains(Features.firstEventMinutes(context))) {
+                offsets.add(Features.firstEventMinutes(context));
+            }
+            if (markedOn != null && offsets.isEmpty()) offsets.add(0);
+            if (offsets.isEmpty()) continue;
 
             long anchorMillis = computeEventAnchorMillis(ev, zone);
             if (anchorMillis <= 0L) continue;
             // Don't fire reminders for events that have already completely ended
             long effectiveEnd = ev.endMillis > anchorMillis ? ev.endMillis : (anchorMillis + 3_600_000L);
+            if (markedOn != null && ev.startEpochDay >= markedOn
+                    && ImportantEvents.acknowledgedAt(context, ev) < lastDue(anchorMillis, offsets, now)) {
+                // Not confirmed: back every morning after the day it began.
+                for (int k = 1; k <= ImportantEvents.NAG_DAYS; k++) {
+                    LocalDate day = LocalDate.ofEpochDay(ev.startEpochDay + k);
+                    long at = day.atTime(ImportantEvents.NAG_HOUR, 0).atZone(zone).toInstant().toEpochMilli();
+                    if (at > now + 2_000L) {
+                        nextWakeupMillis = Math.min(nextWakeupMillis, at);
+                        break;
+                    }
+                    String key = buildDedupKey(ev, anchorMillis, -k * 1440);
+                    if (day.equals(today) && !firedMap.containsKey(key)) {
+                        dueNow.add(new PendingTrigger(ev, at, NAG_OFFSET, key));
+                    }
+                }
+            }
             if (effectiveEnd < now) continue;
 
             for (Integer minBefore : offsets) {
@@ -193,7 +223,8 @@ public final class EventReminderManager {
         boolean postedAny = false;
         if (!dueNow.isEmpty() && canPostNotifications(context)) {
             for (PendingTrigger pt : dueNow) {
-                int notifId = stableNotificationId(pt.event, pt.offsetMinutes);
+                boolean stays = important.containsKey(RecentEdits.keyOf(pt.event));
+                int notifId = stableNotificationId(pt.event, stays ? NAG_OFFSET : pt.offsetMinutes);
                 postSingleChildNotification(context, pt.event, notifId, now);
                 firedMap.put(pt.dedupKey, now);
                 postedAny = true;
@@ -232,6 +263,29 @@ public final class EventReminderManager {
         schedulePeriodicRefresh(context, am);
     }
 
+    /** The latest reminder that should already have been seen, or -1 when none was due yet. */
+    private static long lastDue(long anchorMillis, List<Integer> offsets, long now) {
+        long last = -1L;
+        for (Integer minutes : offsets) {
+            long at = anchorMillis - minutes * 60_000L;
+            if (at <= now) last = Math.max(last, at);
+        }
+        return last;
+    }
+
+    /** The earliest timed event of every day. */
+    private static Set<CalendarEvent> firstOfEachDay(
+            Context context, List<CalendarEvent> events, int mode, ZoneId zone) {
+        Set<String> hidden = AppPrefs.getAppHiddenCalendars(context);
+        Map<Long, CalendarEvent> first = new HashMap<>();
+        for (CalendarEvent ev : events) {
+            if (ev.allDay || !ev.isNotion() && mode == AppPrefs.NOTIF_MODE_NOTION_ONLY
+                    || hidden.contains(ev.sourceKey)) continue;
+            first.merge(ev.startEpochDay, ev, (a, b) -> b.beginMillis < a.beginMillis ? b : a);
+        }
+        return new HashSet<>(first.values());
+    }
+
     /** Calendars whose events give no reminders. */
     private static Set<String> silentCalendars(Context context) {
         return Features.on(context, Features.REMIND_UNCHECKED)
@@ -241,7 +295,7 @@ public final class EventReminderManager {
     /** Far enough to see every event whose earliest reminder can fall within the next week. */
     private static int lookAheadDays(Context context) {
         int minutes = Math.max(AppPrefs.longestNotionReminder(context),
-                CalendarDataRepository.longestReminder(context));
+                Math.max(Features.firstEventMinutes(context), CalendarDataRepository.longestReminder(context)));
         return 7 + Math.min(MAX_REMINDER_DAYS, (minutes + 1439) / 1440);
     }
 
@@ -262,6 +316,28 @@ public final class EventReminderManager {
         ensureChannel(context);
         postSingleChildNotification(context, ev, notifId, System.currentTimeMillis());
         syncGroupSummary(context);
+    }
+
+    /** An important event was swiped away without 「知道了」: put it back, without a sound. */
+    static void putBackIfWaiting(Context context, CalendarEvent ev, int notifId, long shownAt) {
+        if (ev != null && canPostNotifications(context) && isWaiting(context, ev, shownAt)) {
+            postSingleChildNotification(context, ev, notifId, shownAt, true);
+        }
+        syncGroupSummary(context);
+    }
+
+    private static boolean isWaiting(Context context, CalendarEvent ev, long shownAt) {
+        return Features.on(context, Features.IMPORTANT)
+                && ImportantEvents.all(context).containsKey(RecentEdits.keyOf(ev))
+                && ImportantEvents.acknowledgedAt(context, ev) < shownAt;
+    }
+
+    static void acknowledge(Context context, CalendarEvent ev, int notifId) {
+        ImportantEvents.acknowledge(context, ev);
+        NotificationManager nm = context.getSystemService(NotificationManager.class);
+        if (nm != null) nm.cancel(notifId != 0 ? notifId : stableNotificationId(ev, NAG_OFFSET));
+        syncGroupSummary(context);
+        scheduleAsync(context);
     }
 
     /**
@@ -370,6 +446,11 @@ public final class EventReminderManager {
 
     private static void postSingleChildNotification(
             Context context, CalendarEvent ev, int notifId, long whenMillis) {
+        postSingleChildNotification(context, ev, notifId, whenMillis, false);
+    }
+
+    private static void postSingleChildNotification(
+            Context context, CalendarEvent ev, int notifId, long whenMillis, boolean quiet) {
         NotificationManager nm = context.getSystemService(NotificationManager.class);
         if (nm == null) return;
 
@@ -377,6 +458,7 @@ public final class EventReminderManager {
         String title = TextUtils.isEmpty(ev.title) ? context.getString(R.string.untitled) : ev.title;
         String timeLine = formatCompactTimeRange(ev, zone);
         String detail = resolveDetailLine(ev);
+        boolean stays = isWaiting(context, ev, whenMillis);
 
         // Single-line collapsed preview: "18:30–19:00 hoda創意包膜服務中心-台..."
         String collapsedText = detail.isEmpty() ? timeLine : (timeLine + " " + detail);
@@ -391,7 +473,7 @@ public final class EventReminderManager {
                         | Intent.FLAG_ACTIVITY_CLEAR_TOP
                         | Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra(MainActivity.EXTRA_TARGET_EPOCH_DAY, ev.startEpochDay)
-                .putExtra(MainActivity.EXTRA_DISMISS_NOTIF_ID, notifId);
+                .putExtra(MainActivity.EXTRA_DISMISS_NOTIF_ID, stays ? 0 : notifId);
         ev.writeToIntent(openIntent);
         PendingIntent contentPi = PendingIntent.getActivity(
                 context,
@@ -403,6 +485,10 @@ public final class EventReminderManager {
         Intent delIntent = new Intent(context, EventReminderReceiver.class)
                 .setAction(EventReminderReceiver.ACTION_NOTIFICATION_DISMISSED)
                 .putExtra(EventReminderReceiver.EXTRA_NOTIF_ID, notifId);
+        if (stays) {
+            ev.writeToIntent(delIntent);
+            delIntent.putExtra(EventReminderReceiver.EXTRA_SHOWN_AT, whenMillis);
+        }
         PendingIntent deletePi = PendingIntent.getBroadcast(
                 context,
                 notifId + 100_000,
@@ -434,12 +520,24 @@ public final class EventReminderManager {
                 .setShowWhen(true)
                 .setCategory(Notification.CATEGORY_EVENT)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
-                .setAutoCancel(true)
+                .setAutoCancel(!stays)
+                .setOngoing(stays)
                 .setContentIntent(contentPi)
                 .setDeleteIntent(deletePi)
                 .setGroup(GROUP_KEY)
-                .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
-                .addAction(snoozeAction);
+                .setGroupAlertBehavior(quiet
+                        ? Notification.GROUP_ALERT_SUMMARY : Notification.GROUP_ALERT_CHILDREN);
+        if (stays) {
+            Intent ackIntent = new Intent(context, EventReminderReceiver.class)
+                    .setAction(EventReminderReceiver.ACTION_ACKNOWLEDGE)
+                    .putExtra(EventReminderReceiver.EXTRA_NOTIF_ID, notifId);
+            ev.writeToIntent(ackIntent);
+            builder.setSubText("重要")
+                    .addAction(new Notification.Action.Builder((Icon) null, "知道了",
+                            PendingIntent.getBroadcast(context, notifId + 500_000, ackIntent,
+                                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)).build());
+        }
+        builder.addAction(snoozeAction);
 
         String meeting = Features.on(context, Features.JOIN_MEETING) ? MeetingLinks.of(context, ev) : "";
         if (!meeting.isEmpty()) {

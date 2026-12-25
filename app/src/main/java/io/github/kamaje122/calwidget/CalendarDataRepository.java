@@ -170,18 +170,8 @@ public final class CalendarDataRepository {
 
         /** Human readable recurrence summary such as 「每週」. */
         public String recurrenceLabel() {
-            String r = rrule == null ? "" : rrule.toUpperCase(Locale.ROOT);
-            String base;
-            if (r.contains("FREQ=DAILY")) base = "每天";
-            else if (r.contains("FREQ=WEEKLY")) base = "每週";
-            else if (r.contains("FREQ=MONTHLY")) base = "每月";
-            else if (r.contains("FREQ=YEARLY")) base = "每年";
-            else base = "重複";
-            java.util.regex.Matcher m = java.util.regex.Pattern.compile("INTERVAL=(\\d+)").matcher(r);
-            if (m.find() && !"1".equals(m.group(1))) {
-                base = "每 " + m.group(1) + " " + base.substring(1);
-            }
-            return base;
+            ZoneId zone = allDay ? java.time.ZoneOffset.UTC : ZoneId.systemDefault();
+            return Repeat.describe(rrule, Instant.ofEpochMilli(dtStart).atZone(zone).toLocalDate(), zone);
         }
     }
 
@@ -796,20 +786,22 @@ public final class CalendarDataRepository {
         boolean repeatsCut;
     }
 
+    /** @param q in lower case; empty matches everything */
+    static boolean matches(CalendarEvent ev, String q) {
+        return ev.title.toLowerCase(Locale.ROOT).contains(q)
+                || ev.location.toLowerCase(Locale.ROOT).contains(q)
+                || ev.description.toLowerCase(Locale.ROOT).contains(q)
+                || ev.calendarName.toLowerCase(Locale.ROOT).contains(q)
+                || ev.statusLabel.toLowerCase(Locale.ROOT).contains(q);
+    }
+
     /** Matching events, nearest first in both directions. */
     static SearchResult search(List<CalendarEvent> pool, String rawQuery, long nowMillis) {
         SearchResult out = new SearchResult();
         String q = rawQuery == null ? "" : rawQuery.trim().toLowerCase(Locale.ROOT);
-        if (q.isEmpty()) return out;
         long today = Instant.ofEpochMilli(nowMillis).atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay();
         for (CalendarEvent ev : pool) {
-            if (!ev.title.toLowerCase(Locale.ROOT).contains(q)
-                    && !ev.location.toLowerCase(Locale.ROOT).contains(q)
-                    && !ev.description.toLowerCase(Locale.ROOT).contains(q)
-                    && !ev.calendarName.toLowerCase(Locale.ROOT).contains(q)
-                    && !ev.statusLabel.toLowerCase(Locale.ROOT).contains(q)) {
-                continue;
-            }
+            if (!matches(ev, q)) continue;
             boolean over = ev.allDay ? ev.endEpochDay < today : Math.max(ev.beginMillis, ev.endMillis) < nowMillis;
             (over ? out.past : out.upcoming).add(ev);
         }
@@ -853,6 +845,32 @@ public final class CalendarDataRepository {
             long beginMillis,
             long endMillis,
             EventColorSelection colorSelection) {
+        long id = insertRow(context, calendarId, title, location, description, allDay, startDate, endDate,
+                beginMillis, endMillis, colorSelection, "");
+        if (id >= 0) finishInsert(context, calendarId);
+        return id;
+    }
+
+    static void finishInsert(Context context, long calendarId) {
+        CalendarSyncEngine.pushCalendarImmediate(context, calendarId);
+        CalendarWidgetProvider.updateAll(context);
+    }
+
+    /** Only writes to the phone's calendar storage; call {@link #finishInsert} once afterwards. */
+    static long insertRow(
+            Context context,
+            long calendarId,
+            String title,
+            String location,
+            String description,
+            boolean allDay,
+            LocalDate startDate,
+            LocalDate endDate,
+            long beginMillis,
+            long endMillis,
+            EventColorSelection colorSelection,
+            String rrule) {
+        sLastWriteError = "";
         if (!hasWritePermission(context)) return -1L;
         try {
             ContentValues cv = new ContentValues();
@@ -862,18 +880,39 @@ public final class CalendarDataRepository {
             cv.put(CalendarContract.Events.DESCRIPTION, description == null ? "" : description);
             populateEventTimeValues(cv, allDay, startDate, endDate, beginMillis, endMillis);
             applyEventColorValues(cv, colorSelection, true);
-
-            ContentResolver cr = context.getContentResolver();
-            Uri uri = cr.insert(CalendarContract.Events.CONTENT_URI, cv);
-            long id = parseId(uri);
-            if (id >= 0) {
-                CalendarSyncEngine.pushCalendarImmediate(context, calendarId);
-                CalendarWidgetProvider.updateAll(context);
-                return id;
+            if (!TextUtils.isEmpty(rrule)) {
+                // A series has a duration instead of an end.
+                cv.put(CalendarContract.Events.RRULE, rrule);
+                cv.put(CalendarContract.Events.DURATION,
+                        computeDurationString(allDay, startDate, endDate, beginMillis, endMillis));
+                cv.remove(CalendarContract.Events.DTEND);
             }
-        } catch (RuntimeException ignored) {
+            return parseId(context.getContentResolver().insert(CalendarContract.Events.CONTENT_URI, cv));
+        } catch (RuntimeException e) {
+            sLastWriteError = String.valueOf(e.getMessage());
+            return -1L;
         }
-        return -1L;
+    }
+
+    /** Turns a single event into a series that begins with it. */
+    static boolean makeRecurring(Context context, long eventId, long calendarId, String rrule, boolean allDay,
+                                 LocalDate startDate, LocalDate endDate, long beginMillis, long endMillis) {
+        sLastWriteError = "";
+        try {
+            ContentValues cv = new ContentValues();
+            populateEventTimeValues(cv, allDay, startDate, endDate, beginMillis, endMillis);
+            cv.put(CalendarContract.Events.RRULE, rrule);
+            cv.put(CalendarContract.Events.DURATION,
+                    computeDurationString(allDay, startDate, endDate, beginMillis, endMillis));
+            cv.putNull(CalendarContract.Events.DTEND);
+            int n = context.getContentResolver().update(
+                    ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, eventId), cv, null, null);
+            if (n > 0) finishInsert(context, calendarId);
+            return n > 0;
+        } catch (RuntimeException e) {
+            sLastWriteError = String.valueOf(e.getMessage());
+            return false;
+        }
     }
 
     public static long updateSystemEvent(

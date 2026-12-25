@@ -32,6 +32,7 @@ final class Features {
 
     private static final String PREFS = "km_features";
     private static final String KEY_SLOT_MINUTES = "slotMinutes";
+    private static final String KEY_FIRST_EVENT_MINUTES = "firstEventMinutes";
     private static final List<Item> ALL = new ArrayList<>();
 
     static final Item NIGHT_ON_GRID = add("nightOnGrid", GROUP_DISPLAY, "跨午夜的行程畫在時間格",
@@ -54,6 +55,21 @@ final class Features {
     static final Item DELAY_REST = add("delayRest", GROUP_ACTIONS, "「後面全部延後」按鈕",
             "編輯行程時，把這筆和當天後面的行程一起往後移。", true);
 
+    static final Item REPEAT = add("repeat", GROUP_ACTIONS, "「重複」按鈕",
+            "新增行程時可以設定每天、每週、每月或每年重複，也能順延假日。", true);
+    static final Item TEMPLATE_CHIPS = add("templateChips", GROUP_ACTIONS, "新增行程時顯示範本",
+            "白班、小夜、大夜、OFF 等按一下就填好。側邊欄 → 排班·範本 可以修改。", true);
+    static final Item RECENT = add("recentEdits", GROUP_ACTIONS, "搜尋視窗先列最近改過的 10 筆",
+            "還沒輸入關鍵字時，顯示你最近新增或修改的行程。", true);
+    static final Item WARN_OVERLAP = add("warnOverlap", GROUP_ACTIONS, "撞期先警告",
+            "儲存時，如果同一時間已經有行程，會先問你。", true);
+    static final Item WARN_SAME_PLACE = add("warnSamePlace", GROUP_ACTIONS, "同一天用同一個地點也警告",
+            "適合攝影棚、教室、場地；時間沒有重疊也會提醒。", false);
+
+    static final Item FIRST_EVENT = add("firstEvent", GROUP_REMIND, "每天第一個行程前固定提醒",
+            "不用一筆一筆設定。提前多久可以在上面選。", false);
+    static final Item IMPORTANT = add("important", GROUP_REMIND, "「重要行程」選項",
+            "通知要按「知道了」才會消失，沒按的話每天早上 9 點再提醒。", true);
     static final Item REMIND_UNCHECKED = add("remindUnchecked", GROUP_REMIND, "取消勾選的日曆照樣提醒",
             "側邊欄取消勾選只是不顯示。關閉後，那些日曆的提醒也會停。", true);
 
@@ -93,5 +109,13 @@ final class Features {
 
     static void setSlotMinutes(Context context, int minutes) {
         sp(context).edit().putInt(KEY_SLOT_MINUTES, minutes).apply();
+    }
+
+    static int firstEventMinutes(Context context) {
+        return sp(context).getInt(KEY_FIRST_EVENT_MINUTES, 60);
+    }
+
+    static void setFirstEventMinutes(Context context, int minutes) {
+        sp(context).edit().putInt(KEY_FIRST_EVENT_MINUTES, minutes).apply();
     }
 }

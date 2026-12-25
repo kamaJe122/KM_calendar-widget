@@ -44,6 +44,9 @@ final class EventAlarmManager {
     static final int REQ_PERMISSION = 931;
 
     private static final String KEY_STATE = "on_";
+    /** Minutes before the start at which the alarm rings; missing = at the start. */
+    private static final String KEY_LEAD = "lead_";
+    static final int MAX_LEAD_MINUTES = 24 * 60;
     private static final String KEY_ARMED_AT = "armedAt";
     private static final String KEY_HANDLED_AT = "handledAt";
 
@@ -61,9 +64,11 @@ final class EventAlarmManager {
         final ArrayList<String> titles = new ArrayList<>();
         final ArrayList<String> details = new ArrayList<>();
 
-        void add(Context context, CalendarEvent ev) {
-            titles.add(TextUtils.isEmpty(ev.title) ? context.getString(R.string.untitled) : ev.title.trim());
-            details.add(ev.formatAgendaSubtitle(java.time.ZoneId.systemDefault()));
+        void add(Context context, Due due) {
+            titles.add(TextUtils.isEmpty(due.ev.title)
+                    ? context.getString(R.string.untitled) : due.ev.title.trim());
+            String when = due.ev.formatAgendaSubtitle(java.time.ZoneId.systemDefault());
+            details.add(due.lead == 0 ? when : leadLabel(due.lead).substring(2) + "後開始 · " + when);
         }
 
         Intent writeTo(Intent intent) {
@@ -81,6 +86,19 @@ final class EventAlarmManager {
                 r.details.add(d != null && i < d.size() && d.get(i) != null ? d.get(i) : "");
             }
             return r;
+        }
+    }
+
+    /** One occurrence that rings, and how long before its start. */
+    private static final class Due {
+        final CalendarEvent ev;
+        final int lead;
+        final long at;
+
+        Due(CalendarEvent ev, int lead) {
+            this.ev = ev;
+            this.lead = lead;
+            this.at = ev.beginMillis - lead * MINUTE_MS;
         }
     }
 
@@ -141,7 +159,35 @@ final class EventAlarmManager {
     }
 
     static void clear(Context context, CalendarEvent ev) {
-        sp(context).edit().remove(KEY_STATE + keyOf(ev)).apply();
+        sp(context).edit().remove(KEY_STATE + keyOf(ev)).remove(KEY_LEAD + keyOf(ev)).apply();
+        ImportantEvents.set(context, keyOf(ev), false, false);
+    }
+
+    static void setLead(Context context, String key, int minutes) {
+        SharedPreferences.Editor e = sp(context).edit();
+        if (minutes > 0) {
+            e.putInt(KEY_LEAD + key, Math.min(MAX_LEAD_MINUTES, minutes));
+        } else {
+            e.remove(KEY_LEAD + key);
+        }
+        e.apply();
+    }
+
+    static int lead(Context context, CalendarEvent ev, CalendarDataRepository.SystemEventMeta meta) {
+        SharedPreferences sp = sp(context);
+        String key = keyOf(ev);
+        if (!sp.contains(KEY_STATE + key) && meta != null && meta.originalId > 0L) {
+            key = systemKey(meta.originalId);
+        }
+        return sp.getInt(KEY_LEAD + key, 0);
+    }
+
+    /** 「前 2 小時」, or 「開始時」 for 0. */
+    static String leadLabel(int minutes) {
+        if (minutes <= 0) return "開始時";
+        int h = minutes / 60;
+        int m = minutes % 60;
+        return "前" + (h > 0 ? " " + h + " 小時" : "") + (m > 0 ? " " + m + " 分" : "");
     }
 
     static boolean hasAny(Context context) {
@@ -152,13 +198,14 @@ final class EventAlarmManager {
     }
 
     /** Timed events in the window whose alarm is on, including inherited series occurrences. */
-    private static List<CalendarEvent> loadAlarmEvents(Context context, LocalDate from, LocalDate to) {
+    private static List<Due> loadAlarmEvents(Context context, LocalDate from, LocalDate to) {
         // Calendars only switched off in the view still ring; those hidden from the list do not.
         return keepAlarmEvents(context,
                 CalendarDataRepository.loadEventsInRange(context, from, to, new HashSet<>()));
     }
 
-    private static List<CalendarEvent> keepAlarmEvents(Context context, List<CalendarEvent> events) {
+    private static List<Due> keepAlarmEvents(Context context, List<CalendarEvent> events) {
+        SharedPreferences sp = sp(context);
         Set<String> on = new HashSet<>();
         Set<String> explicit = new HashSet<>();
         List<String> seriesIds = new ArrayList<>();
@@ -170,26 +217,34 @@ final class EventAlarmManager {
             on.add(key);
             if (key.startsWith("G:")) seriesIds.add(key.substring(2));
         }
-        List<CalendarEvent> out = new ArrayList<>();
+        List<Due> out = new ArrayList<>();
         if (on.isEmpty()) return out;
-        for (String id : loadExceptionIds(context, seriesIds)) {
-            String key = "G:" + id;
-            if (!explicit.contains(key)) on.add(key);
+        Map<String, String> follows = new java.util.HashMap<>();
+        for (Map.Entry<String, String> e : loadExceptionIds(context, seriesIds).entrySet()) {
+            String key = "G:" + e.getKey();
+            if (explicit.contains(key)) continue;
+            on.add(key);
+            follows.put(key, "G:" + e.getValue());
         }
         for (CalendarEvent ev : events) {
-            if (!ev.allDay && on.contains(keyOf(ev))) out.add(ev);
+            String key = keyOf(ev);
+            if (!ev.allDay && on.contains(key)) {
+                out.add(new Due(ev, sp.getInt(KEY_LEAD + follows.getOrDefault(key, key), 0)));
+            }
         }
         return out;
     }
 
-    private static List<String> loadExceptionIds(Context context, List<String> seriesIds) {
-        List<String> out = new ArrayList<>();
+    /** Changed occurrences of the given series: their event id, and the id of the series. */
+    static Map<String, String> loadExceptionIds(Context context, List<String> seriesIds) {
+        Map<String, String> out = new java.util.HashMap<>();
         if (seriesIds.isEmpty() || !CalendarDataRepository.hasReadPermission(context)) return out;
         // The ids come from our own prefs and are all digits.
         String where = CalendarContract.Events.ORIGINAL_ID + " IN (" + TextUtils.join(",", seriesIds) + ")";
         try (Cursor c = context.getContentResolver().query(CalendarContract.Events.CONTENT_URI,
-                new String[]{CalendarContract.Events._ID}, where, null, null)) {
-            while (c != null && c.moveToNext()) out.add(c.getString(0));
+                new String[]{CalendarContract.Events._ID, CalendarContract.Events.ORIGINAL_ID},
+                where, null, null)) {
+            while (c != null && c.moveToNext()) out.put(c.getString(0), c.getString(1));
         } catch (RuntimeException ignored) {
         }
         return out;
@@ -211,22 +266,21 @@ final class EventAlarmManager {
         long now = System.currentTimeMillis();
         long handledAt = sp.getLong(KEY_HANDLED_AT, 0L);
         LocalDate today = LocalDate.now();
-        List<CalendarEvent> events =
+        List<Due> events =
                 loadAlarmEvents(context, today.minusDays(1), today.plusDays(LOOKAHEAD_DAYS));
         long next = Long.MAX_VALUE;
-        for (CalendarEvent ev : events) {
-            if (sameMinute(ev.beginMillis, handledAt)) continue;
-            boolean stillDue = ev.beginMillis == armedAt
-                    && ev.beginMillis > now - LATE_GRACE_MS;
-            if (ev.beginMillis > now || stillDue) next = Math.min(next, ev.beginMillis);
+        for (Due due : events) {
+            if (sameMinute(due.at, handledAt)) continue;
+            boolean stillDue = due.at == armedAt && due.at > now - LATE_GRACE_MS;
+            if (due.at > now || stillDue) next = Math.min(next, due.at);
         }
         if (next == Long.MAX_VALUE) {
             disarm(context, am);
             return;
         }
         Ring ring = new Ring();
-        for (CalendarEvent ev : events) {
-            if (sameMinute(ev.beginMillis, next)) ring.add(context, ev);
+        for (Due due : events) {
+            if (sameMinute(due.at, next)) ring.add(context, due);
         }
         Intent fire = ring.writeTo(new Intent(context, EventAlarmReceiver.class)
                 .setAction(ACTION_FIRE)
@@ -272,10 +326,10 @@ final class EventAlarmManager {
         LocalDate day = java.time.Instant.ofEpochMilli(triggerAt)
                 .atZone(java.time.ZoneId.systemDefault()).toLocalDate();
         List<CalendarEvent> events =
-                CalendarDataRepository.loadEventsInRange(context, day, day, new HashSet<>());
+                CalendarDataRepository.loadEventsInRange(context, day, day.plusDays(1), new HashSet<>());
         if (events.isEmpty()) return null;
-        for (CalendarEvent ev : keepAlarmEvents(context, events)) {
-            if (sameMinute(ev.beginMillis, triggerAt)) ring.add(context, ev);
+        for (Due due : keepAlarmEvents(context, events)) {
+            if (sameMinute(due.at, triggerAt)) ring.add(context, due);
         }
         return ring;
     }
