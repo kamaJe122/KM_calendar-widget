@@ -103,6 +103,8 @@ public class MainActivity extends Activity {
     private LinearLayout syncStatusStrip;
     private TextView syncStatusLabel;
     private LinearLayout permissionBanner;
+    /** Shown while the calendar is narrowed down to some events; a tap shows everything again. */
+    private TextView focusBanner;
     private Button permissionBtn;
     private FrameLayout viewportFrame;
     private View fabPlus;
@@ -613,6 +615,18 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // 2. Optional Permission Onboarding Strip
+        focusBanner = new TextView(this);
+        focusBanner.setTextSize(14f);
+        focusBanner.setGravity(Gravity.CENTER_VERTICAL);
+        focusBanner.setPadding(dp(16), dp(10), dp(16), dp(10));
+        focusBanner.setVisibility(View.GONE);
+        focusBanner.setOnClickListener(v -> {
+            FocusFilter.clear();
+            reloadCalendarData();
+        });
+        mainRoot.addView(focusBanner, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         permissionBanner = new LinearLayout(this);
         permissionBanner.setOrientation(LinearLayout.HORIZONTAL);
         permissionBanner.setGravity(Gravity.CENTER_VERTICAL);
@@ -938,6 +952,7 @@ public class MainActivity extends Activity {
         dataExecutor.execute(() -> {
             List<CalendarEvent> events = CalendarDataRepository.loadEventsInRange(
                     getApplicationContext(), bufS, bufE, hiddenKeys);
+            FocusFilter.apply(events);
             mainHandler.post(() -> {
                 if (gen != loadGeneration || isFinishing()) return;
                 if (viewMode == AppPrefs.VIEW_DAY_1
@@ -962,6 +977,11 @@ public class MainActivity extends Activity {
             permissionBtn.setBackground(permBg);
             permissionBtn.setTextColor(palette.todayText);
         }
+
+        focusBanner.setVisibility(FocusFilter.isOn() ? View.VISIBLE : View.GONE);
+        focusBanner.setText("只看 " + FocusFilter.label() + "　·　點這裡顯示全部 ✕");
+        focusBanner.setBackgroundColor(palette.todayFill);
+        focusBanner.setTextColor(palette.todayText);
 
         final int mode = viewMode;
         final boolean startMonday = AppPrefs.isStartWeekOnMonday(this);
@@ -1021,6 +1041,7 @@ public class MainActivity extends Activity {
         dataExecutor.execute(() -> {
             List<CalendarEvent> events = CalendarDataRepository.loadEventsInRange(
                     getApplicationContext(), fStart, fEnd, hiddenKeys);
+            FocusFilter.apply(events);
             Map<Long, List<CalendarEvent>> grouped = (mode == AppPrefs.VIEW_MONTH || mode == AppPrefs.VIEW_SCHEDULE)
                     ? CalendarDataRepository.groupEventsByEpochDay(events, fStart.toEpochDay(), fEnd.toEpochDay())
                     : Collections.emptyMap();
@@ -1183,6 +1204,14 @@ public class MainActivity extends Activity {
             drawerLayout.closeDrawer();
             startActivity(new Intent(this, WidgetConfigActivity.class)
                     .putExtra(WidgetConfigActivity.EXTRA_INITIAL_TAB, WidgetConfigActivity.TAB_FEATURES));
+        });
+        addSegmentPill(featureRow, "排班·範本", false, () -> {
+            drawerLayout.closeDrawer();
+            ShiftPlannerDialog.show(this, palette, anchorDate, dialogCallbacks);
+        });
+        addSegmentPill(featureRow, "計時器", false, () -> {
+            drawerLayout.closeDrawer();
+            CountdownDialog.show(this, palette);
         });
         drawerContent.addView(featureRow);
 

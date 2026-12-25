@@ -1,0 +1,149 @@
+package io.github.kamaje122.calwidget;
+
+import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.TextUtils;
+
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.IntConsumer;
+
+/** Creates several events, one after the other, in a Google calendar or a Notion database. */
+final class EventWriter {
+
+    static final class Draft {
+        String title = "";
+        String location = "";
+        String description = "";
+        boolean allDay;
+        /** For an all-day event only the dates count, and {@code end} is its last day. */
+        LocalDateTime start;
+        LocalDateTime end;
+        /** 0 = the calendar's own color. */
+        int color;
+        List<Integer> reminders = new ArrayList<>();
+        /** Minutes before the start at which the alarm rings; negative = no alarm. */
+        int alarmLead = -1;
+        boolean important;
+        String rrule = "";
+        String status = "";
+    }
+
+    interface Done {
+        /** @param error empty when everything was created */
+        void onDone(int created, String error);
+    }
+
+    private static final ExecutorService IO = Executors.newSingleThreadExecutor();
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+
+    private EventWriter() {
+    }
+
+    /** Both callbacks run on the main thread. */
+    static void createAll(Context context, CalendarDialogs.TargetDestination dest, List<Draft> drafts,
+                          NotionManager.NotionEditableSchema schema, IntConsumer progress, Done done) {
+        if (drafts.isEmpty()) {
+            done.onDone(0, "");
+        } else if (dest.isNotion) {
+            createPage(context.getApplicationContext(), dest, drafts, 0, schema, progress, done);
+        } else {
+            createRows(context.getApplicationContext(), dest, drafts, progress, done);
+        }
+    }
+
+    private static void createRows(Context app, CalendarDialogs.TargetDestination dest, List<Draft> drafts,
+                                   IntConsumer progress, Done done) {
+        final List<CalendarDataRepository.EventColorOption> colors = CalendarDataRepository.loadEventColorOptions(
+                app, dest.sysCal.accountName, dest.sysCal.accountType);
+        IO.execute(() -> {
+            int created = 0;
+            for (Draft d : drafts) {
+                ZonedDateTime begin = d.start.atZone(ZoneId.systemDefault());
+                ZonedDateTime end = d.end.atZone(ZoneId.systemDefault());
+                long id = CalendarDataRepository.insertRow(app, dest.sysCal.id, d.title, d.location, d.description,
+                        d.allDay, d.start.toLocalDate(), d.end.toLocalDate(), begin.toInstant().toEpochMilli(),
+                        end.toInstant().toEpochMilli(), pickColor(colors, d.color), d.rrule);
+                if (id < 0L) break;
+                if (!d.reminders.isEmpty()) CalendarDataRepository.saveEventReminders(app, id, d.reminders);
+                setAlarm(app, EventAlarmManager.systemKey(id), d);
+                created++;
+                final int n = created;
+                MAIN.post(() -> progress.accept(n));
+            }
+            if (created > 0) {
+                RecentEdits.add(app, "新增", drafts.get(0).title, drafts.get(0).start.toLocalDate(), "");
+                CalendarSyncEngine.pushCalendarImmediate(app, dest.sysCal.id);
+                CalendarWidgetProvider.updateAll(app);
+                EventReminderManager.scheduleAsync(app);
+            }
+            final int total = created;
+            String why = CalendarDataRepository.lastWriteError();
+            MAIN.post(() -> done.onDone(total, total == drafts.size() ? ""
+                    : TextUtils.isEmpty(why) ? "手機的日曆沒有接受這筆行程" : why));
+        });
+    }
+
+    private static void createPage(Context app, CalendarDialogs.TargetDestination dest, List<Draft> drafts, int index,
+                                   NotionManager.NotionEditableSchema schema, IntConsumer progress, Done done) {
+        final Draft d = drafts.get(index);
+        final ZoneId zone = ZoneId.systemDefault();
+        NotionManager.createNotionEventAsync(app, dest.notionSrc.sourceKey, schema, d.title, d.allDay,
+                d.start.toLocalDate(), d.end.toLocalDate(), d.start.atZone(zone), d.end.atZone(zone),
+                d.status, d.description, d.location, new NotionManager.MutationCallback() {
+                    @Override
+                    public void onCreatedPage(String pageId) {
+                        if (!TextUtils.isEmpty(pageId)) {
+                            AppPrefs.setCustomNotionReminders(app, pageId, d.reminders);
+                            setAlarm(app, EventAlarmManager.notionKey(pageId), d);
+                            if (d.color != 0) AppPrefs.setCustomNotionEventColor(app, pageId, d.color);
+                        }
+                        onSuccess();
+                    }
+
+                    @Override
+                    public void onSuccess() {
+                        progress.accept(index + 1);
+                        if (index + 1 < drafts.size()) {
+                            createPage(app, dest, drafts, index + 1, schema, progress, done);
+                            return;
+                        }
+                        RecentEdits.add(app, "新增", drafts.get(0).title, drafts.get(0).start.toLocalDate(), "");
+                        CalendarWidgetProvider.updateAll(app);
+                        EventReminderManager.scheduleAsync(app);
+                        done.onDone(index + 1, "");
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        done.onDone(index, message);
+                    }
+                });
+    }
+
+    private static void setAlarm(Context app, String key, Draft d) {
+        if (d.important) ImportantEvents.set(app, key, true, false);
+        if (d.alarmLead < 0) return;
+        EventAlarmManager.set(app, key, true, false);
+        EventAlarmManager.setLead(app, key, d.alarmLead);
+    }
+
+    /** The account's own version of a color, so that Google shows the same one. */
+    static CalendarDataRepository.EventColorSelection pickColor(
+            List<CalendarDataRepository.EventColorOption> options, int color) {
+        if (color == 0) return CalendarDataRepository.EventColorSelection.calendarDefault();
+        String name = CalendarDataRepository.nearestColorName(color);
+        for (CalendarDataRepository.EventColorOption o : options) {
+            if (o.color == (color | 0xFF000000) || name.equals(o.name)) {
+                return CalendarDataRepository.EventColorSelection.custom(o.colorKey, o.color);
+            }
+        }
+        return CalendarDataRepository.EventColorSelection.custom("", color);
+    }
+}

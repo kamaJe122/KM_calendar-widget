@@ -336,7 +336,7 @@ public final class EventAlarmService extends Service {
 
     // ===================== Notification =====================
 
-    private static void ensureChannels(Context context) {
+    static void ensureChannels(Context context) {
         NotificationManager nm = context.getSystemService(NotificationManager.class);
         if (nm == null) return;
         // The service itself plays the sound and vibrates, so both channels stay silent.
