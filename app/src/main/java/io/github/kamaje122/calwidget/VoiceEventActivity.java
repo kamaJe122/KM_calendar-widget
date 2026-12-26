@@ -268,7 +268,9 @@ public class VoiceEventActivity extends Activity {
         more.setVisibility(count <= 1 ? View.VISIBLE : View.GONE);
         save.setText(count > 1 ? "新增 " + count + " 筆" : "新增");
         save.setVisibility(count > 0 ? View.VISIBLE : View.GONE);
-        ((LinearLayout.LayoutParams) more.getLayoutParams()).setMarginEnd(count > 0 ? dp(10) : 0);
+        LinearLayout.LayoutParams moreLp = (LinearLayout.LayoutParams) more.getLayoutParams();
+        moreLp.setMarginEnd(count > 0 ? dp(10) : 0);
+        more.setLayoutParams(moreLp); // set again, or the new margin is not used
     }
 
     private View card(SpokenEvents.Item it, Runnable drop) {
