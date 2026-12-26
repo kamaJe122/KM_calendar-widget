@@ -245,7 +245,7 @@ final class Stats {
     }
 
     static String dollars(double amount) {
-        return "$" + String.format(Locale.US, "%,d", Math.round(amount));
+        return (Math.round(amount) < 0 ? "-$" : "$") + String.format(Locale.US, "%,d", Math.abs(Math.round(amount)));
     }
 
     // ===================== Pay and limits =====================

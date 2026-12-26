@@ -41,15 +41,18 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -75,6 +78,7 @@ public final class NotionManager {
     private static final String KEY_OWNER_USER_ID = "owner_user_id";
     private static final String KEY_LAST_SYNC_MS = "last_sync_ms";
     private static final String KEY_STATUS_STAGES = "status_stages";
+    private static final String KEY_AMOUNT_PROPS = "amount_props";
     private static final String KEY_STATUS_STAGES_SYNC_MS = "status_stages_sync_ms";
     private static final String KEY_LAST_VIEW_FILTER_SYNC_MS = "last_view_filter_sync_ms";
     /** Background refreshes re-read view filters at most this often; manual refreshes always do. */
@@ -351,6 +355,8 @@ public final class NotionManager {
         JSONObject links;
         /** The amount column; NaN when it is empty or the database has none. */
         double amount = Double.NaN;
+        /** When Notion says the page was last edited, to the minute; "" when not known. */
+        String edited = "";
 
         NotionCachedEvent(String sourceKey, String pageId, String title, String statusLabel,
                           String notionUrl, boolean allDay, long startEpochDay, long endEpochDay,
@@ -1022,7 +1028,7 @@ public final class NotionManager {
                     resetNotionLeafOrderToNativeViewOrder(appContext, oldCache, discoveredSources);
                 }
 
-                CalendarWidgetProvider.updateAll(appContext);
+                calendarChanged(appContext);
 
                 final String finalWsName = workspaceName;
                 final int srcCount = discoveredSources.size();
@@ -1770,7 +1776,7 @@ public final class NotionManager {
                         ws.workspaceName, sources, ws.databases, qRes.events, qRes.diagnosticNote);
                 saveSyncedCache(appContext, updated, startedAt);
                 prefs(appContext).edit().putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis()).apply();
-                CalendarWidgetProvider.updateAll(appContext);
+                calendarChanged(appContext);
                 if (callback != null) {
                     final String wsName = ws.workspaceName;
                     final int sCount = ws.sources.size();
@@ -2048,9 +2054,10 @@ public final class NotionManager {
     /** Query results as events of the app, in the same order; pages without a date are left out. */
     static List<CalendarEvent> toEvents(Context context, NotionSource src, JSONArray pages, ZoneId zone) {
         CachedWorkspace ws = loadCache(context);
+        String amountProp = amountProp(context, src);
         List<CalendarEvent> out = new ArrayList<>();
         for (int i = 0; pages != null && i < pages.length(); i++) {
-            NotionCachedEvent ev = parsePageToEvent(pages.optJSONObject(i), src, zone);
+            NotionCachedEvent ev = parsePageToEvent(pages.optJSONObject(i), src, zone, amountProp);
             if (ev != null) {
                 out.add(toCalendarEvent(context, ev, src, loadStatusStages(context),
                         "Notion · " + (ws == null ? "" : ws.workspaceName), getSourceColor(context, src)));
@@ -2234,6 +2241,7 @@ public final class NotionManager {
                     cached.travel = e.optInt("travel");
                     cached.links = e.optJSONObject("links");
                     cached.amount = e.optDouble("amount");
+                    cached.edited = e.optString("edited");
                     events.add(cached);
                 }
             }
@@ -2318,24 +2326,7 @@ public final class NotionManager {
 
             JSONArray eArr = new JSONArray();
             for (NotionCachedEvent e : ws.events) {
-                JSONObject o = new JSONObject();
-                o.put("sourceKey", e.sourceKey);
-                o.put("pageId", e.pageId);
-                o.put("title", e.title);
-                o.put("statusLabel", e.statusLabel);
-                o.put("notionUrl", e.notionUrl);
-                o.put("allDay", e.allDay);
-                o.put("startEpochDay", e.startEpochDay);
-                o.put("endEpochDay", e.endEpochDay);
-                o.put("beginMillis", e.beginMillis);
-                o.put("endMillis", e.endMillis);
-                o.put("hasExplicitEnd", e.hasExplicitEnd);
-                if (e.note != null) o.put("note", e.note);
-                if (e.address != null) o.put("address", e.address.toCache());
-                if (e.travel > 0) o.put("travel", e.travel);
-                if (e.links != null) o.put("links", e.links);
-                if (!Double.isNaN(e.amount)) o.put("amount", e.amount);
-                eArr.put(o);
+                eArr.put(eventJson(e));
             }
             root.put("events", eArr);
 
@@ -2740,21 +2731,44 @@ public final class NotionManager {
         }
     }
 
+    private static JSONObject eventJson(NotionCachedEvent e) throws Exception {
+        JSONObject o = new JSONObject();
+        o.put("sourceKey", e.sourceKey);
+        o.put("pageId", e.pageId);
+        o.put("title", e.title);
+        o.put("statusLabel", e.statusLabel);
+        o.put("notionUrl", e.notionUrl);
+        o.put("allDay", e.allDay);
+        o.put("startEpochDay", e.startEpochDay);
+        o.put("endEpochDay", e.endEpochDay);
+        o.put("beginMillis", e.beginMillis);
+        o.put("endMillis", e.endMillis);
+        o.put("hasExplicitEnd", e.hasExplicitEnd);
+        if (e.note != null) o.put("note", e.note);
+        if (e.address != null) o.put("address", e.address.toCache());
+        if (e.travel > 0) o.put("travel", e.travel);
+        if (e.links != null) o.put("links", e.links);
+        if (!Double.isNaN(e.amount)) o.put("amount", e.amount);
+        if (!e.edited.isEmpty()) o.put("edited", e.edited);
+        return o;
+    }
+
     /**
      * @param previousEvents events from the last sync. A source that cannot be read this time keeps them,
      *                       so a dropped connection never looks like an empty calendar.
      */
-    /** Remembers which stage (To-do / In progress / Complete) each status option of a database is in. */
+    /** Remembers which stage each status option of a database is in, and which column holds the amount. */
     private static void refreshStatusStages(Context context, String token, List<NotionSource> sources) {
         try {
             JSONObject saved = loadStatusStages(context);
+            JSONObject amounts = loadAmountProps(context);
             long age = System.currentTimeMillis() - prefs(context).getLong(KEY_STATUS_STAGES_SYNC_MS, 0L);
             boolean stale = age < 0L || age >= VIEW_FILTER_SYNC_INTERVAL_MS;
             Set<String> seen = new HashSet<>();
             boolean anyRead = false;
             for (NotionSource src : sources) {
                 String dsId = normalizeUuid(src.dataSourceId);
-                if (dsId.isEmpty() || src.hasNoDateColumn() || !stale && saved.has(dsId)
+                if (dsId.isEmpty() || src.hasNoDateColumn() || !stale && saved.has(dsId) && amounts.has(dsId)
                         || CalendarWidgetProvider.isHiddenInAllProfiles(context, src.sourceKey)
                         || !seen.add(dsId)) {
                     continue;
@@ -2766,11 +2780,14 @@ public final class NotionManager {
                 if (props == null) continue;
                 DS_SCHEMA_MEM_CACHE.put(src.dataSourceId, props);
                 saved.put(dsId, new JSONObject(StatusStage.parse(props)));
+                NotionAmount amount = NotionAmount.find(props);
+                amounts.put(dsId, amount == null ? "" : amount.prop);
                 anyRead = true;
             }
             if (anyRead) {
                 SharedPreferences.Editor editor = prefs(context).edit()
-                        .putString(KEY_STATUS_STAGES, saved.toString());
+                        .putString(KEY_STATUS_STAGES, saved.toString())
+                        .putString(KEY_AMOUNT_PROPS, amounts.toString());
                 if (stale) editor.putLong(KEY_STATUS_STAGES_SYNC_MS, System.currentTimeMillis());
                 editor.apply();
             }
@@ -2784,6 +2801,19 @@ public final class NotionManager {
         } catch (Exception e) {
             return new JSONObject();
         }
+    }
+
+    private static JSONObject loadAmountProps(Context context) {
+        try {
+            return new JSONObject(prefs(context).getString(KEY_AMOUNT_PROPS, "{}"));
+        } catch (Exception e) {
+            return new JSONObject();
+        }
+    }
+
+    /** The column of the database that holds the amount; "" when it has none or was not read yet. */
+    private static String amountProp(Context context, NotionSource src) {
+        return loadAmountProps(context).optString(normalizeUuid(src.dataSourceId));
     }
 
     private static int stageOf(JSONObject stages, NotionSource src, String statusLabel) {
@@ -2834,6 +2864,7 @@ public final class NotionManager {
                     continue;
                 }
                 Set<String> seenPages = new HashSet<>();
+                String amountProp = amountProp(context, src);
                 for (JSONObject page : outcome.pages) {
                     if (page.optBoolean("in_trash", false)
                             || page.optBoolean("is_archived", false)
@@ -2843,7 +2874,7 @@ public final class NotionManager {
                     String pageId = optCleanString(page, "id");
                     if (pageId.isEmpty() || !seenPages.add(pageId)) continue;
 
-                    NotionCachedEvent parsed = parsePageToEvent(page, src, zone);
+                    NotionCachedEvent parsed = parsePageToEvent(page, src, zone, amountProp);
                     if (parsed == null) continue;
                     // Client-side window guard (especially for Tier 1b / Tier 3 / Tier 4)
                     if (parsed.endEpochDay < minDay.toEpochDay() || parsed.startEpochDay > maxDay.toEpochDay()) {
@@ -3255,7 +3286,9 @@ public final class NotionManager {
         return new QueryAttempt(true, 200, "", pages);
     }
 
-    private static NotionCachedEvent parsePageToEvent(JSONObject page, NotionSource src, ZoneId zone) {
+    /** @param amountProp see {@link #amountProp} */
+    private static NotionCachedEvent parsePageToEvent(
+            JSONObject page, NotionSource src, ZoneId zone, String amountProp) {
         JSONObject props = page.optJSONObject("properties");
         if (props == null) return null;
 
@@ -3299,7 +3332,8 @@ public final class NotionManager {
         NotionAddress address = NotionAddress.find(props);
         int travel = NotionLinks.travelMinutes(props);
         JSONObject links = linksOf(props);
-        double amount = NotionLinks.amount(props);
+        double amount = NotionAmount.of(props, amountProp);
+        String edited = optCleanString(page, "last_edited_time");
 
         String url = optCleanString(page, "url");
         boolean isAllDay = !startStr.contains("T") && startStr.length() >= 10;
@@ -3319,6 +3353,7 @@ public final class NotionManager {
                 ev.travel = travel;
                 ev.links = links;
                 ev.amount = amount;
+                ev.edited = edited;
                 return ev;
             } else {
                 long beginMillis = parseIsoToMillis(startStr, zone);
@@ -3350,6 +3385,7 @@ public final class NotionManager {
                 ev.travel = travel;
                 ev.links = links;
                 ev.amount = amount;
+                ev.edited = edited;
                 return ev;
             }
         } catch (Exception e) {
@@ -3631,6 +3667,10 @@ public final class NotionManager {
         public final boolean pageLoaded;
         /** The address column, with this page's text when the page was read; null when there is none. */
         NotionAddress address;
+        /** The amount column, with this page's value when the page was read; null when there is none. */
+        NotionAmount amount;
+        /** The page as it was read, or null. */
+        JSONObject page;
         /** Status option name -> {@link StatusStage} constant. */
         Map<String, Integer> statusStages = Collections.emptyMap();
 
@@ -3701,9 +3741,15 @@ public final class NotionManager {
                     if (callback != null) MAIN_HANDLER.post(() -> callback.onError("找不到對應的 Notion 資料庫設定"));
                     return;
                 }
+                final long readAt = SystemClock.elapsedRealtime();
                 NotionEditableSchema schema = resolveSchemaBlocking(token, src, optionalPageId);
                 if (callback != null) {
                     MAIN_HANDLER.post(() -> callback.onReady(schema));
+                }
+                // What the editor shows is newer than the calendar behind it.
+                if (schema.page != null && applyRead(appContext, schema.page, readAt)) {
+                    CalendarSyncEngine.notifyExternalCloudPullApplied();
+                    PAGE_IO.execute(() -> CalendarWidgetProvider.updateAll(appContext));
                 }
             } catch (Exception e) {
                 if (callback != null) {
@@ -3827,23 +3873,43 @@ public final class NotionManager {
     static final ExecutorService READ_IO = Executors.newSingleThreadExecutor();
     static final ExecutorService WRITE_IO = Executors.newSingleThreadExecutor();
 
-    /** A page written from this app; {@code page} is null when it was moved to the trash. */
-    private static final class PageWrite {
+    /** For pages that are read again only to bring the calendar up to date. */
+    private static final ExecutorService PAGE_IO = Executors.newSingleThreadExecutor();
+
+    /** A page written or read outside a sync; {@code page} is null when it was moved to the trash. */
+    private static final class PageCopy {
         final long at = SystemClock.elapsedRealtime();
         final String dataSourceId;
         final JSONObject page;
+        final boolean written;
 
-        PageWrite(String dataSourceId, JSONObject page) {
+        PageCopy(String dataSourceId, JSONObject page, boolean written) {
             this.dataSourceId = dataSourceId;
             this.page = page;
+            this.written = written;
+        }
+
+        /**
+         * Whether this copy is newer than what a sync brought. A query can lag a little behind a change, and
+         * Notion gives the time of an edit only to the minute.
+         *
+         * @param syncedEdit when the page that came with the sync was edited; null when none came
+         */
+        boolean isNewerThanSync(String syncedEdit, long startedAt) {
+            if (page == null || syncedEdit == null) return written && at >= startedAt;
+            int c = optCleanString(page, "last_edited_time").compareTo(syncedEdit);
+            return c > 0 || c == 0 && at >= startedAt - QUERY_LAG_MS;
         }
     }
 
-    private static final Map<String, PageWrite> RECENT_WRITES = new LinkedHashMap<>();
+    private static final long QUERY_LAG_MS = 30_000L;
+    private static final long KEEP_COPY_MS = 10L * 60_000L;
+    private static final int MAX_COPIES = 200;
+    private static final Map<String, PageCopy> RECENT_PAGES = new LinkedHashMap<>();
 
     private static synchronized void applyWrite(
             Context context, String pageId, String dataSourceId, JSONObject pageOrNull) {
-        RECENT_WRITES.put(normalizeUuid(pageId), new PageWrite(dataSourceId, pageOrNull));
+        RECENT_PAGES.put(normalizeUuid(pageId), new PageCopy(dataSourceId, pageOrNull, true));
         if (pageOrNull == null) {
             removePageFromLocalCache(context, pageId);
         } else {
@@ -3851,17 +3917,142 @@ public final class NotionManager {
         }
     }
 
-    /** Saves a finished sync, then redoes the writes made while it ran: it may have read those pages before. */
-    private static synchronized void saveSyncedCache(Context context, CachedWorkspace ws, long startedAt) {
-        saveCache(context, ws);
-        RECENT_WRITES.values().removeIf(w -> w.at < startedAt);
-        for (Map.Entry<String, PageWrite> e : RECENT_WRITES.entrySet()) {
-            if (e.getValue().page == null) {
-                removePageFromLocalCache(context, e.getKey());
-            } else {
-                upsertPageIntoLocalCache(context, e.getValue().dataSourceId, e.getValue().page);
+    /**
+     * Puts a page that was just read into the calendar, if the calendar has it.
+     *
+     * @param readAt when the page was asked for, in {@link SystemClock#elapsedRealtime}
+     * @return whether anything on the calendar changed
+     */
+    private static synchronized boolean applyRead(Context context, JSONObject page, long readAt) {
+        String id = normalizeUuid(optCleanString(page, "id"));
+        PageCopy known = RECENT_PAGES.get(id);
+        if (known != null && known.written && known.at >= readAt) return false; // changed here in the meantime
+        CachedWorkspace ws = loadCache(context);
+        if (ws == null || id.isEmpty()) return false;
+        String dataSourceId = dataSourceOf(ws, id);
+        if (dataSourceId.isEmpty()) return false;
+        if (page.optBoolean("in_trash") || page.optBoolean("is_archived") || page.optBoolean("archived")) {
+            removePageFromLocalCache(context, id);
+            return true;
+        }
+        if (known == null && RECENT_PAGES.size() >= MAX_COPIES) {
+            RECENT_PAGES.remove(RECENT_PAGES.keySet().iterator().next());
+        }
+        // A page created here a moment ago may still be missing from the sync that is running.
+        RECENT_PAGES.put(id, new PageCopy(dataSourceId, page, known != null && known.written));
+        boolean changed = differs(context, ws, id, page);
+        if (changed) upsertPageIntoLocalCache(context, dataSourceId, page);
+        return changed;
+    }
+
+    /** The database of a page that is on the calendar, or "". */
+    private static String dataSourceOf(CachedWorkspace ws, String pageUuid) {
+        for (NotionCachedEvent ev : ws.events) {
+            if (!normalizeUuid(ev.pageId).equals(pageUuid)) continue;
+            for (NotionSource src : ws.sources) {
+                if (src.sourceKey.equals(ev.sourceKey)) return src.dataSourceId;
             }
         }
+        return "";
+    }
+
+    /** Whether the page would look different on the calendar than it does now. */
+    private static boolean differs(Context context, CachedWorkspace ws, String pageUuid, JSONObject page) {
+        for (NotionCachedEvent ev : ws.events) {
+            if (!normalizeUuid(ev.pageId).equals(pageUuid)) continue;
+            for (NotionSource src : ws.sources) {
+                if (!src.sourceKey.equals(ev.sourceKey)) continue;
+                NotionCachedEvent now = parsePageToEvent(
+                        page, src, ZoneId.systemDefault(), amountProp(context, src));
+                if (now == null || !shown(now).equals(shown(ev))) return true;
+            }
+        }
+        return false;
+    }
+
+    /** Everything the calendar uses of an event; Notion does not promise an order for the columns. */
+    private static String shown(NotionCachedEvent ev) {
+        try {
+            JSONObject o = eventJson(ev);
+            o.remove("edited");
+            o.remove("links");
+            Map<String, String> links = new TreeMap<>();
+            for (Iterator<String> it = ev.links == null ? Collections.<String>emptyIterator() : ev.links.keys();
+                    it.hasNext(); ) {
+                String k = it.next();
+                links.put(k, String.valueOf(ev.links.opt(k)));
+            }
+            return o + " " + links;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** Saves a finished sync, then puts back the pages of which this app has a newer copy. */
+    private static synchronized void saveSyncedCache(Context context, CachedWorkspace ws, long startedAt) {
+        saveCache(context, ws);
+        Map<String, String> synced = new HashMap<>();
+        for (NotionCachedEvent ev : ws.events) synced.put(normalizeUuid(ev.pageId), ev.edited);
+        RECENT_PAGES.values().removeIf(c -> c.at < startedAt - KEEP_COPY_MS);
+        for (Map.Entry<String, PageCopy> e : RECENT_PAGES.entrySet()) {
+            PageCopy copy = e.getValue();
+            String syncedEdit = synced.get(e.getKey());
+            if (!copy.isNewerThanSync(syncedEdit, startedAt)) continue;
+            if (copy.page == null) {
+                removePageFromLocalCache(context, e.getKey());
+            } else if (syncedEdit == null || differs(context, ws, e.getKey(), copy.page)) {
+                upsertPageIntoLocalCache(context, copy.dataSourceId, copy.page);
+            }
+        }
+    }
+
+    private static final long PAGE_FRESH_MS = 5_000L;
+    private static final int MAX_DAY_PAGES = 30;
+    private static final Map<String, Long> PAGE_READ_AT = new ConcurrentHashMap<>();
+    private static final AtomicInteger PAGE_TURN = new AtomicInteger();
+
+    /**
+     * Reads the Notion pages of the days on screen again. A full sync goes through every database first, which
+     * can take minutes. A later call takes over from one that is still running.
+     */
+    static void refreshDaysAsync(Context context, List<CalendarEvent> events, LocalDate first, int days) {
+        final Context appContext = context.getApplicationContext();
+        final String token = getToken(appContext);
+        final Set<String> ids = new LinkedHashSet<>();
+        for (int i = 0; i < days; i++) {
+            for (CalendarEvent ev : events) {
+                if (!TextUtils.isEmpty(ev.notionPageId) && ev.occursOn(first.toEpochDay() + i)
+                        && ids.size() < MAX_DAY_PAGES) {
+                    ids.add(ev.notionPageId);
+                }
+            }
+        }
+        final int turn = PAGE_TURN.incrementAndGet();
+        if (token.isEmpty() || ids.isEmpty()) return;
+        PAGE_IO.execute(() -> {
+            boolean changed = false;
+            for (String id : ids) {
+                if (turn != PAGE_TURN.get()) break;
+                long readAt = SystemClock.elapsedRealtime();
+                Long before = PAGE_READ_AT.get(id);
+                if (before != null && readAt - before < PAGE_FRESH_MS) continue;
+                PAGE_READ_AT.put(id, readAt);
+                HttpResult res = requestNotion(token, "GET", "/pages/" + formatUuid(id), null, null);
+                if (res.code < 0) break; // no network
+                if (res.code != 200) continue; // not shared any more: the next sync finds out
+                try {
+                    changed |= applyRead(appContext, new JSONObject(res.body), readAt);
+                } catch (JSONException ignored) {
+                }
+            }
+            if (changed) calendarChanged(appContext);
+        });
+    }
+
+    /** Redraws the app, a day window that is open, and the widgets. */
+    private static void calendarChanged(Context appContext) {
+        CalendarSyncEngine.notifyExternalCloudPullApplied();
+        CalendarWidgetProvider.updateAll(appContext);
     }
 
     /** Server-side view filters may now hide or show the page. The filters themselves need no re-read. */
@@ -4252,6 +4443,8 @@ public final class NotionManager {
         String liveStatus = "";
         String liveNote = "";
         NotionAddress address = NotionAddress.find(propsSchema);
+        NotionAmount amount = NotionAmount.find(propsSchema);
+        JSONObject page = null;
         boolean pageLoaded = false;
 
         if (!TextUtils.isEmpty(optionalPageId)) {
@@ -4262,7 +4455,9 @@ public final class NotionManager {
                 JSONObject pageProps = pageJson.optJSONObject("properties");
                 if (pageProps != null) {
                     pageLoaded = true;
+                    page = pageJson;
                     address = NotionAddress.find(pageProps);
+                    if (amount != null) amount = amount.on(pageProps);
                     Iterator<String> pk = pageProps.keys();
                     while (pk.hasNext()) {
                         String k = pk.next();
@@ -4302,6 +4497,8 @@ public final class NotionManager {
         );
         schema.statusStages = StatusStage.parse(propsSchema);
         schema.address = address;
+        schema.amount = amount;
+        schema.page = page;
         return schema;
     }
 
@@ -4366,11 +4563,7 @@ public final class NotionManager {
                 JSONObject props = buildMutationPropertiesJson(
                         schema, title, allDay, startDate, endDate, beginZdt, endZdt, statusOption, note,
                         hasLocation && ownColumn ? schema.address.withText(location) : null);
-                for (Iterator<String> it = moreProps == null ? Collections.<String>emptyIterator()
-                        : moreProps.keys(); it.hasNext(); ) {
-                    String k = it.next();
-                    props.put(k, moreProps.get(k));
-                }
+                putAll(props, moreProps);
 
                 JSONObject body = new JSONObject();
                 body.put("parent", new JSONObject()
@@ -4412,7 +4605,8 @@ public final class NotionManager {
     }
 
     /** Changes only what is given: a null title, start date, note or address, or an empty status, stays as it is. */
-    public static void updateNotionEventAsync(
+    /** {@code moreProps}: further columns to change, such as the amount; may be null. */
+    static void updateNotionEventAsync(
             Context context,
             String sourceKey,
             String pageId,
@@ -4426,6 +4620,7 @@ public final class NotionManager {
             String statusOption,
             String noteText,
             NotionAddress address,
+            JSONObject moreProps,
             MutationCallback callback) {
 
         final Context appContext = context.getApplicationContext();
@@ -4453,6 +4648,7 @@ public final class NotionManager {
                 JSONObject props = buildMutationPropertiesJson(
                         schema, title, allDay, startDate, endDate, beginZdt, endZdt, statusOption, noteText,
                         address);
+                putAll(props, moreProps);
                 if (props.length() == 0) {
                     postMutErr(callback, "這個 Notion 資料庫沒有可以寫入的對應欄位（例如備註），沒有東西存進去。");
                     return;
@@ -4507,6 +4703,14 @@ public final class NotionManager {
                 postMutErr(callback, "刪除 Notion 行程失敗：" + e.getMessage());
             }
         });
+    }
+
+    static void putAll(JSONObject props, JSONObject moreOrNull) throws JSONException {
+        if (moreOrNull == null) return;
+        for (Iterator<String> it = moreOrNull.keys(); it.hasNext(); ) {
+            String k = it.next();
+            props.put(k, moreOrNull.get(k));
+        }
     }
 
     private static JSONObject buildMutationPropertiesJson(
@@ -4643,7 +4847,7 @@ public final class NotionManager {
             if (matchedSourceKeys.contains(src.sourceKey)
                     || matchedSourceKeys.isEmpty()
                     || TextUtils.isEmpty(src.filterJson)) {
-                NotionCachedEvent parsed = parsePageToEvent(pageJson, src, zone);
+                NotionCachedEvent parsed = parsePageToEvent(pageJson, src, zone, amountProp(context, src));
                 if (parsed != null) {
                     updatedEvents.add(parsed);
                 }
