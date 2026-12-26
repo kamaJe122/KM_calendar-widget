@@ -341,10 +341,10 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
 
     public static String getWidgetName(Context context, int profileId) {
         if (profileId == MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT) {
-            return "預設模板（全月曆）";
+            return "預設樣式（全月曆）";
         }
         if (profileId <= 0) {
-            return "預設模板（5×2 清單）";
+            return "預設樣式（5×2 清單）";
         }
         boolean isMonth = MonthGridWidgetProvider.isMonthGridWidget(context, profileId);
         String custom = prefs(context).getString(KEY_NAME_PREFIX + profileId, "").trim();

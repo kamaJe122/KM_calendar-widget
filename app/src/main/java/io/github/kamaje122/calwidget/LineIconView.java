@@ -6,7 +6,7 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.view.View;
 
-/** Single-weight line icons (24-unit grid) used by the event editor instead of emoji. */
+/** Single-weight line icons (24-unit grid) used instead of emoji. */
 final class LineIconView extends View {
     static final int NONE = -1;
     static final int CLOCK = 0;
@@ -25,6 +25,13 @@ final class LineIconView extends View {
     static final int MONEY = 13;
     static final int MIC = 14;
     static final int REPEAT = 15;
+    static final int SHIFTS = 16;
+    static final int TIMER = 17;
+    static final int ROUTE = 18;
+    static final int GAP = 19;
+    static final int BARS = 20;
+    static final int IN_OUT = 21;
+    static final int ADD_ICON = 22;
 
     private final int icon;
     private final float scale;
@@ -150,6 +157,56 @@ final class LineIconView extends View {
                 line(16f, 4.2f, 18.8f, 7f, 16f, 9.8f);
                 line(19f, 12.5f, 19f, 14.5f, 16.5f, 17f, 5.5f, 17f);
                 line(8f, 14.2f, 5.2f, 17f, 8f, 19.8f);
+                break;
+            case SHIFTS:
+                path.addRoundRect(4f, 5.5f, 20f, 20f, 2.5f, 2.5f, Path.Direction.CW);
+                line(8.5f, 3.5f, 8.5f, 7f);
+                line(15.5f, 3.5f, 15.5f, 7f);
+                line(7.8f, 12f, 10.4f, 12f);
+                line(13.6f, 12f, 16.2f, 12f);
+                line(7.8f, 16f, 10.4f, 16f);
+                line(13.6f, 16f, 16.2f, 16f);
+                break;
+            case TIMER:
+                path.addCircle(12f, 13.5f, 7f, Path.Direction.CW);
+                line(12f, 9.8f, 12f, 13.5f);
+                line(9.6f, 3.6f, 14.4f, 3.6f);
+                line(12f, 3.6f, 12f, 6.5f);
+                line(17.8f, 7.4f, 19.2f, 6f);
+                break;
+            case ROUTE:
+                path.addCircle(6f, 18f, 2.3f, Path.Direction.CW);
+                path.addCircle(18f, 6f, 2.3f, Path.Direction.CW);
+                line(8.3f, 18f, 15.5f, 18f);
+                path.cubicTo(19.5f, 18f, 19.5f, 12f, 15.5f, 12f);
+                path.lineTo(8.5f, 12f);
+                path.cubicTo(4.5f, 12f, 4.5f, 6f, 8.5f, 6f);
+                path.lineTo(15.7f, 6f);
+                break;
+            case GAP:
+                path.addRoundRect(4f, 3.5f, 20f, 7.5f, 1.5f, 1.5f, Path.Direction.CW);
+                path.addRoundRect(4f, 16.5f, 20f, 20.5f, 1.5f, 1.5f, Path.Direction.CW);
+                line(12f, 10f, 12f, 14f);
+                line(10f, 12f, 14f, 12f);
+                break;
+            case BARS:
+                line(4.5f, 20f, 19.5f, 20f);
+                line(7.5f, 16.3f, 7.5f, 12.5f);
+                line(12f, 16.3f, 12f, 5f);
+                line(16.5f, 16.3f, 16.5f, 9f);
+                break;
+            case IN_OUT:
+                line(8f, 4.5f, 8f, 19f);
+                line(4.5f, 15.5f, 8f, 19f, 11.5f, 15.5f);
+                line(16f, 19.5f, 16f, 5f);
+                line(12.5f, 8.5f, 16f, 5f, 19.5f, 8.5f);
+                break;
+            case ADD_ICON:
+                path.addRoundRect(4f, 4f, 10.5f, 10.5f, 1.8f, 1.8f, Path.Direction.CW);
+                path.addRoundRect(13.5f, 4f, 20f, 10.5f, 1.8f, 1.8f, Path.Direction.CW);
+                path.addRoundRect(4f, 13.5f, 10.5f, 20f, 1.8f, 1.8f, Path.Direction.CW);
+                line(16.75f, 13.6f, 16.75f, 19.9f);
+                line(13.6f, 16.75f, 19.9f, 16.75f);
                 break;
             default:
                 break;
