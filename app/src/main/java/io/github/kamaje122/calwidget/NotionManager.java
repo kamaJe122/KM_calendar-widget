@@ -4083,6 +4083,30 @@ public final class NotionManager {
         return null;
     }
 
+    /**
+     * The "select" column that serves as the status; "" when there is none. A column called just "status" comes
+     * before one that only has the word in its name, such as "review status", and before a category.
+     */
+    private static String statusLikeSelect(JSONObject propsSchema) {
+        String best = "";
+        int bestScore = 0;
+        for (Iterator<String> it = propsSchema.keys(); it.hasNext(); ) {
+            String k = it.next();
+            JSONObject p = propsSchema.optJSONObject(k);
+            if (p == null || !"select".equals(p.optString("type"))) continue;
+            String name = k.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]", ""); // without an emoji
+            int score = name.equals("狀態") || name.equals("status") ? 3
+                    : name.contains("狀態") || name.contains("status") ? 2
+                    : name.contains("分類") || name.contains("類別")
+                            || name.contains("type") || name.contains("category") ? 1 : 0;
+            if (score > bestScore) {
+                best = k;
+                bestScore = score;
+            }
+        }
+        return best;
+    }
+
     static void fetchStatusFieldAsync(
             Context context, String sourceKey, String pageId, StatusFieldCallback callback) {
         final Context appContext = context.getApplicationContext();
@@ -4413,27 +4437,14 @@ public final class NotionManager {
             }
             // Pass 2: if no "status" column exists, check for a status-like "select" column
             if (statusProp.isEmpty()) {
-                Iterator<String> it2 = propsSchema.keys();
-                while (it2.hasNext()) {
-                    String k = it2.next();
-                    JSONObject p = propsSchema.optJSONObject(k);
-                    if (p == null || !"select".equals(p.optString("type"))) continue;
-                    String lower = k.toLowerCase(Locale.ROOT);
-                    if (lower.contains("狀態") || lower.contains("分類") || lower.contains("類別")
-                            || lower.contains("status") || lower.contains("type") || lower.contains("category")) {
-                        statusProp = k;
-                        statusType = "select";
-                        JSONObject selCfg = p.optJSONObject("select");
-                        if (selCfg != null) {
-                            JSONArray opts = selCfg.optJSONArray("options");
-                            if (opts != null) {
-                                for (int i = 0; i < opts.length(); i++) {
-                                    String n = optCleanString(opts.optJSONObject(i), "name");
-                                    if (!n.isEmpty()) statusOpts.add(n);
-                                }
-                            }
-                        }
-                        break;
+                statusProp = statusLikeSelect(propsSchema);
+                if (!statusProp.isEmpty()) {
+                    statusType = "select";
+                    JSONObject selCfg = propsSchema.optJSONObject(statusProp).optJSONObject("select");
+                    JSONArray opts = selCfg == null ? null : selCfg.optJSONArray("options");
+                    for (int i = 0; opts != null && i < opts.length(); i++) {
+                        String n = optCleanString(opts.optJSONObject(i), "name");
+                        if (!n.isEmpty()) statusOpts.add(n);
                     }
                 }
             }
