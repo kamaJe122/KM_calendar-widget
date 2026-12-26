@@ -3153,6 +3153,14 @@ public final class CalendarDialogs {
     static long moveSystemEvent(Activity activity, CalendarEvent ev,
             CalendarDataRepository.SystemEventMeta sysMeta, int scope, boolean allDay,
             LocalDate newStartDate, LocalDate newEndDate, long newBeginMillis, long newEndMillis) {
+        return changeSystemEvent(activity, ev, sysMeta, scope, ev.title, ev.location,
+                allDay, newStartDate, newEndDate, newBeginMillis, newEndMillis);
+    }
+
+    /** Changes the name, the place and the time; everything else about the event stays as it is. */
+    static long changeSystemEvent(Activity activity, CalendarEvent ev,
+            CalendarDataRepository.SystemEventMeta sysMeta, int scope, String title, String location, boolean allDay,
+            LocalDate newStartDate, LocalDate newEndDate, long newBeginMillis, long newEndMillis) {
         CalendarDataRepository.EventColorSelection colorSel = sysMeta.hasCustomColor
                 ? CalendarDataRepository.EventColorSelection.custom(
                 sysMeta.eventColorKey, sysMeta.eventColor != 0 ? sysMeta.eventColor : ev.ownColor())
@@ -3165,7 +3173,7 @@ public final class CalendarDialogs {
         long resId = CalendarDataRepository.updateSystemEvent(
                 activity, sysMeta, scope, sysMeta.calendarId,
                 ev.beginMillis, ev.allDay,
-                ev.title, ev.location, ev.description,
+                title, location, ev.description,
                 allDay, newStartDate, newEndDate, newBeginMillis, newEndMillis, colorSel);
         if (resId >= 0 && resId != ev.eventId) {
             if (!existingRems.isEmpty()) {
@@ -3175,10 +3183,10 @@ public final class CalendarDialogs {
             EventAlarmManager.set(activity, key, alarmWasOn, true);
             EventAlarmManager.setLead(activity, key, alarmWasOn ? alarmLead : 0);
             ImportantEvents.set(activity, key, wasImportant, true);
-            TravelTime.set(activity, key, travel, ev.location);
+            TravelTime.set(activity, key, travel, location);
         }
         if (resId >= 0) {
-            RecentEdits.add(activity, "修改", ev.title, newStartDate, EventAlarmManager.systemKey(resId));
+            RecentEdits.add(activity, "修改", title, newStartDate, EventAlarmManager.systemKey(resId));
         }
         return resId;
     }
@@ -3216,6 +3224,12 @@ public final class CalendarDialogs {
     /** Google Calendar's 3-way prompt for recurring events. */
     private static void promptRecurringScope(
             Activity activity, String title, String positive, java.util.function.IntConsumer onChosen) {
+        promptRecurringScope(activity, title, positive, 0, onChosen);
+    }
+
+    /** @param first which of the three is chosen to begin with */
+    static void promptRecurringScope(Activity activity, String title, String positive, int first,
+            java.util.function.IntConsumer onChosen) {
         final String[] items = {
                 "只修改這一次活動",
                 "這個和後續活動（包含這件事情跟後面全部）",
@@ -3226,10 +3240,10 @@ public final class CalendarDialogs {
             items[1] = "這個和後續活動";
             items[2] = "所有活動（整個重複系列）";
         }
-        final int[] chosen = {0};
+        final int[] chosen = {first};
         new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
                 .setTitle(title)
-                .setSingleChoiceItems(items, 0, (d, which) -> chosen[0] = which)
+                .setSingleChoiceItems(items, first, (d, which) -> chosen[0] = which)
                 .setPositiveButton(positive, (d, w) -> {
                     int scope = chosen[0] == 0 ? CalendarDataRepository.EDIT_SCOPE_SINGLE
                             : (chosen[0] == 1 ? CalendarDataRepository.EDIT_SCOPE_THIS_AND_FOLLOWING
@@ -3409,14 +3423,22 @@ public final class CalendarDialogs {
         UndoDelete.start(activity, ev.title, target, callbacks::onEventsMutated, () -> {
             boolean ok = delete.getAsBoolean();
             UndoDelete.settled(target);
-            if (ok && !recurring) EventAlarmManager.clear(activity, ev);
-            else if (ok && scope == CalendarDataRepository.EDIT_SCOPE_ALL) {
-                Attachments.removeAll(activity, RecentEdits.keyOf(ev));
-            }
+            if (ok) afterSystemDelete(activity, ev, recurring, scope);
             EventReminderManager.scheduleAsync(activity);
             callbacks.onEventsMutated();
             if (!ok && !activity.isFinishing()) showWriteError(activity, "刪除失敗", "行程沒有被刪除。");
         });
+    }
+
+    /** Drops what this app had kept for an event that is gone. */
+    static void afterSystemDelete(Context context, CalendarEvent ev, boolean recurring, int scope) {
+        if (!recurring) EventAlarmManager.clear(context, ev);
+        else if (scope == CalendarDataRepository.EDIT_SCOPE_ALL) Attachments.removeAll(context, RecentEdits.keyOf(ev));
+    }
+
+    static void afterNotionDelete(Context context, CalendarEvent ev) {
+        AppPrefs.clearCustomNotionEventColor(context, ev.notionPageId);
+        EventAlarmManager.clear(context, ev);
     }
 
     private static void trashNotionWithUndo(Activity activity, CalendarEvent ev, Callbacks callbacks) {
@@ -3427,8 +3449,7 @@ public final class CalendarDialogs {
                             @Override
                             public void onSuccess() {
                                 UndoDelete.settled(target);
-                                AppPrefs.clearCustomNotionEventColor(activity, ev.notionPageId);
-                                EventAlarmManager.clear(activity, ev);
+                                afterNotionDelete(activity, ev);
                                 EventReminderManager.scheduleAsync(activity);
                                 callbacks.onEventsMutated();
                             }
@@ -3702,7 +3723,7 @@ public final class CalendarDialogs {
     }
 
     /** Says what the phone's calendar storage answered, so a failure can be traced. */
-    private static void showWriteError(Activity activity, String title, String message) {
+    static void showWriteError(Activity activity, String title, String message) {
         String why = CalendarDataRepository.lastWriteError();
         showError(activity, title, message + "\n\n原因："
                 + (why.isEmpty() ? "手機的日曆沒有接受這次變更，也沒有說明原因" : why)

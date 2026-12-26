@@ -44,14 +44,14 @@ final class SpokenEvents {
     private static final int MAX_ITEMS = 10;
     private static final int MAX_TITLE = 60;
     /** Stands where something was taken out, so that words on both sides are not read as one. */
-    private static final char GAP = '\u0001';
+    static final char GAP = '\u0001';
 
     // ===================== Words =====================
 
     /** 0–99, or a number in digits. */
-    private static final String NUM = "(?:\\d{1,4}|[二三四五六七八九]?十[一二三四五六七八九]?|廿[一二三四五六七八九]?"
+    static final String NUM = "(?:\\d{1,4}|[二三四五六七八九]?十[一二三四五六七八九]?|廿[一二三四五六七八九]?"
             + "|[零〇一二兩三四五六七八九])";
-    private static final String PERIOD = "凌晨|清晨|早晨|一早|早上|上午|中午|下午|午後|傍晚|晚上|晚間|夜裡|半夜|深夜|午夜"
+    static final String PERIOD = "凌晨|清晨|早晨|一早|早上|上午|中午|下午|午後|傍晚|晚上|晚間|夜裡|半夜|深夜|午夜"
             + "|今早|明早|今晚|明晚";
     private static final String HOUR = "(?:\\d{1,2}|二十[一二三四]?|十[一二三四五六七八九]?|[零〇一二兩三四五六七八九])";
     private static final Pattern CLOCK = Pattern.compile("(?i)(?:(" + PERIOD + "|[ap]\\.?m\\.?)\\s*的?\\s*)?(?:"
@@ -62,8 +62,8 @@ final class SpokenEvents {
             + ")\\s*([ap]\\.?m\\b\\.?)?");
     private static final Pattern PERIOD_ONLY = Pattern.compile("(" + PERIOD + ")(?![茶覺場餐飯班])");
 
-    private static final String WEEK = "(?:週|星期|禮拜)";
-    private static final String DAY = "[一二三四五六日天]";
+    static final String WEEK = "(?:週|星期|禮拜)";
+    static final String DAY = "[一二三四五六日天]";
     /** One more weekday right after another, as in 每週一三五, but not 週五一起 or 週三三點. */
     private static final String MORE_DAY = "[一二三四五六日](?![起定個點時月號天些樣直共位人次半下張台家杯本條樓十百千\\d])";
     private static final Pattern DATE = Pattern.compile("(大後天|後天|隔天|隔日|翌日|明天|明日|今天|今日|昨天|昨日|前天)"
@@ -99,9 +99,9 @@ final class SpokenEvents {
             + "|年\\s*的?)");
 
     private static final String HOURS = "(?:小時|鐘頭)";
-    private static final String LENGTH = "(?:" + NUM + "\\s*個?\\s*半?\\s*" + HOURS + "\\s*半?(?:\\s*又?\\s*" + NUM + "\\s*分鐘?)?"
+    static final String LENGTH = "(?:" + NUM + "\\s*個?\\s*半?\\s*" + HOURS + "\\s*半?(?:\\s*又?\\s*" + NUM + "\\s*分鐘?)?"
             + "|半\\s*個?\\s*" + HOURS + "|" + NUM + "\\s*分鐘)";
-    private static final String AHEAD = "(?:" + LENGTH + "|" + NUM + "\\s*分|" + NUM + "\\s*天|" + NUM + "\\s*個?" + WEEK + ")";
+    static final String AHEAD = "(?:" + LENGTH + "|" + NUM + "\\s*分|" + NUM + "\\s*天|" + NUM + "\\s*個?" + WEEK + ")";
     private static final String MORE_AHEAD = "(?:\\s*(?:[、,和跟與及]|還有)\\s*" + AHEAD + ")*";
     private static final String REMIND = "(?:再|先|要|就|請|都|也|各)*(?:提醒|通知|叫)(?:我|一下|一次)*";
     private static final Pattern NO_REMINDER = Pattern.compile("(?:不用|不要|不必|不需要?|別)(?:再|先)?(?:提醒|通知)我?");
@@ -115,15 +115,15 @@ final class SpokenEvents {
     private static final Pattern LASTS = Pattern.compile("(?<!提前|提早|早|晚|前)(?:(?<=會)開|長度|大概|大約|約|總共|一共|共|為期|持續|預計|需要|花)?\\s*(?<![零一二兩三四五六七八九十\\d])(" + LENGTH + ")(?:左右)?");
     private static final Pattern LASTS_DAYS = Pattern.compile("(?<![第每前])(" + NUM + ")\\s*天(?!\\s*[之以]?[後前內份期])");
     private static final Pattern TIMES = Pattern.compile("(?:總共|一共|共|上|重複)?\\s*(?<!第)(" + NUM + ")\\s*[次堂](?!元)");
-    private static final Pattern ALL_DAY = Pattern.compile("一?整天|全天|一天到晚");
+    static final Pattern ALL_DAY = Pattern.compile("一?整天|全天|一天到晚");
 
     /** Right after a time: 三點前, but not 三點前往. */
     private static final Pattern BY_THEN = Pattern.compile("(?<=" + GAP + ")\\s*[之以]?前(?![往進同任男女])");
     private static final Pattern DAYS_ON_END = Pattern.compile("(?:一連|連續|連)\\s*(" + NUM + ")\\s*天");
 
-    private static final String STOPS = "，,。；;！!？?\\n";
+    static final String STOPS = "，,。；;！!？?\\n";
     private static final String TO = "(?:一直)?[到至~–—-]";
-    private static final Pattern ENDS_WITH_TO = Pattern.compile(TO + "\\s*$");
+    static final Pattern ENDS_WITH_TO = Pattern.compile(TO + "\\s*$");
     private static final Pattern LINK = Pattern.compile("\\s*[、,和跟與及]\\s*(?:還有\\s*)?");
     private static final Pattern NEXT_ONE = Pattern.compile("然後|接著|再來|另外|還有|以及");
 
@@ -134,10 +134,10 @@ final class SpokenEvents {
     private static final Pattern NOTED = Pattern.compile("備註\\s*(?:是|寫|為|:)?\\s*([^" + STOPS + "]+)");
     private static final Pattern PLACED = Pattern.compile("(?:地點|地址|位置)\\s*(?:是|在|為|:)?\\s*([^" + STOPS + GAP + "]+)");
 
-    private static final String VERB = "(?:開會|會議|集合|碰面|運動|健身|面試|彩排|演出|表演|參加|討論|報到|回診|復健|出席|舉行|舉辦|進行|主持"
+    static final String VERB = "(?:開會|會議|集合|碰面|運動|健身|面試|彩排|演出|表演|參加|討論|報到|回診|復健|出席|舉行|舉辦|進行|主持"
             + "|直播|活動|工作|露營|烤肉|慶生|求婚|結婚|跨年|體檢|約會|比賽|考試|錄影|錄音|"
             + "[開吃喝見上拍錄剪看聽打練聚聊約買領拿接搭做辦玩唱跑游讀考教洗修等排住過談畫寫簽交送有])";
-    private static final String PLACE_END = "(?:車站|公司|大學|高中|國中|國小|中心|百貨|咖啡|線上|"
+    static final String PLACE_END = "(?:車站|公司|大學|高中|國中|國小|中心|百貨|咖啡|線上|"
             + "(?:會議|教)?室\\s*[A-Za-z0-9]{1,3}|[站店館院所廳校園棚廟寺場局港區村鎮鄉市縣町巷樓室家]|[路街巷弄段]\\s*[\\d一二三四五六七八九十之-]+\\s*號(?:\\s*[\\d一二三四五六七八九十]+\\s*樓)?)"
             + "(?:門口|對面|旁邊|附近|裡面|裡)?";
     private static final String IN_PLACE = "[^" + STOPS + GAP + "\\s跟和與]";
@@ -151,21 +151,21 @@ final class SpokenEvents {
 
     // ===================== What was said about the time =====================
 
-    private static final class Clock {
+    static final class Clock {
         String period = "";
         int hour;
         int minute;
         boolean leadingZero;
     }
 
-    private static final int T_REPEAT = 0;
-    private static final int T_DATE = 1;
-    private static final int T_CLOCK = 2;
-    private static final int T_PERIOD = 3;
+    static final int T_REPEAT = 0;
+    static final int T_DATE = 1;
+    static final int T_CLOCK = 2;
+    static final int T_PERIOD = 3;
     /** Nothing that can be used, only {@code note}. */
-    private static final int T_REMARK = 4;
+    static final int T_REMARK = 4;
 
-    private static final class Token {
+    static final class Token {
         int type;
         int from;
         int to;
@@ -181,6 +181,8 @@ final class SpokenEvents {
         String note = "";
         /** Said as nothing but a weekday, which may only explain a date next to it. */
         boolean bareWeekday;
+        /** Said as nothing but the number of the day, as in 五號. */
+        boolean bareDay;
         boolean weekend;
         Repeat repeat;
         Clock clock;
@@ -225,7 +227,7 @@ final class SpokenEvents {
     private final LocalDate today;
     private final Lunar lunar;
 
-    private SpokenEvents(LocalDateTime now, Lunar lunar) {
+    SpokenEvents(LocalDateTime now, Lunar lunar) {
         this.now = now;
         this.lunar = lunar;
         this.today = now.toLocalDate();
@@ -307,7 +309,7 @@ final class SpokenEvents {
 
     // ===================== Finding days and times =====================
 
-    private List<Token> tokens(CharSequence s) {
+    List<Token> tokens(CharSequence s) {
         List<Token> out = new ArrayList<>();
         Matcher repeat = REPEAT.matcher(s);
         Matcher date = DATE.matcher(s);
@@ -570,7 +572,7 @@ final class SpokenEvents {
     }
 
     /** An end that was said without its month or week lies after the start. */
-    private static LocalDate after(Token t, LocalDate start) {
+    static LocalDate after(Token t, LocalDate start) {
         LocalDate d = t.date;
         if (t.nextDay) return start.plusDays(1);
         if (!d.isBefore(start)) return d;
@@ -621,6 +623,7 @@ final class SpokenEvents {
                 Integer day = number(m.group(10));
                 if (day == null || day < 1 || day > 31 || inAddress) return null;
                 String which = m.group(9);
+                t.bareDay = which == null;
                 LocalDate first = today.withDayOfMonth(1).plusMonths(which != null && which.startsWith("下") ? 1 : 0);
                 if (which != null) {
                     t.date = first.withDayOfMonth(day);
@@ -968,7 +971,7 @@ final class SpokenEvents {
     }
 
     /** Minutes after midnight of the day that was said; more than 1440 when it is really the next day. */
-    private static int minuteOfDay(Clock c, String period) {
+    static int minuteOfDay(Clock c, String period) {
         int hour = c.hour;
         switch (period) {
             case "晚上":
@@ -1005,7 +1008,7 @@ final class SpokenEvents {
     }
 
     /** The hour meant when only the part of the day was said. */
-    private static int usual(String period) {
+    static int usual(String period) {
         switch (period) {
             case "凌晨":
                 return 5;
@@ -1057,7 +1060,7 @@ final class SpokenEvents {
     }
 
     /** Takes the reminders out of {@code s}; null when none was mentioned. */
-    private static List<Integer> reminders(StringBuilder s) {
+    static List<Integer> reminders(StringBuilder s) {
         Matcher no = NO_REMINDER.matcher(s);
         if (no.find()) {
             blank(s, no.start(), no.end());
@@ -1080,7 +1083,7 @@ final class SpokenEvents {
     }
 
     /** Minutes in 兩個半小時, 四十分鐘, 三天 and the like. */
-    private static Integer minutes(String s) {
+    static Integer minutes(String s) {
         String t = s.replaceAll("\\s", "");
         if (t.matches("半個?" + HOURS)) return 30;
         Matcher d = Pattern.compile("^(" + NUM + ")(天|個?" + WEEK + ")$").matcher(t);
@@ -1151,12 +1154,12 @@ final class SpokenEvents {
         return cut(title);
     }
 
-    private static String cut(String s) {
+    static String cut(String s) {
         return s.length() > MAX_TITLE ? s.substring(0, MAX_TITLE) : s;
     }
 
     /** Closes the gaps and drops the little words left over around them. */
-    private static String clean(String s) {
+    static String clean(String s) {
         String t = s.replaceAll("[" + GAP + "\\s]*" + GAP + "[" + GAP + "\\s]*", "" + GAP)
                 .replaceAll("(?<=[A-Za-z0-9])" + GAP + "(?=[A-Za-z0-9])", " ")
                 // 有個會議 next to a time: 有 only linked the two
@@ -1168,7 +1171,7 @@ final class SpokenEvents {
 
     // ===================== Small things =====================
 
-    private static void blank(StringBuilder s, int from, int to) {
+    static void blank(StringBuilder s, int from, int to) {
         for (int i = from; i < to; i++) s.setCharAt(i, GAP);
     }
 
@@ -1176,7 +1179,7 @@ final class SpokenEvents {
         return Math.min(7, "一二三四五六日天".indexOf(c) + 1);
     }
 
-    private static Integer number(String s) {
+    static Integer number(String s) {
         String t = s.trim().replace('兩', '二').replace('〇', '零').replace("廿", "二十");
         if (t.matches("\\d{1,4}")) return Integer.parseInt(t);
         String digits = "零一二三四五六七八九";
@@ -1188,16 +1191,19 @@ final class SpokenEvents {
     }
 
     /** Full-width signs, and the simplified or variant characters that change what is understood. */
+    private static final String VARIANTS = "：︰～〜點点设钟后两时号个礼周裏里间會会提醒台臺";
+    private static final String STANDARD = "::~~點點設鐘後兩時號個禮週裡里間會會提醒台台";
+
+    /** One form for characters that are written in several ways. */
+    static char same(char c) {
+        int i = VARIANTS.indexOf(c);
+        return c >= '０' && c <= '９' ? (char) (c - '０' + '0') : c == '\u3000' ? ' ' : i >= 0 ? STANDARD.charAt(i) : c;
+    }
+
     static String normalize(String s) {
         s = s.replaceAll("(?i)\\btomorrow\\b", "明天").replaceAll("(?i)\\btoday\\b", "今天");
         StringBuilder out = new StringBuilder();
-        String from = "：︰～〜點点设钟后两时号个礼周裏里间會会提醒台臺";
-        String to = "::~~點點設鐘後兩時號個禮週裡里間會會提醒台台";
-        for (char c : s.toCharArray()) {
-            int i = from.indexOf(c);
-            out.append(c >= '０' && c <= '９' ? (char) (c - '０' + '0') : c == '\r' || c == '\u3000' || c == GAP ? ' '
-                    : i >= 0 ? to.charAt(i) : c);
-        }
+        for (char c : s.toCharArray()) out.append(c == '\r' || c == GAP ? ' ' : same(c));
         return out.toString().replace("每晚", "每天晚上").replace("每早", "每天早上").replace("小时", "小時")
                 // 三到五點 is 三點到五點
                 .replaceAll("(?:(?<=" + WEEK + DAY + ")|(?<![週期拜月/點時:\\d一二三四五六七八九十零〇-]))(" + HOUR + ")(?=\\s*[到至~-]\\s*"

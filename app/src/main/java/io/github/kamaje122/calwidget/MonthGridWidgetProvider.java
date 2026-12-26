@@ -63,7 +63,7 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
     public static final int FONT_XLARGE = 3;
 
     public static final int DIM_PAST_DAYS = 0;     // 昨日往前降低飽和度
-    public static final int DIM_OUTSIDE_MONTH = 1; // 參考圖經典樣式（非當月日期字體微淡）
+    public static final int DIM_OUTSIDE_MONTH = 1; // 非當月的日期和行程變淡
     public static final int DIM_NONE = 2;          // 全部全彩
 
     public static final int TAP_DAY_OVERVIEW = 0;  // 開啟單日時間軸浮窗
@@ -1055,8 +1055,9 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
                 float right = Math.round((c + 1) * colW);
                 float centerX = (left + right) * 0.5f;
 
-                boolean desaturateCell = (dimMode == DIM_PAST_DAYS && isPast);
-                if (desaturateCell && alphaPct > 15) {
+                boolean fadedPast = dimMode == DIM_PAST_DAYS && isPast;
+                boolean faded = fadedPast || dimMode == DIM_OUTSIDE_MONTH && !inMonth && !isToday;
+                if (fadedPast && alphaPct > 15) {
                     int washAlpha = Math.round((isDark ? 38 : 13) * (alphaPct / 100f));
                     fillPaint.setColor(Color.argb(washAlpha, 0, 0, 0));
                     canvas.drawRect(left + gridStrokePx, top + gridStrokePx, right, bottom, fillPaint);
@@ -1159,18 +1160,18 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
                     int pillBottom = pillTop + Math.max(4, actualH);
                     rect.set(pLeft, pillTop, pRight, pillBottom);
 
-                    int pillBg = desaturateCell
+                    int pillBg = faded
                             ? AppTheme.pastPillColor(ev.color, refPalette)
                             : AppTheme.displayEventColor(ev.color, refPalette);
                     fillPaint.setColor(pillBg);
                     canvas.drawRoundRect(rect, pillRadius, pillRadius, fillPaint);
                     if (!contLeft) {
                         pLeft += Math.round(AppTheme.drawCalendarStripe(
-                                canvas, rect, pillRadius, ev, refPalette, desaturateCell, d, fillPaint));
+                                canvas, rect, pillRadius, ev, refPalette, faded, d, fillPaint));
                     }
 
                     if (pRight - pLeft > 8f * d && !TextUtils.isEmpty(ev.title)) {
-                        int pillFg = desaturateCell
+                        int pillFg = faded
                                 ? AppTheme.pastTextColorOnPill(ev.color, refPalette)
                                 : AppTheme.textColorOnPill(pillBg);
                         pillTextPaint.setColor(pillFg);
@@ -1200,7 +1201,7 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
                     float dotY = Math.min(bottom - 4.0f * d, yCursor + 4.4f * d);
                     float dotStartX = left + 5.2f * d;
                     float dotSpacing = 4.8f * d * Math.min(1.1f, cellScale);
-                    fillPaint.setColor(desaturateCell ? textPastDim : overflowDotColor);
+                    fillPaint.setColor(faded ? textPastDim : overflowDotColor);
                     for (int k = 0; k < 3; k++) {
                         canvas.drawCircle(dotStartX + k * dotSpacing, dotY, dotR, fillPaint);
                     }

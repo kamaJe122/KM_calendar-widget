@@ -793,7 +793,7 @@ public class MainActivity extends Activity {
         bodyOverlay.addView(fabPlus, fabLp);
 
         fabMic = new FrameLayout(this);
-        fabMic.setContentDescription("用說的新增行程");
+        fabMic.setContentDescription("用說的管理行程");
         fabMic.setElevation(dp(5));
         fabMic.setOnClickListener(v -> startActivityForResult(new Intent(this, VoiceEventActivity.class), REQ_VOICE));
         FrameLayout.LayoutParams micLp = new FrameLayout.LayoutParams(dp(46), dp(46), Gravity.BOTTOM | Gravity.END);

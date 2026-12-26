@@ -628,7 +628,7 @@ public class WidgetConfigActivity extends Activity {
             // Dimming / Saturation
             int curDim = MonthGridWidgetProvider.getDimMode(this, pid);
             dispCard.addView(makeCompactChipSection("日期飽和度樣式", new String[]{
-                    "經典(非當月字淡)", "昨日往前降飽和", "全部全彩"
+                    "非當月變淡", "昨天以前變淡", "全部全彩"
             }, new int[]{
                     MonthGridWidgetProvider.DIM_OUTSIDE_MONTH,
                     MonthGridWidgetProvider.DIM_PAST_DAYS,

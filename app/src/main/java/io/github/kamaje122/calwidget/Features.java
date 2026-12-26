@@ -61,7 +61,7 @@ final class Features {
             "編輯行程時，把這筆和當天後面的行程一起往後移。", true);
 
     static final Item VOICE = add("voice", GROUP_ACTIONS, "主畫面的麥克風按鈕",
-            "用說的新增行程。關閉後，長按 App 圖示和下拉快速設定的「語音行程」還是可以用。", true);
+            "用說的新增、修改、刪除、查詢行程。關閉後，長按 App 圖示和下拉快速設定的「語音行程」還是可以用。", true);
     static final Item REPEAT = add("repeat", GROUP_ACTIONS, "「重複」按鈕",
             "新增行程時可以設定每天、每週、每月或每年重複，也能順延假日。", true);
     static final Item TEMPLATE_CHIPS = add("templateChips", GROUP_ACTIONS, "新增行程時顯示範本",
