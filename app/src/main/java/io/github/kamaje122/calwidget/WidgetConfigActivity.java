@@ -52,13 +52,13 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /**
- * Systematic 4-Tab Settings Center ("設定中心"):
- * - Tab 0 [🧩 小工具]: Add desktop widgets (10×10 Full-Month & 5×2 Agenda) + Per-Widget Exclusive Display Settings
- * - Tab 1 [📅 日曆排序]: Calendar permissions, long-press drag-to-reorder (controls Month View All-Day order!), & per-target visibility
- * - Tab 2 [🎛️ 介面互動]: 1-Tap Pure Monochrome B&W Mode, Light/Dark theme, Long-Press Event Drag delay, & Reminders
- * - Tab 3 [☁️ 同步更新]: Google 1-Second Cloud Sync Diagnostics, Collapsible Notion Setup, & GitHub In-App Updater
+ * 設定中心, in two parts:
+ * - 全體設定: 介面互動, 日曆排序, 功能開關 and 同步更新, for the whole app. The page opens here.
+ * - 桌面小工具: first a list of the widgets and shortcuts, then the settings of the one that was tapped.
+ *   Nothing of a widget is shown before that, unless the page was opened from the widget itself.
  */
 public class WidgetConfigActivity extends Activity {
 
@@ -71,6 +71,7 @@ public class WidgetConfigActivity extends Activity {
     public static final int TAB_FEATURES = 4;
 
     private static final int PROFILE_APP_MAIN = -10;
+    private static final int NOTHING_CHOSEN = -999;
     private static final String[] DIM_LABELS = {"非當月變淡", "昨天以前變淡", "全部全彩"};
     private static final int[] DIM_MODES = {
             MonthGridWidgetProvider.DIM_OUTSIDE_MONTH,
@@ -88,11 +89,17 @@ public class WidgetConfigActivity extends Activity {
 
     private AppTheme.Palette palette;
     private boolean askedOnce;
-    private int activeTab = TAB_WIDGETS;
+    private int activeTab = TAB_INTERFACE;
+    private int lastGeneralTab = TAB_INTERFACE;
     private int configureWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID;
-    private int editingProfileId = -999;
-    private int calendarTargetProfileId = -999;
-    private String calendarTargetShortcutId = null;
+    /** The widget (or widget default) whose settings are shown, or NOTHING_CHOSEN. */
+    private int editingProfileId = NOTHING_CHOSEN;
+    /** The desktop shortcut whose settings are shown, or null. */
+    private String editingShortcutId = null;
+    /** Opened for one widget or shortcut: going back leaves the page instead of showing the list. */
+    private boolean openedForOne = false;
+    /** Brings the line below the name up to date after a calendar was ticked. */
+    private Runnable refreshChosenNote = () -> { };
 
     // Collapsible Notion token section when already connected (eliminates visual clutter!)
     private boolean notionTokenSectionExpanded = false;
@@ -110,9 +117,12 @@ public class WidgetConfigActivity extends Activity {
     private LinearLayout rootShell;
     private LinearLayout topHeader;
     private LinearLayout configStickyBar;
+    private LinearLayout sectionFrame;
+    private LinearLayout sectionBar;
     private LinearLayout tabBar;
     private ScrollView bodyScroll;
     private LinearLayout bodyContent;
+    private final BackGesture backToList = new BackGesture(this, this::showWidgetList);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -187,6 +197,12 @@ public class WidgetConfigActivity extends Activity {
     }
 
     @Override
+    public void onBackPressed() {
+        if (canGoBackToList()) showWidgetList();
+        else super.onBackPressed();
+    }
+
+    @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         if (GoogleCloudCalendarManager.handleActivityResult(this, requestCode, resultCode, data)) {
             rebuildAll();
@@ -227,9 +243,20 @@ public class WidgetConfigActivity extends Activity {
         rootShell.addView(configStickyBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        sectionBar = new LinearLayout(this);
+        sectionBar.setOrientation(LinearLayout.HORIZONTAL);
+        sectionBar.setPadding(dp(3), dp(3), dp(3), dp(3));
+        LinearLayout.LayoutParams sectionLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+        sectionLp.setMargins(dp(14), dp(4), dp(14), dp(8));
+        sectionFrame = new LinearLayout(this);
+        sectionFrame.addView(sectionBar, sectionLp);
+        rootShell.addView(sectionFrame, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         tabBar = new LinearLayout(this);
         tabBar.setOrientation(LinearLayout.HORIZONTAL);
-        tabBar.setPadding(dp(10), dp(4), dp(10), dp(8));
+        tabBar.setPadding(dp(10), 0, dp(10), 0);
         rootShell.addView(tabBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -265,66 +292,90 @@ public class WidgetConfigActivity extends Activity {
                 CalendarWidgetProvider.ensureWidgetInitialized(this, configureWidgetId);
             }
             editingProfileId = configureWidgetId;
-            calendarTargetProfileId = configureWidgetId;
-            calendarTargetShortcutId = null;
+            editingShortcutId = null;
+            openedForOne = true;
             activeTab = TAB_WIDGETS;
 
             Intent resultValue = new Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, configureWidgetId);
             setResult(RESULT_OK, resultValue);
         } else {
             configureWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID;
-            if (intent != null && intent.hasExtra(EXTRA_TARGET_SHORTCUT_ID)) {
-                String scId = intent.getStringExtra(EXTRA_TARGET_SHORTCUT_ID);
-                if (!TextUtils.isEmpty(scId) && ShortcutProfileManager.getProfile(this, scId) != null) {
-                    calendarTargetShortcutId = scId;
-                }
-            }
+            String shortcutId = intent != null ? intent.getStringExtra(EXTRA_TARGET_SHORTCUT_ID) : null;
             Uri dataUri = intent != null ? intent.getData() : null;
             if (dataUri != null && "kmcal".equals(dataUri.getScheme())) {
                 activeTab = TAB_SYNC_UPDATE;
-            } else if (intent != null && intent.hasExtra(EXTRA_INITIAL_TAB)) {
-                int reqTab = intent.getIntExtra(EXTRA_INITIAL_TAB, TAB_WIDGETS);
-                activeTab = reqTab >= TAB_WIDGETS && reqTab <= TAB_FEATURES ? reqTab : TAB_WIDGETS;
-            } else if (firstCreate) {
+            } else if (!TextUtils.isEmpty(shortcutId) && ShortcutProfileManager.getProfile(this, shortcutId) != null) {
                 activeTab = TAB_WIDGETS;
+                editingProfileId = NOTHING_CHOSEN;
+                editingShortcutId = shortcutId;
+                openedForOne = true;
+            } else if (intent != null && intent.hasExtra(EXTRA_INITIAL_TAB)) {
+                int reqTab = intent.getIntExtra(EXTRA_INITIAL_TAB, TAB_INTERFACE);
+                activeTab = reqTab >= TAB_WIDGETS && reqTab <= TAB_FEATURES ? reqTab : TAB_INTERFACE;
+                clearChoice();
+            } else if (firstCreate) {
+                activeTab = TAB_INTERFACE;
             }
             ensureValidProfileSelections();
         }
+        if (activeTab != TAB_WIDGETS) lastGeneralTab = activeTab;
     }
 
     private void ensureValidProfileSelections() {
-        int[] monthIds = MonthGridWidgetProvider.getActiveWidgetIds(this);
-        int[] listIds = CalendarWidgetProvider.getActiveWidgetIds(this);
-
-        boolean validEdit = (editingProfileId == CalendarWidgetProvider.PROFILE_DEFAULT
-                || editingProfileId == MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT);
-        for (int id : monthIds) {
+        boolean validEdit = editingProfileId == CalendarWidgetProvider.PROFILE_DEFAULT
+                || editingProfileId == MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT
+                || (configureWidgetId > 0 && editingProfileId == configureWidgetId);
+        for (int id : MonthGridWidgetProvider.getActiveWidgetIds(this)) {
             MonthGridWidgetProvider.ensureInitialized(this, id);
             if (id == editingProfileId) validEdit = true;
         }
-        for (int id : listIds) {
+        for (int id : CalendarWidgetProvider.getActiveWidgetIds(this)) {
             CalendarWidgetProvider.ensureWidgetInitialized(this, id);
             if (id == editingProfileId) validEdit = true;
         }
-        if (!validEdit) {
-            if (monthIds.length > 0) editingProfileId = monthIds[0];
-            else if (listIds.length > 0) editingProfileId = listIds[0];
-            else editingProfileId = MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT;
+        if (!validEdit) editingProfileId = NOTHING_CHOSEN; // removed from the desktop meanwhile
+        if (editingShortcutId != null && ShortcutProfileManager.getProfile(this, editingShortcutId) == null) {
+            editingShortcutId = null;
         }
+    }
 
-        if (!TextUtils.isEmpty(calendarTargetShortcutId)
-                && ShortcutProfileManager.getProfile(this, calendarTargetShortcutId) == null) {
-            calendarTargetShortcutId = null;
-        }
+    private boolean somethingChosen() {
+        return editingProfileId != NOTHING_CHOSEN || editingShortcutId != null;
+    }
 
-        if (calendarTargetProfileId == -999) {
-            calendarTargetProfileId = configureWidgetId > 0 ? configureWidgetId : PROFILE_APP_MAIN;
-        } else if (calendarTargetProfileId > 0) {
-            boolean stillExists = false;
-            for (int id : monthIds) if (id == calendarTargetProfileId) stillExists = true;
-            for (int id : listIds) if (id == calendarTargetProfileId) stillExists = true;
-            if (!stillExists) calendarTargetProfileId = PROFILE_APP_MAIN;
-        }
+    private void clearChoice() {
+        editingProfileId = NOTHING_CHOSEN;
+        editingShortcutId = null;
+        openedForOne = false;
+    }
+
+    private void chooseWidget(int profileId) {
+        clearChoice();
+        editingProfileId = profileId;
+        showTab(TAB_WIDGETS);
+    }
+
+    private void chooseShortcut(String shortcutId) {
+        clearChoice();
+        editingShortcutId = shortcutId;
+        showTab(TAB_WIDGETS);
+    }
+
+    private void showWidgetList() {
+        clearChoice();
+        showTab(TAB_WIDGETS);
+    }
+
+    private boolean canGoBackToList() {
+        return activeTab == TAB_WIDGETS && somethingChosen() && !openedForOne;
+    }
+
+    private void showTab(int tab) {
+        activeTab = tab;
+        if (tab != TAB_WIDGETS) lastGeneralTab = tab;
+        bodyScroll.scrollTo(0, 0);
+        rebuildTabBar();
+        rebuildActiveTabBody();
     }
 
     private void finishWidgetConfiguration() {
@@ -338,13 +389,6 @@ public class WidgetConfigActivity extends Activity {
         finish();
     }
 
-    private void toggleMonochromeMode() {
-        boolean next = !AppPrefs.isMonochromeMode(this);
-        AppPrefs.setMonochromeMode(this, next);
-        CalendarWidgetProvider.updateAll(this);
-        rebuildAll();
-    }
-
     // ======================== MASTER UI REBUILDER ========================
 
     private void rebuildAll() {
@@ -355,6 +399,7 @@ public class WidgetConfigActivity extends Activity {
         // System Bars & Shell Background
         rootShell.setBackgroundColor(palette.bgCanvas);
         topHeader.setBackgroundColor(palette.bgAppBar);
+        sectionFrame.setBackgroundColor(palette.bgAppBar);
         tabBar.setBackgroundColor(palette.bgAppBar);
         View div = rootShell.findViewWithTag("shell_divider");
         if (div != null) div.setBackgroundColor(palette.divider);
@@ -388,7 +433,11 @@ public class WidgetConfigActivity extends Activity {
         backBtn.setTypeface(Typeface.DEFAULT_BOLD);
         backBtn.setTextColor(palette.textPrimary);
         backBtn.setGravity(Gravity.CENTER);
-        backBtn.setOnClickListener(v -> finishWidgetConfiguration());
+        backBtn.setContentDescription(configureWidgetId > 0 ? "關閉" : "返回");
+        backBtn.setOnClickListener(v -> {
+            if (configureWidgetId <= 0 && canGoBackToList()) showWidgetList();
+            else finishWidgetConfiguration();
+        });
         topHeader.addView(backBtn, new LinearLayout.LayoutParams(dp(38), dp(38)));
 
         LinearLayout titleCol = new LinearLayout(this);
@@ -412,14 +461,6 @@ public class WidgetConfigActivity extends Activity {
         titleCol.addView(subTv);
         topHeader.addView(titleCol, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        // 1-Tap Monochrome Quick Toggle Pill right in Top Bar
-        boolean mono = palette.isMonochrome;
-        TextView monoBtn = makePillButton(
-                mono ? "◐ 黑白模式：開" : "◐ 極簡黑白",
-                mono,
-                this::toggleMonochromeMode);
-        topHeader.addView(monoBtn);
     }
 
     private void rebuildConfigStickyBar() {
@@ -432,9 +473,8 @@ public class WidgetConfigActivity extends Activity {
         configStickyBar.setBackgroundColor(palette.chipBg);
 
         TextView info = new TextView(this);
-        info.setText("專屬設定：" + CalendarWidgetProvider.getWidgetName(this, editingProfileId));
+        info.setText("改了會馬上套用到桌面");
         info.setTextSize(13f);
-        info.setTypeface(Typeface.DEFAULT_BOLD);
         info.setTextColor(palette.textPrimary);
         info.setMaxLines(1);
         info.setEllipsize(TextUtils.TruncateAt.END);
@@ -446,49 +486,68 @@ public class WidgetConfigActivity extends Activity {
     }
 
     private void rebuildTabBar() {
+        sectionBar.removeAllViews();
+        sectionBar.setBackground(CalendarDialogs.roundedBg(palette.chipBg, dp(12)));
+        addSection("全體設定", activeTab != TAB_WIDGETS, () -> showTab(lastGeneralTab));
+        addSection("桌面小工具", activeTab == TAB_WIDGETS, () -> showTab(TAB_WIDGETS));
+
         tabBar.removeAllViews();
+        tabBar.setVisibility(activeTab == TAB_WIDGETS ? View.GONE : View.VISIBLE);
         boolean hasUpdate = latestRelease != null && latestRelease.hasNewerUpdate;
-        addMainTabItem(TAB_WIDGETS, "🧩 小工具");
-        addMainTabItem(TAB_CALENDARS, "📅 日曆排序");
+        addMainTabItem(TAB_INTERFACE, "介面互動");
+        addMainTabItem(TAB_CALENDARS, "日曆排序");
         addMainTabItem(TAB_FEATURES, "功能開關");
-        addMainTabItem(TAB_INTERFACE, "🎛️ 介面互動");
-        addMainTabItem(TAB_SYNC_UPDATE, hasUpdate ? "☁️ 同步更新•" : "☁️ 同步更新");
+        addMainTabItem(TAB_SYNC_UPDATE, hasUpdate ? "同步更新 •" : "同步更新");
+    }
+
+    private void addSection(String label, boolean selected, Runnable show) {
+        TextView tab = new TextView(this);
+        tab.setText(label);
+        tab.setTextSize(14.5f);
+        tab.setMaxLines(1);
+        tab.setGravity(Gravity.CENTER);
+        tab.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        tab.setTextColor(selected ? palette.textPrimary : palette.textSecondary);
+        tab.setSelected(selected);
+        if (selected) {
+            GradientDrawable thumb = CalendarDialogs.roundedBg(palette.isMonochrome ? palette.drawerActivePill
+                    : palette.isDark ? 0xFF55544F : palette.bgCell, dp(9));
+            thumb.setStroke(Math.max(1, dp(1)), palette.gridBorder);
+            tab.setBackground(thumb);
+            if (palette.isMonochrome) tab.setTextColor(palette.drawerActiveText);
+        } else {
+            tab.setOnClickListener(v -> show.run());
+        }
+        sectionBar.addView(tab, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
     }
 
     private void addMainTabItem(final int tabId, String label) {
         boolean selected = (activeTab == tabId);
-        TextView tab = new TextView(this);
-        tab.setText(AppTheme.plainLabel(label));
-        tab.setTextSize(12.8f);
-        tab.setAutoSizeTextTypeUniformWithConfiguration(8, 13, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
-        tab.setTypeface(Typeface.DEFAULT_BOLD);
-        tab.setGravity(Gravity.CENTER);
-        tab.setPadding(dp(2), dp(4), dp(2), dp(4));
-        tab.setMaxLines(1);
-
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(10));
-        bg.setColor(selected ? palette.drawerActivePill : palette.chipBg);
-        tab.setBackground(bg);
-        tab.setTextColor(selected ? palette.drawerActiveText : palette.textPrimary);
-
+        LinearLayout tab = new LinearLayout(this);
+        tab.setOrientation(LinearLayout.VERTICAL);
+        tab.setSelected(selected);
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setAutoSizeTextTypeUniformWithConfiguration(8, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        tv.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        tv.setGravity(Gravity.CENTER);
+        tv.setMaxLines(1);
+        tv.setTextColor(selected ? palette.textPrimary : palette.textSecondary);
+        tab.addView(tv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        View line = new View(this);
+        if (selected) line.setBackgroundColor(palette.selectedStroke);
+        LinearLayout.LayoutParams lineLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3));
+        lineLp.setMargins(dp(8), 0, dp(8), 0);
+        tab.addView(line, lineLp);
         tab.setOnClickListener(v -> {
-            if (activeTab != tabId) {
-                activeTab = tabId;
-                bodyScroll.scrollTo(0, 0);
-                rebuildTabBar();
-                rebuildActiveTabBody();
-            }
+            if (activeTab != tabId) showTab(tabId);
         });
-
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                0, dp(40), 1f);
-        lp.setMargins(dp(2), 0, dp(2), 0);
-        tabBar.addView(tab, lp);
+        tabBar.addView(tab, new LinearLayout.LayoutParams(0, dp(44), 1f));
     }
 
     private void rebuildActiveTabBody() {
         bodyContent.removeAllViews();
+        backToList.setEnabled(canGoBackToList());
         switch (activeTab) {
             case TAB_WIDGETS:
                 buildTabWidgets();
@@ -509,70 +568,177 @@ public class WidgetConfigActivity extends Activity {
     }
 
     // =========================================================================
-    // TAB 0: 🧩 小工具（新增桌面小工具 ＆ 個別小工具專屬顯示設定）
+    // 桌面小工具: the list, then the settings of the chosen widget or shortcut
     // =========================================================================
 
     private void buildTabWidgets() {
-        // 1. Compact Pin Row (Hidden when already inside single-widget reconfigure flow to save space!)
-        if (configureWidgetId <= 0) {
-            LinearLayout pinCard = makeCard();
-            pinCard.addView(makeCardTitle("📌 新增小工具到桌面"));
-            LinearLayout pinRow = makeEqualRow();
-            addEqualButton(pinRow, "＋ 全月曆 (最高10×10)", true, () -> requestPin(MonthGridWidgetProvider.class));
-            addEqualButton(pinRow, "＋ 5×2 月曆清單", false, () -> requestPin(CalendarWidgetProvider.class));
-            pinCard.addView(pinRow);
-            bodyContent.addView(pinCard);
-
-            buildShortcutProfilesCard();
+        if (editingShortcutId != null) {
+            buildShortcutSettings(ShortcutProfileManager.getProfile(this, editingShortcutId));
+        } else if (editingProfileId != NOTHING_CHOSEN) {
+            buildWidgetSettings();
+        } else {
+            buildWidgetList();
         }
+    }
 
-        // 2. Per-Widget Selector & Quick Actions Card
-        LinearLayout selCard = makeCard();
+    private void buildWidgetList() {
+        LinearLayout card = makeCard();
+        card.addView(makeCardTitle("選一個小工具來設定"));
         int[] monthIds = MonthGridWidgetProvider.getActiveWidgetIds(this);
         int[] listIds = CalendarWidgetProvider.getActiveWidgetIds(this);
-        int totalActive = monthIds.length + listIds.length;
-
-        selCard.addView(makeCardTitle("🎯 選取要個別調整的小工具"));
-
-        LinearLayout pillsRow = new LinearLayout(this);
-        pillsRow.setOrientation(LinearLayout.HORIZONTAL);
-        for (int id : monthIds) {
-            addWidgetProfilePill(pillsRow, id, "🗓️ " + CalendarWidgetProvider.getWidgetName(this, id));
+        if (monthIds.length + listIds.length == 0) {
+            card.addView(makeSubtleNote("桌面上還沒有小工具。用下面的按鈕放一個，再回來設定。"));
         }
-        for (int id : listIds) {
-            addWidgetProfilePill(pillsRow, id, "📋 " + CalendarWidgetProvider.getWidgetName(this, id));
-        }
-        addWidgetProfilePill(pillsRow, MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT, "🗓️ 模板(全月曆)");
-        addWidgetProfilePill(pillsRow, CalendarWidgetProvider.PROFILE_DEFAULT, "📋 模板(5×2)");
-        selCard.addView(wrapHScroll(pillsRow));
+        for (int id : monthIds) addWidgetPick(card, id);
+        for (int id : listIds) addWidgetPick(card, id);
 
-        LinearLayout actionRow = makeEqualRow();
-        actionRow.setPadding(0, dp(8), 0, 0);
-        if (editingProfileId > 0) {
-            addEqualButton(actionRow, "✏️ 改名", false, this::showRenameWidgetDialog);
-        }
-        if (totalActive > 1) {
-            addEqualButton(actionRow, "📋 套用全部", false, this::confirmCopyToAllWidgets);
-        }
-        int visCount = countVisibleCalendarsForProfile(editingProfileId);
-        addEqualButton(actionRow, "📅 勾選日曆 (" + visCount + ") →", true, () -> {
-            calendarTargetShortcutId = null;
-            calendarTargetProfileId = editingProfileId;
-            activeTab = TAB_CALENDARS;
-            bodyScroll.scrollTo(0, 0);
-            rebuildTabBar();
-            rebuildActiveTabBody();
-        });
-        selCard.addView(actionRow);
-        bodyContent.addView(selCard);
+        LinearLayout pinRow = makeEqualRow();
+        pinRow.setPadding(0, dp(12), 0, 0);
+        addEqualButton(pinRow, "＋ 放全月曆", false, () -> requestPin(MonthGridWidgetProvider.class));
+        addEqualButton(pinRow, "＋ 放 5×2 清單", false, () -> requestPin(CalendarWidgetProvider.class));
+        card.addView(pinRow);
+        bodyContent.addView(card);
 
-        // 3. Exclusive Display Settings Card for Selected Widget (ultra-compact, zero clutter!)
-        LinearLayout dispCard = makeCard();
-        String targetName = CalendarWidgetProvider.getWidgetName(this, editingProfileId);
-        boolean isMonth = MonthGridWidgetProvider.isMonthGridWidget(this, editingProfileId);
-        dispCard.addView(makeCardTitle("✨ 專屬顯示設定 — " + targetName));
+        LinearLayout scCard = makeCard();
+        scCard.addView(makeCardTitle("專屬桌面捷徑"));
+        List<ShortcutProfileManager.ShortcutProfile> profiles = ShortcutProfileManager.loadProfiles(this);
+        scCard.addView(makeSubtleNote("桌面上另外放一顆圖示，點開就是自己的日曆清單和檢視方式，不影響平常的行事曆。"));
+        for (ShortcutProfileManager.ShortcutProfile p : profiles) {
+            addPickRow(scCard, makeShortcutBadge(p), p.label, describeShortcut(p), () -> chooseShortcut(p.id));
+        }
+        LinearLayout newRow = makeEqualRow();
+        newRow.setPadding(0, dp(12), 0, 0);
+        addEqualButton(newRow, "＋ 新增捷徑", false, () ->
+                ShortcutProfileManager.showCreateOrEditDialog(this, palette, null, (saved, isNew) -> {
+                    chooseShortcut(saved.id);
+                    Toast.makeText(this,
+                            "✅ 已建立「" + saved.displayTitle() + "」並送出桌面捷徑！請勾選它要顯示的日曆清單",
+                            Toast.LENGTH_LONG).show();
+                }));
+        scCard.addView(newRow);
+        bodyContent.addView(scCard);
 
+        LinearLayout defCard = makeCard();
+        defCard.addView(makeCardTitle("之後新放的小工具"));
+        defCard.addView(makeSubtleNote("新放到桌面的小工具，一開始就照這裡的樣子。已經在桌面上的不會改變。"));
+        addWidgetPick(defCard, MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT);
+        addWidgetPick(defCard, CalendarWidgetProvider.PROFILE_DEFAULT);
+        bodyContent.addView(defCard);
+    }
+
+    private void addWidgetPick(LinearLayout card, int profileId) {
+        addPickRow(card, makeWidgetBadge(profileId), CalendarWidgetProvider.getWidgetName(this, profileId),
+                "顯示 " + countVisibleCalendarsForProfile(profileId) + " 個日曆", () -> chooseWidget(profileId));
+    }
+
+    /** A line of the list: tapping it opens the settings of that widget or shortcut. */
+    private void addPickRow(LinearLayout card, View badge, String title, String subtitle, Runnable open) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(60));
+        row.setPadding(0, dp(6), 0, dp(6));
+        row.addView(badge, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        LinearLayout.LayoutParams textLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        textLp.setMarginStart(dp(12));
+        row.addView(makeNameAndNote(title, subtitle), textLp);
+        TextView more = makeRowMark("›");
+        more.setTextSize(20f);
+        more.setTextColor(palette.textSecondary);
+        row.addView(more);
+        row.setOnClickListener(v -> open.run());
+        card.addView(row);
+    }
+
+    private LinearLayout makeNameAndNote(String title, String note) {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        TextView nameTv = new TextView(this);
+        nameTv.setText(title);
+        nameTv.setTextSize(15f);
+        nameTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        nameTv.setTextColor(palette.textPrimary);
+        nameTv.setMaxLines(2);
+        nameTv.setEllipsize(TextUtils.TruncateAt.END);
+        col.addView(nameTv);
+        TextView noteTv = new TextView(this);
+        noteTv.setText(note);
+        noteTv.setTextSize(12.5f);
+        noteTv.setTextColor(palette.textSecondary);
+        col.addView(noteTv);
+        return col;
+    }
+
+    private View makeWidgetBadge(int profileId) {
+        View icon = new LineIconView(this, MonthGridWidgetProvider.isMonthGridWidget(this, profileId)
+                ? LineIconView.CALENDAR : LineIconView.NOTE, palette.textPrimary);
+        icon.setBackground(CalendarDialogs.roundedBg(palette.chipBg, dp(10)));
+        return icon;
+    }
+
+    private View makeShortcutBadge(ShortcutProfileManager.ShortcutProfile p) {
+        TextView badge = new TextView(this);
+        badge.setText(p.emoji);
+        badge.setTextSize(16f);
+        badge.setGravity(Gravity.CENTER);
+        badge.setBackground(CalendarDialogs.roundedBg(
+                palette.isMonochrome ? palette.drawerActivePill : p.accentColor, dp(10)));
+        return badge;
+    }
+
+    private String describeShortcut(ShortcutProfileManager.ShortcutProfile p) {
+        return "顯示 " + ShortcutProfileManager.countVisibleCalendars(this, p.id) + " 個日曆，打開先看「"
+                + ShortcutProfileManager.viewModeLabel(ShortcutProfileManager.getViewMode(this, p.id)) + "」";
+    }
+
+    /** What is being set, with its own actions below. */
+    private LinearLayout addChosenCard(View badge, String title, Supplier<String> note) {
+        TextView back = new TextView(this);
+        back.setText("‹ 全部小工具與捷徑");
+        back.setTextSize(14f);
+        back.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        back.setTextColor(palette.isMonochrome ? palette.textPrimary : palette.selectedStroke);
+        back.setGravity(Gravity.CENTER_VERTICAL);
+        back.setMinHeight(dp(44));
+        back.setPadding(dp(6), 0, dp(12), dp(4));
+        back.setOnClickListener(v -> showWidgetList());
+        bodyContent.addView(back, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout card = makeCard();
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(badge, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        LinearLayout.LayoutParams textLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        textLp.setMarginStart(dp(12));
+        LinearLayout text = makeNameAndNote(title, note.get());
+        refreshChosenNote = () -> ((TextView) text.getChildAt(1)).setText(note.get());
+        row.addView(text, textLp);
+        card.addView(row);
+        bodyContent.addView(card);
+        return card;
+    }
+
+    private void buildWidgetSettings() {
         final int pid = editingProfileId;
+        boolean isMonth = MonthGridWidgetProvider.isMonthGridWidget(this, pid);
+        LinearLayout top = addChosenCard(makeWidgetBadge(pid), CalendarWidgetProvider.getWidgetName(this, pid),
+                () -> "顯示 " + countVisibleCalendarsForProfile(pid) + " 個日曆");
+        LinearLayout calendars = makeCalendarChecklistCard(pid, null);
+        LinearLayout actionRow = makeEqualRow();
+        actionRow.setPadding(0, dp(12), 0, 0);
+        addEqualButton(actionRow, "勾選日曆", false, () -> bodyScroll.smoothScrollTo(0, calendars.getTop()));
+        if (pid > 0) addEqualButton(actionRow, "改名", false, this::showRenameWidgetDialog);
+        int others = MonthGridWidgetProvider.getActiveWidgetIds(this).length
+                + CalendarWidgetProvider.getActiveWidgetIds(this).length - (pid > 0 ? 1 : 0);
+        if (others > 0) addEqualButton(actionRow, "套用全部", false, this::confirmCopyToAllWidgets);
+        top.addView(actionRow);
+
+        LinearLayout dispCard = makeCard();
+        dispCard.addView(makeCardTitle("顯示方式"));
         if (isMonth) {
             // Theme
             int curTheme = MonthGridWidgetProvider.getThemeMode(this, pid);
@@ -638,7 +804,7 @@ public class WidgetConfigActivity extends Activity {
                 CalendarWidgetProvider.updateWidget(this, pid);
                 rebuildActiveTabBody();
             }));
-            dispCard.addView(makeSubtleNote("這裡只改桌面小工具。App 裡的月曆，請到「介面互動」調整。"));
+            dispCard.addView(makeSubtleNote("App 裡的月曆是另一個設定，在「全體設定 → 介面互動」。"));
 
             // Day Tap Action
             int curTap = MonthGridWidgetProvider.getDayTapAction(this, pid);
@@ -706,7 +872,9 @@ public class WidgetConfigActivity extends Activity {
                     }));
         }
         bodyContent.addView(dispCard);
-        if (!MonthGridWidgetProvider.isMonthGridWidget(this, pid)) bodyContent.addView(makeExtrasCard(pid));
+        if (!isMonth) bodyContent.addView(makeExtrasCard(pid));
+        addPermissionCardIfNeeded();
+        bodyContent.addView(calendars);
     }
 
     /** What can be added above the agenda of a 5×2 widget. */
@@ -785,114 +953,40 @@ public class WidgetConfigActivity extends Activity {
                 .show();
     }
 
-    private void buildShortcutProfilesCard() {
-        LinearLayout scCard = makeCard();
-        LinearLayout headerRow = new LinearLayout(this);
-        headerRow.setOrientation(LinearLayout.HORIZONTAL);
-        headerRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = makeCardTitle("📌 專屬桌面捷徑 Icon（獨立清單分身）");
-        headerRow.addView(title, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        headerRow.addView(makePillButton("＋ 新增捷徑 Icon", true, () ->
-                ShortcutProfileManager.showCreateOrEditDialog(this, palette, null, (saved, isNew) -> {
-                    calendarTargetShortcutId = saved.id;
-                    activeTab = TAB_CALENDARS;
-                    bodyScroll.scrollTo(0, 0);
-                    rebuildTabBar();
-                    rebuildActiveTabBody();
-                    Toast.makeText(this,
-                            "✅ 已建立「" + saved.displayTitle() + "」並送出桌面捷徑！請勾選它要顯示的日曆清單",
-                            Toast.LENGTH_LONG).show();
-                })));
-        scCard.addView(headerRow);
+    private void buildShortcutSettings(ShortcutProfileManager.ShortcutProfile p) {
+        LinearLayout card = addChosenCard(makeShortcutBadge(p), p.label, () -> describeShortcut(p));
+        LinearLayout btnRow = makeEqualRow();
+        btnRow.setPadding(0, dp(12), 0, 0);
+        addEqualButton(btnRow, "開啟", false, () -> ShortcutProfileManager.openShortcutPreview(this, p.id));
+        addEqualButton(btnRow, "放到桌面", false, () -> {
+            if (ShortcutProfileManager.requestPinToHomeScreen(this, p)) {
+                Toast.makeText(this, "📌 已請求將「" + p.label + "」釘選到主畫面", Toast.LENGTH_SHORT).show();
+            }
+        });
+        addEqualButton(btnRow, "編輯", false, () ->
+                ShortcutProfileManager.showCreateOrEditDialog(this, palette, p,
+                        (saved, isNew) -> rebuildActiveTabBody()));
+        addEqualButton(btnRow, "刪除", false, () -> confirmDeleteShortcutProfile(p));
+        card.addView(btnRow);
 
-        scCard.addView(makeSubtleNote(
-                "在手機主畫面建立一或多顆專屬 Icon（例如「工作專用」、「Notion 專案」），點開即擁有獨立記憶的日曆清單與檢視模式；離開後按原本 App 圖示或小工具進入，一律照平常規則走！"));
+        card.addView(makeCardDivider());
+        int entry = ShortcutProfileManager.appEntryOf(this, p.id);
+        card.addView(makeSwitchRow(entry == 0 ? "在 App 清單顯示"
+                : "在 App 清單顯示（" + ShortcutProfileManager.appEntryName(this, entry) + "）", entry > 0, on -> {
+            if (!ShortcutProfileManager.setShownAsApp(this, p.id, on)) {
+                Toast.makeText(this, "App 清單最多放 " + ShortcutProfileManager.APP_ENTRIES + " 個，請先關掉另一個",
+                        Toast.LENGTH_LONG).show();
+            } else if (on) {
+                Toast.makeText(this, "已加到 App 清單，名稱是「" + ShortcutProfileManager.appEntryName(this,
+                        ShortcutProfileManager.appEntryOf(this, p.id)) + "」", Toast.LENGTH_LONG).show();
+            }
+            rebuildActiveTabBody();
+        }));
+        card.addView(makeSubtleNote("想用桌面手勢叫出來：先打開這個開關，再到桌面的手勢設定選那個 App。"
+                + "手勢設定裡如果有「捷徑」，也可以直接選「" + getString(R.string.pick_view_label) + "」。"));
 
-        List<ShortcutProfileManager.ShortcutProfile> profiles = ShortcutProfileManager.loadProfiles(this);
-        for (ShortcutProfileManager.ShortcutProfile p : profiles) {
-            scCard.addView(makeCardDivider());
-
-            LinearLayout itemRow = new LinearLayout(this);
-            itemRow.setOrientation(LinearLayout.HORIZONTAL);
-            itemRow.setGravity(Gravity.CENTER_VERTICAL);
-            itemRow.setPadding(0, dp(4), 0, dp(4));
-
-            TextView badge = new TextView(this);
-            badge.setText(p.emoji);
-            badge.setTextSize(15f);
-            badge.setGravity(Gravity.CENTER);
-            GradientDrawable bBg = new GradientDrawable();
-            bBg.setCornerRadius(dp(10));
-            bBg.setColor(palette.isMonochrome ? palette.drawerActivePill : p.accentColor);
-            badge.setBackground(bBg);
-            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(dp(34), dp(34));
-            bLp.setMarginEnd(dp(10));
-            itemRow.addView(badge, bLp);
-
-            LinearLayout metaCol = new LinearLayout(this);
-            metaCol.setOrientation(LinearLayout.VERTICAL);
-            TextView nameTv = new TextView(this);
-            nameTv.setText(p.label);
-            nameTv.setTextSize(14f);
-            nameTv.setTypeface(Typeface.DEFAULT_BOLD);
-            nameTv.setTextColor(palette.textPrimary);
-            metaCol.addView(nameTv);
-
-            int vis = ShortcutProfileManager.countVisibleCalendars(this, p.id);
-            int curVm = ShortcutProfileManager.getViewMode(this, p.id);
-            TextView subTv = new TextView(this);
-            subTv.setText("顯示 " + vis + " 個清單 · 檢視：" + ShortcutProfileManager.viewModeLabel(curVm));
-            subTv.setTextSize(11.5f);
-            subTv.setTextColor(palette.textSecondary);
-            metaCol.addView(subTv);
-
-            itemRow.addView(metaCol, new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            scCard.addView(itemRow);
-
-            LinearLayout btnRow = makeEqualRow();
-            btnRow.setPadding(0, dp(4), 0, 0);
-            addEqualButton(btnRow, "📅 勾選 (" + vis + ")", true, () -> {
-                calendarTargetShortcutId = p.id;
-                activeTab = TAB_CALENDARS;
-                bodyScroll.scrollTo(0, 0);
-                rebuildTabBar();
-                rebuildActiveTabBody();
-            });
-            addEqualButton(btnRow, "🚀 開啟", false,
-                    () -> ShortcutProfileManager.openShortcutPreview(this, p.id));
-            addEqualButton(btnRow, "📌 釘選", false, () -> {
-                if (ShortcutProfileManager.requestPinToHomeScreen(this, p)) {
-                    Toast.makeText(this, "📌 已請求將「" + p.label + "」釘選到主畫面", Toast.LENGTH_SHORT).show();
-                }
-            });
-            addEqualButton(btnRow, "編輯", false, () ->
-                    ShortcutProfileManager.showCreateOrEditDialog(this, palette, p,
-                            (saved, isNew) -> rebuildActiveTabBody()));
-            addEqualButton(btnRow, "刪除", false, () -> confirmDeleteShortcutProfile(p));
-            scCard.addView(btnRow);
-
-            int entry = ShortcutProfileManager.appEntryOf(this, p.id);
-            scCard.addView(makeSwitchRow(entry == 0 ? "在 App 清單顯示"
-                    : "在 App 清單顯示（" + ShortcutProfileManager.appEntryName(this, entry) + "）", entry > 0, on -> {
-                if (!ShortcutProfileManager.setShownAsApp(this, p.id, on)) {
-                    Toast.makeText(this, "App 清單最多放 " + ShortcutProfileManager.APP_ENTRIES + " 個，請先關掉另一個",
-                            Toast.LENGTH_LONG).show();
-                } else if (on) {
-                    Toast.makeText(this, "已加到 App 清單，名稱是「" + ShortcutProfileManager.appEntryName(this,
-                            ShortcutProfileManager.appEntryOf(this, p.id)) + "」", Toast.LENGTH_LONG).show();
-                }
-                rebuildActiveTabBody();
-            }));
-        }
-        if (!profiles.isEmpty()) {
-            scCard.addView(makeCardDivider());
-            scCard.addView(makeSubtleNote("想用桌面手勢叫出來：先開「在 App 清單顯示」，再到桌面的手勢設定選那個 App。"
-                    + "手勢設定裡如果有「捷徑」，也可以直接選「" + getString(R.string.pick_view_label) + "」。"));
-        }
-
-        bodyContent.addView(scCard);
+        addPermissionCardIfNeeded();
+        bodyContent.addView(makeCalendarChecklistCard(PROFILE_APP_MAIN, p.id));
     }
 
     private void confirmDeleteShortcutProfile(ShortcutProfileManager.ShortcutProfile p) {
@@ -901,24 +995,25 @@ public class WidgetConfigActivity extends Activity {
                 .setMessage("確定要刪除「" + p.displayTitle() + "」專屬捷徑設定嗎？（不會刪除任何日曆或 Notion 行程）")
                 .setPositiveButton("刪除", (d, w) -> {
                     ShortcutProfileManager.deleteProfile(this, p.id);
-                    if (p.id.equals(calendarTargetShortcutId)) {
-                        calendarTargetShortcutId = null;
-                    }
-                    rebuildAll();
+                    showWidgetList();
                 })
                 .setNegativeButton("取消", null)
                 .show();
     }
 
     // =========================================================================
-    // TAB 1: 📅 日曆排序（權限 · 長按拖曳更改月視曆全天排序 · 各對象勾選）
+    // 全體設定 → 日曆排序（權限 · 新增行程的預設日曆 · App 要顯示的日曆與排序）
     // =========================================================================
 
     private void buildTabCalendarsAndOrder() {
-        boolean granted = hasCalPermission();
+        addPermissionCardIfNeeded();
+        bodyContent.addView(makeDefaultCreateCalendarCard());
+        bodyContent.addView(makeListedCalendarsCard());
+        bodyContent.addView(makeCalendarChecklistCard(PROFILE_APP_MAIN, null));
+    }
 
-        // 1. Permission Strip (Compact when granted, actionable when missing)
-        if (!granted) {
+    private void addPermissionCardIfNeeded() {
+        if (!hasCalPermission()) {
             LinearLayout permCard = makeCard();
             permCard.addView(makeCardTitle("⚠️ 尚未授權系統行事曆權限"));
             permCard.addView(makeSubtleNote("授權後即可讀取 Google／系統日曆，並與 Notion 一併拖曳排序。"));
@@ -939,55 +1034,25 @@ public class WidgetConfigActivity extends Activity {
             permCard.addView(grantBtn, gLp);
             bodyContent.addView(permCard);
         }
+    }
 
-        bodyContent.addView(makeDefaultCreateCalendarCard());
-        bodyContent.addView(makeListedCalendarsCard());
-
-        // 2. Checklist Target Selector + Reorderable Calendar List Card
-        LinearLayout listCard = makeCard();
-        listCard.addView(makeCardTitle("📅 勾選顯示對象 ＆ 長按拖曳排序"));
-
-        LinearLayout targetRow = new LinearLayout(this);
-        targetRow.setOrientation(LinearLayout.HORIZONTAL);
-        addCalendarTargetPill(targetRow, PROFILE_APP_MAIN, "📱 App 主畫面");
-        for (ShortcutProfileManager.ShortcutProfile sp : ShortcutProfileManager.loadProfiles(this)) {
-            addShortcutCalendarTargetPill(targetRow, sp.id, "📌 " + sp.displayTitle());
-        }
-        for (int id : MonthGridWidgetProvider.getActiveWidgetIds(this)) {
-            addCalendarTargetPill(targetRow, id, "🗓️ " + CalendarWidgetProvider.getWidgetName(this, id));
-        }
-        for (int id : CalendarWidgetProvider.getActiveWidgetIds(this)) {
-            addCalendarTargetPill(targetRow, id, "📋 " + CalendarWidgetProvider.getWidgetName(this, id));
-        }
-        addCalendarTargetPill(targetRow, MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT, "🗓️ 模板(全月曆)");
-        addCalendarTargetPill(targetRow, CalendarWidgetProvider.PROFILE_DEFAULT, "📋 模板(5×2)");
-        listCard.addView(wrapHScroll(targetRow));
-
-        final String targetShortcutId = calendarTargetShortcutId;
+    /**
+     * Which calendars the app (PROFILE_APP_MAIN), a widget or, with an id, a desktop shortcut shows.
+     * The order is the same everywhere.
+     */
+    private LinearLayout makeCalendarChecklistCard(final int targetId, final String targetShortcutId) {
         final boolean isShortcutTarget = !TextUtils.isEmpty(targetShortcutId);
-        if (isShortcutTarget) {
-            ShortcutProfileManager.ShortcutProfile sp =
-                    ShortcutProfileManager.getProfile(this, targetShortcutId);
-            String scName = sp != null ? sp.displayTitle() : "專屬桌面捷徑";
-            listCard.addView(makeSubtleNote(
-                    "📌 目前正在設定桌面捷徑「" + scName + "」的獨立顯示清單（不會動到「App 主畫面」平常的規則）！"));
-            LinearLayout scQuick = makeEqualRow();
-            scQuick.setPadding(0, dp(4), 0, dp(2));
-            addEqualButton(scQuick, "🚀 立即開啟此捷徑畫面", true,
-                    () -> ShortcutProfileManager.openShortcutPreview(this, targetShortcutId));
-            if (sp != null) {
-                addEqualButton(scQuick, "📌 重新釘選到主畫面", false,
-                        () -> ShortcutProfileManager.requestPinToHomeScreen(this, sp));
-            }
-            listCard.addView(scQuick);
-        } else {
-            listCard.addView(makeSubtleNote(
-                    "• 點色塊即可更改這個日曆的顏色。\n"
-                            + "• 按住左側「≡」即可拖曳排序（影響月視曆全天行程順序）。\n"
-                            + "• 同一個 Notion 資料庫預設收納為「📁 群組」：拖曳群組標題可整組與 Google 日曆混排；展開後可在組內排序，或將單一日期檢視直接拖出群組外（或點「↗ 獨立」）單獨排序！"));
-        }
+        final boolean forApp = !isShortcutTarget && targetId == PROFILE_APP_MAIN;
+        LinearLayout listCard = makeCard();
+        listCard.addView(makeCardTitle(forApp ? "App 要顯示的日曆與排序" : "要顯示的日曆"));
+        listCard.addView(makeSubtleNote(forApp
+                ? "• 點色塊即可更改這個日曆的顏色。\n"
+                        + "• 按住左側「≡」即可拖曳排序（影響月視曆全天行程順序）。\n"
+                        + "• 同一個 Notion 資料庫會收在一個群組裡：拖曳群組標題可以整組移動，展開後可以在組內排序，"
+                        + "或點「↗ 獨立」把單一檢視拿出來單獨排。\n"
+                        + "• 桌面小工具和捷徑各有自己的勾選，請到上方的「桌面小工具」選取後設定。"
+                : "勾選只影響這個" + (isShortcutTarget ? "捷徑" : "小工具") + "。顏色和拖曳排序是全部共用的。"));
 
-        final int targetId = calendarTargetProfileId;
         final Set<String> hiddenSet = isShortcutTarget
                 ? ShortcutProfileManager.getHiddenCalendars(this, targetShortcutId)
                 : ((targetId == PROFILE_APP_MAIN)
@@ -1046,6 +1111,7 @@ public class WidgetConfigActivity extends Activity {
                             }
                             CalendarWidgetProvider.updateWidget(WidgetConfigActivity.this, targetId);
                         }
+                        refreshChosenNote.run();
                     }
 
                     @Override
@@ -1073,6 +1139,7 @@ public class WidgetConfigActivity extends Activity {
                                     WidgetConfigActivity.this, targetId, keys, !checked);
                             CalendarWidgetProvider.updateWidget(WidgetConfigActivity.this, targetId);
                         }
+                        refreshChosenNote.run();
                     }
 
                     @Override
@@ -1106,11 +1173,11 @@ public class WidgetConfigActivity extends Activity {
 
         if (count == 0) {
             rowsContainer.addView(makeSubtleNote(ReorderableCalendarList.countUnlisted(this) > 0
-                    ? "所有日曆都已從清單隱藏，可在上方「清單中要出現的日曆」重新開啟。"
+                    ? "所有日曆都已從清單隱藏，可在「全體設定 → 日曆排序」重新開啟。"
                     : "目前沒有日曆。請先授權系統行事曆，或切換至「同步更新」串接 Notion。"));
         }
         listCard.addView(rowsContainer);
-        bodyContent.addView(listCard);
+        return listCard;
     }
 
     // ---- Default calendar for new events
@@ -1271,10 +1338,10 @@ public class WidgetConfigActivity extends Activity {
     }
 
     // =========================================================================
-    // TAB 2: 🎛️ 介面互動（極簡黑白模式 · 深淺色 · 長按拖曳秒數 · 提醒通知）
+    // 全體設定 → 介面互動（極簡黑白模式 · 深淺色 · 長按拖曳秒數 · 提醒通知）
     // =========================================================================
 
-    /** One switch per view for the Notion status icon; widgets have their own switch in the widget tab. */
+    /** One switch per view for the Notion status icon; every widget has its own switch. */
     private View makeStatusIconCard() {
         final String[] labels = {"月", "週", "3 天", "天（含點日期的浮窗）", "時間表", "搜尋結果", "編輯行程的狀態選單"};
         final int[] places = {AppPrefs.VIEW_MONTH, AppPrefs.VIEW_WEEK, AppPrefs.VIEW_DAY_3, AppPrefs.VIEW_DAY_1,
@@ -1296,7 +1363,7 @@ public class WidgetConfigActivity extends Activity {
             });
         }
         card.addView(allRow);
-        card.addView(makeSubtleNote("桌面小工具請到「小工具」分頁，選取小工具後各自開關。"));
+        card.addView(makeSubtleNote("桌面小工具請到上方的「桌面小工具」，選取後各自開關。"));
         return card;
     }
 
@@ -1476,7 +1543,7 @@ public class WidgetConfigActivity extends Activity {
     }
 
     // =========================================================================
-    // TAB 3: ☁️ 同步更新（雲端 1 秒同步診斷 · 摺疊式 Notion 串接 · GitHub 更新）
+    // 全體設定 → 同步更新（雲端 1 秒同步診斷 · 摺疊式 Notion 串接 · GitHub 更新）
     // =========================================================================
 
     private void buildTabSyncAndUpdate() {
@@ -1922,49 +1989,6 @@ public class WidgetConfigActivity extends Activity {
         return hsv;
     }
 
-    private void addWidgetProfilePill(LinearLayout row, final int profileId, String label) {
-        boolean sel = (editingProfileId == profileId);
-        TextView chip = makePillButton(label, sel, () -> {
-            editingProfileId = profileId;
-            if (configureWidgetId > 0 && profileId > 0) {
-                rebuildConfigStickyBar();
-            }
-            rebuildActiveTabBody();
-        });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMarginEnd(dp(6));
-        chip.setLayoutParams(lp);
-        row.addView(chip);
-    }
-
-    private void addCalendarTargetPill(LinearLayout row, final int profileId, String label) {
-        boolean sel = TextUtils.isEmpty(calendarTargetShortcutId) && (calendarTargetProfileId == profileId);
-        TextView chip = makePillButton(label, sel, () -> {
-            calendarTargetShortcutId = null;
-            calendarTargetProfileId = profileId;
-            rebuildActiveTabBody();
-        });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMarginEnd(dp(6));
-        chip.setLayoutParams(lp);
-        row.addView(chip);
-    }
-
-    private void addShortcutCalendarTargetPill(LinearLayout row, final String shortcutId, String label) {
-        boolean sel = !TextUtils.isEmpty(shortcutId) && shortcutId.equals(calendarTargetShortcutId);
-        TextView chip = makePillButton(label, sel, () -> {
-            calendarTargetShortcutId = shortcutId;
-            rebuildActiveTabBody();
-        });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMarginEnd(dp(6));
-        chip.setLayoutParams(lp);
-        row.addView(chip);
-    }
-
     private View makeCompactChipSection(
             String label, String[] names, int[] values, int currentVal, IntConsumer onPick) {
         LinearLayout col = new LinearLayout(this);
@@ -2080,7 +2104,6 @@ public class WidgetConfigActivity extends Activity {
                 .setView(wrap)
                 .setPositiveButton("儲存", (d, w) -> {
                     CalendarWidgetProvider.setWidgetNickname(this, editingProfileId, input.getText().toString());
-                    rebuildConfigStickyBar();
                     rebuildActiveTabBody();
                 })
                 .setNegativeButton("取消", null)

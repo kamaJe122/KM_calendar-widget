@@ -19,6 +19,7 @@ public final class SlideDrawerLayout extends FrameLayout {
     private View drawerPanel;
     private float openFraction = 0f;
     private boolean drawerOpen = false;
+    private Runnable onOpenChanged = () -> { };
 
     private float downX;
     private float downY;
@@ -46,17 +47,24 @@ public final class SlideDrawerLayout extends FrameLayout {
         applyFraction(0f);
     }
 
+    /** Runs whenever the drawer starts to open or to close. */
+    public void setOnOpenChanged(Runnable listener) {
+        onOpenChanged = listener;
+    }
+
     public boolean isDrawerOpen() {
         return drawerOpen;
     }
 
     public void openDrawer() {
         drawerOpen = true;
+        onOpenChanged.run();
         animateTo(1f);
     }
 
     public void closeDrawer() {
         drawerOpen = false;
+        onOpenChanged.run();
         animateTo(0f);
     }
 

@@ -24,7 +24,7 @@ public class ShortcutPickActivity extends Activity {
                 .setOnDismissListener(d -> finish());
         if (views.isEmpty()) {
             dialog.setTitle("還沒有專屬檢視")
-                    .setMessage("請先在「設定中心 → 小工具 → 專屬桌面捷徑 Icon」按「新增捷徑 Icon」建立一個，再回來選。")
+                    .setMessage("請先在「設定中心 → 桌面小工具 → 專屬桌面捷徑」按「新增捷徑」建立一個，再回來選。")
                     .setPositiveButton("去建立", (d, w) -> startActivity(new Intent(this, WidgetConfigActivity.class)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)))
                     .show();

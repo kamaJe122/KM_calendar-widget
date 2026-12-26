@@ -38,7 +38,7 @@ import java.util.Set;
 /**
  * Crash-free, group-aware drag-and-drop calendar reorder list shared by:
  * 1) MainActivity's Left Navigation Drawer
- * 2) WidgetConfigActivity's 「📅 日曆排序」 Tab
+ * 2) WidgetConfigActivity's 日曆排序 page, and the settings of one widget or shortcut
  *
  * Capabilities:
  * - Same-database Notion date columns/views are NOT merged; by default they are organized together
