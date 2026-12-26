@@ -43,6 +43,7 @@ public final class AppPrefs {
     private static final String KEY_VIEW_MODE = "viewMode";
     private static final String KEY_THEME_MODE = "themeMode";
     private static final String KEY_START_MONDAY = "startMonday";
+    private static final String KEY_MONTH_DIM = "monthDim";
     private static final String KEY_APP_HIDDEN_CALS = "appHiddenCalendars";
     private static final String KEY_HOUR_HEIGHT_DP = "hourHeightDp_v2";
     private static final String KEY_DAY_HOUR_HEIGHT_DP = "dayHourHeightDp";
@@ -96,6 +97,23 @@ public final class AppPrefs {
     public static boolean isStartWeekOnMonday(Context context) {
         // Default false (Sunday first, matching Google Calendar screenshots)
         return sp(context).getBoolean(KEY_START_MONDAY, false);
+    }
+
+    /**
+     * Which days are faded in the month view of the app, one of {@code MonthGridWidgetProvider.DIM_…}.
+     * It starts out like the month widget on the home screen and is on its own from then on.
+     */
+    static int getMonthDimMode(Context context) {
+        if (!sp(context).contains(KEY_MONTH_DIM)) {
+            int[] widgets = MonthGridWidgetProvider.getActiveWidgetIds(context);
+            setMonthDimMode(context, widgets.length > 0 ? MonthGridWidgetProvider.getDimMode(context, widgets[0])
+                    : MonthGridWidgetProvider.DIM_PAST_DAYS);
+        }
+        return sp(context).getInt(KEY_MONTH_DIM, MonthGridWidgetProvider.DIM_PAST_DAYS);
+    }
+
+    static void setMonthDimMode(Context context, int mode) {
+        sp(context).edit().putInt(KEY_MONTH_DIM, mode).apply();
     }
 
     public static void setStartWeekOnMonday(Context context, boolean startMonday) {
