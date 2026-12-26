@@ -2,14 +2,18 @@ package io.github.kamaje122.calwidget;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -52,6 +56,10 @@ public final class ShortcutProfileManager {
     private static final String KEY_SEQ = "next_seq";
     private static final String PREFIX_HIDDEN = "hidden_";
     private static final String PREFIX_VIEW_MODE = "view_mode_";
+    private static final String PREFIX_APP_ENTRY = "app_entry_";
+
+    /** As many as there are {@code .ViewApp} aliases in the manifest; Android allows no more at run time. */
+    static final int APP_ENTRIES = 4;
 
     public static final String[] PRESET_EMOJIS = {
             "💼", "📓", "🏠", "⭐", "🎯", "📚", "✈️", "🗓️"
@@ -233,6 +241,7 @@ public final class ShortcutProfileManager {
 
     public static void deleteProfile(Context context, String profileId) {
         if (TextUtils.isEmpty(profileId)) return;
+        setShownAsApp(context, profileId, false);
         List<ShortcutProfile> all = loadProfiles(context);
         all.removeIf(p -> profileId.equals(p.id));
         saveProfilesList(context, all);
@@ -345,6 +354,84 @@ public final class ShortcutProfileManager {
         }
     }
 
+    /** What a launcher gets that asks for a shortcut (Intent.ACTION_CREATE_SHORTCUT), in the new and in the old form. */
+    @SuppressWarnings("deprecation")
+    static Intent createPickResult(Context context, ShortcutProfile profile) {
+        Intent result = null;
+        try {
+            ShortcutManager sm = context.getSystemService(ShortcutManager.class);
+            if (sm != null) result = sm.createShortcutResultIntent(buildShortcutInfo(context, profile));
+        } catch (Exception ignored) {
+        }
+        if (result == null) result = new Intent();
+        return result
+                .putExtra(Intent.EXTRA_SHORTCUT_INTENT, buildLaunchIntent(context, profile.id))
+                .putExtra(Intent.EXTRA_SHORTCUT_NAME, profile.label)
+                .putExtra(Intent.EXTRA_SHORTCUT_ICON, roundIcon(renderShortcutBitmap(profile)));
+    }
+
+    // Entries in the app list: aliases of ShortcutCalendarActivity that are off until the user wants one.
+    // Every launcher can open an app by a gesture, not every one can open a shortcut.
+
+    private static ComponentName appEntry(Context context, int number) {
+        return new ComponentName(context, ShortcutProfileManager.class.getPackage().getName() + ".ViewApp" + number);
+    }
+
+    static String appEntryName(Context context, int number) {
+        return context.getString(R.string.view_app_name, number);
+    }
+
+    /** @return 1 to {@link #APP_ENTRIES}, or 0 when it is not in the app list */
+    static int appEntryOf(Context context, String profileId) {
+        for (int n = 1; n <= APP_ENTRIES; n++) {
+            if (!TextUtils.isEmpty(profileId) && profileId.equals(sp(context).getString(PREFIX_APP_ENTRY + n, ""))) {
+                return n;
+            }
+        }
+        return 0;
+    }
+
+    /** @return null when this is no entry of the app list, "" when nothing belongs to it any more */
+    static String profileOfAppEntry(Context context, ComponentName component) {
+        for (int n = 1; component != null && n <= APP_ENTRIES; n++) {
+            if (component.equals(appEntry(context, n))) return sp(context).getString(PREFIX_APP_ENTRY + n, "");
+        }
+        return null;
+    }
+
+    /** @return false when all entries are taken */
+    static boolean setShownAsApp(Context context, String profileId, boolean shown) {
+        int number = appEntryOf(context, profileId);
+        if (shown == number > 0) return true;
+        if (shown) {
+            for (int n = APP_ENTRIES; n >= 1; n--) {
+                if (sp(context).getString(PREFIX_APP_ENTRY + n, "").isEmpty()) number = n;
+            }
+            if (number == 0) return false;
+            sp(context).edit().putString(PREFIX_APP_ENTRY + number, profileId).apply();
+        } else {
+            sp(context).edit().remove(PREFIX_APP_ENTRY + number).apply();
+        }
+        syncAppEntries(context);
+        return true;
+    }
+
+    /** Also needed after a restore: the settings come back, the state of the aliases does not. */
+    static void syncAppEntries(Context context) {
+        PackageManager pm = context.getPackageManager();
+        for (int n = 1; n <= APP_ENTRIES; n++) {
+            boolean on = getProfile(context, sp(context).getString(PREFIX_APP_ENTRY + n, "")) != null;
+            int wanted = on ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                    : PackageManager.COMPONENT_ENABLED_STATE_DEFAULT;
+            try {
+                if (pm.getComponentEnabledSetting(appEntry(context, n)) != wanted) {
+                    pm.setComponentEnabledSetting(appEntry(context, n), wanted, PackageManager.DONT_KILL_APP);
+                }
+            } catch (RuntimeException ignored) {
+            }
+        }
+    }
+
     public static void syncDynamicShortcuts(Context context) {
         try {
             ShortcutManager sm = context.getSystemService(ShortcutManager.class);
@@ -361,11 +448,11 @@ public final class ShortcutProfileManager {
     }
 
     private static ShortcutInfo buildShortcutInfo(Context context, ShortcutProfile profile) {
-        Icon icon = renderAdaptiveShortcutIcon(profile.emoji, profile.label, profile.accentColor);
         return new ShortcutInfo.Builder(context, profile.id)
+                .setActivity(new ComponentName(context, MainActivity.class)) // not one of the entries above
                 .setShortLabel(profile.label)
                 .setLongLabel(profile.displayTitle())
-                .setIcon(icon)
+                .setIcon(Icon.createWithAdaptiveBitmap(renderShortcutBitmap(profile)))
                 .setIntent(buildLaunchIntent(context, profile.id))
                 .build();
     }
@@ -374,7 +461,10 @@ public final class ShortcutProfileManager {
      * Renders a 288x288 adaptive launcher icon bitmap (108dp @ xxhdpi, 72dp inner safe zone)
      * featuring the chosen accent background, a crisp white mini-calendar card, and the emoji/badge.
      */
-    private static Icon renderAdaptiveShortcutIcon(String emoji, String label, int accentColor) {
+    private static Bitmap renderShortcutBitmap(ShortcutProfile profile) {
+        final String emoji = profile.emoji;
+        final String label = profile.label;
+        final int accentColor = profile.accentColor;
         final int size = 288;
         Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(bmp);
@@ -413,7 +503,21 @@ public final class ShortcutProfileManager {
         float textCenterY = card.centerY() + 10f - (fm.ascent + fm.descent) * 0.5f;
         c.drawText(glyph, card.centerX(), textCenterY, textPaint);
 
-        return Icon.createWithAdaptiveBitmap(bmp);
+        return bmp;
+    }
+
+    /** The middle of an adaptive icon as a circle, for launchers that take a plain picture. */
+    private static Bitmap roundIcon(Bitmap adaptive) {
+        final int size = 144;
+        Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(out);
+        Path circle = new Path();
+        circle.addCircle(size / 2f, size / 2f, size / 2f, Path.Direction.CW);
+        c.clipPath(circle);
+        int edge = adaptive.getWidth() / 6; // 18 of 108 dp
+        c.drawBitmap(adaptive, new Rect(edge, edge, adaptive.getWidth() - edge, adaptive.getHeight() - edge),
+                new Rect(0, 0, size, size), new Paint(Paint.FILTER_BITMAP_FLAG));
+        return out;
     }
 
     // =========================================================================

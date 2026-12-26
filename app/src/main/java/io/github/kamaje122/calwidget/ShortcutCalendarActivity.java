@@ -7,7 +7,8 @@ import android.text.TextUtils;
 /**
  * Isolated Home-Screen Shortcut Calendar Activity:
  * - Launched exclusively when the user taps a custom pinned Home-Screen Shortcut Icon (or dynamic
- *   app-icon shortcut) created via {@link ShortcutProfileManager}.
+ *   app-icon shortcut) created via {@link ShortcutProfileManager}, or its entry in the app list
+ *   (the {@code .ViewApp} aliases in the manifest).
  * - Runs in an independent task (`taskAffinity="io.github.kamaje122.calwidget.shortcut"`,
  *   `excludeFromRecents="true"`), so whether the user exits via Back, Home swipe, or the top
  *   「✕ 離開」 button, opening the regular KM Calendar app icon or tapping any desktop widget always
@@ -22,6 +23,8 @@ public class ShortcutCalendarActivity extends MainActivity {
     @Override
     protected String resolveShortcutProfileIdFromIntent(Intent intent) {
         if (intent == null) return activeShortcutId;
+        String fromAppList = ShortcutProfileManager.profileOfAppEntry(this, intent.getComponent());
+        if (fromAppList != null) return fromAppList;
         String id = intent.getStringExtra(EXTRA_SHORTCUT_ID);
         if (TextUtils.isEmpty(id)) {
             Uri data = intent.getData();
