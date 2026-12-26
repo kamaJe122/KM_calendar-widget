@@ -871,6 +871,24 @@ public class WidgetConfigActivity extends Activity {
                             (saved, isNew) -> rebuildActiveTabBody()));
             addEqualButton(btnRow, "刪除", false, () -> confirmDeleteShortcutProfile(p));
             scCard.addView(btnRow);
+
+            int entry = ShortcutProfileManager.appEntryOf(this, p.id);
+            scCard.addView(makeSwitchRow(entry == 0 ? "在 App 清單顯示"
+                    : "在 App 清單顯示（" + ShortcutProfileManager.appEntryName(this, entry) + "）", entry > 0, on -> {
+                if (!ShortcutProfileManager.setShownAsApp(this, p.id, on)) {
+                    Toast.makeText(this, "App 清單最多放 " + ShortcutProfileManager.APP_ENTRIES + " 個，請先關掉另一個",
+                            Toast.LENGTH_LONG).show();
+                } else if (on) {
+                    Toast.makeText(this, "已加到 App 清單，名稱是「" + ShortcutProfileManager.appEntryName(this,
+                            ShortcutProfileManager.appEntryOf(this, p.id)) + "」", Toast.LENGTH_LONG).show();
+                }
+                rebuildActiveTabBody();
+            }));
+        }
+        if (!profiles.isEmpty()) {
+            scCard.addView(makeCardDivider());
+            scCard.addView(makeSubtleNote("想用桌面手勢叫出來：先開「在 App 清單顯示」，再到桌面的手勢設定選那個 App。"
+                    + "手勢設定裡如果有「捷徑」，也可以直接選「" + getString(R.string.pick_view_label) + "」。"));
         }
 
         bodyContent.addView(scCard);

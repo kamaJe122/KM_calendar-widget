@@ -75,6 +75,73 @@
             </intent-filter>
         </activity>
 
+        <!-- Views the user has put into the app list, see ShortcutProfileManager.setShownAsApp -->
+        <activity-alias
+            android:name=".ViewApp1"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_view_app_1"
+            android:label="@string/view_app_1"
+            android:targetActivity=".ShortcutCalendarActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ViewApp2"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_view_app_2"
+            android:label="@string/view_app_2"
+            android:targetActivity=".ShortcutCalendarActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ViewApp3"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_view_app_3"
+            android:label="@string/view_app_3"
+            android:targetActivity=".ShortcutCalendarActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ViewApp4"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_view_app_4"
+            android:label="@string/view_app_4"
+            android:targetActivity=".ShortcutCalendarActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- For launchers that ask for a shortcut, for example to open it by a gesture -->
+        <activity
+            android:name=".ShortcutPickActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/pick_view_label"
+            android:theme="@style/Theme.KMCalendar.Overlay">
+            <intent-filter>
+                <action android:name="android.intent.action.CREATE_SHORTCUT" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
         <activity
             android:name=".WidgetConfigActivity"
             android:exported="true"

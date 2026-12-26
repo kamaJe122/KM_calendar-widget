@@ -5,6 +5,12 @@
     <string name="voice_event_label">語音行程</string>
     <string name="voice_event_long">用說的管理行程</string>
     <string name="voice_tile_subtitle">點一下開始說</string>
+    <string name="pick_view_label">KM 專屬檢視</string>
+    <string name="view_app_name">KM 檢視 %1$d</string>
+    <string name="view_app_1">KM 檢視 1</string>
+    <string name="view_app_2">KM 檢視 2</string>
+    <string name="view_app_3">KM 檢視 3</string>
+    <string name="view_app_4">KM 檢視 4</string>
     <string name="import_label">匯入 KM 行事曆</string>
     <string name="main_title">小工具 · Notion · 更新設定</string>
     <string name="main_intro">管理桌面 5×2 月曆＋行程小工具的「個別獨立設定（全天開關／天數／日曆清單）」、Notion 日曆資料庫串接，以及 GitHub App 內一鍵更新。</string>

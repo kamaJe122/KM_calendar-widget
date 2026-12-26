@@ -262,6 +262,7 @@ public class MainActivity extends Activity {
             }
         } else {
             ShortcutProfileManager.syncDynamicShortcuts(this);
+            ShortcutProfileManager.syncAppEntries(this);
         }
 
         viewMode = loadActiveViewMode();
