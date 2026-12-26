@@ -71,6 +71,12 @@ public class WidgetConfigActivity extends Activity {
     public static final int TAB_FEATURES = 4;
 
     private static final int PROFILE_APP_MAIN = -10;
+    private static final String[] DIM_LABELS = {"非當月變淡", "昨天以前變淡", "全部全彩"};
+    private static final int[] DIM_MODES = {
+            MonthGridWidgetProvider.DIM_OUTSIDE_MONTH,
+            MonthGridWidgetProvider.DIM_PAST_DAYS,
+            MonthGridWidgetProvider.DIM_NONE
+    };
     private static final int REQUEST_CALENDAR = 1;
     private static final int REQUEST_POST_NOTIF = 2;
     private static final String[] CALENDAR_PERMISSIONS = new String[]{
@@ -627,17 +633,12 @@ public class WidgetConfigActivity extends Activity {
 
             // Dimming / Saturation
             int curDim = MonthGridWidgetProvider.getDimMode(this, pid);
-            dispCard.addView(makeCompactChipSection("日期飽和度樣式", new String[]{
-                    "非當月變淡", "昨天以前變淡", "全部全彩"
-            }, new int[]{
-                    MonthGridWidgetProvider.DIM_OUTSIDE_MONTH,
-                    MonthGridWidgetProvider.DIM_PAST_DAYS,
-                    MonthGridWidgetProvider.DIM_NONE
-            }, curDim, val -> {
+            dispCard.addView(makeCompactChipSection("日期飽和度樣式", DIM_LABELS, DIM_MODES, curDim, val -> {
                 MonthGridWidgetProvider.setDimMode(this, pid, val);
                 CalendarWidgetProvider.updateWidget(this, pid);
                 rebuildActiveTabBody();
             }));
+            dispCard.addView(makeSubtleNote("這裡只改桌面小工具。App 裡的月曆，請到「介面互動」調整。"));
 
             // Day Tap Action
             int curTap = MonthGridWidgetProvider.getDayTapAction(this, pid);
@@ -1387,6 +1388,12 @@ public class WidgetConfigActivity extends Activity {
             AppPrefs.setStartWeekOnMonday(this, val == 1);
             rebuildActiveTabBody();
         }));
+
+        uiCard.addView(makeCompactChipSection("App 月曆的日期飽和度樣式", DIM_LABELS, DIM_MODES,
+                AppPrefs.getMonthDimMode(this), val -> {
+                    AppPrefs.setMonthDimMode(this, val);
+                    rebuildActiveTabBody();
+                }));
         bodyContent.addView(uiCard);
 
         bodyContent.addView(makeStatusIconCard());

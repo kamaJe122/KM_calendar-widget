@@ -45,6 +45,7 @@ public final class MonthCalendarView extends View {
     private boolean showStatusIcon = true;
     private boolean steadyBars = true;
     private boolean startOnMonday = false;
+    private int dimMode = MonthGridWidgetProvider.DIM_PAST_DAYS;
     private AppTheme.Palette palette;
     private Map<Long, List<CalendarEvent>> eventsByDay = new HashMap<>();
     private Listener listener;
@@ -126,6 +127,7 @@ public final class MonthCalendarView extends View {
         this.currentMonth = month;
         this.selectedDate = selected;
         this.startOnMonday = startMonday;
+        this.dimMode = AppPrefs.getMonthDimMode(getContext());
         this.steadyBars = Features.on(getContext(), Features.STEADY_BARS);
         this.showStatusIcon = AppPrefs.isStatusIconShown(getContext(), AppPrefs.VIEW_MONTH);
         this.palette = themePalette;
@@ -274,16 +276,16 @@ public final class MonthCalendarView extends View {
                 boolean inMonth = d.getMonthValue() == currentMonth.getMonthValue()
                         && d.getYear() == currentMonth.getYear();
                 boolean isToday = d.equals(today);
-                boolean isPast = d.isBefore(today);
+                boolean faded = dimMode == MonthGridWidgetProvider.DIM_PAST_DAYS ? d.isBefore(today)
+                        : dimMode == MonthGridWidgetProvider.DIM_OUTSIDE_MONTH && !inMonth && !isToday;
                 boolean isSelected = d.equals(selectedDate);
 
                 float left = c * colW;
                 float right = left + colW;
 
-                // Rounded day cell card: past days (yesterday and earlier) use muted card background;
-                // today and all future days (including upcoming next-month days) stay crisp & bright.
+                // Rounded day cell card: which days are muted is the user's choice, today never is.
                 tmpRect.set(left + cellGap, top + cellGap, right - cellGap, bottom - cellGap);
-                cellPaint.setColor(isPast ? palette.bgCellOutsideMonth : palette.bgCell);
+                cellPaint.setColor(faded ? palette.bgCellOutsideMonth : palette.bgCell);
                 canvas.drawRoundRect(tmpRect, cellRadius, cellRadius, cellPaint);
 
                 if (isSelected && !isToday) {
@@ -317,7 +319,7 @@ public final class MonthCalendarView extends View {
                     canvas.drawRoundRect(tmpRect, dp(9f), dp(9f), pillPaint);
                     dayLabelPaint.setColor(palette.todayText);
                     lunarPaint.setColor(palette.todayText);
-                } else if (isPast) {
+                } else if (faded) {
                     dayLabelPaint.setColor(palette.textDim);
                     lunarPaint.setColor(palette.textDim);
                 } else {
@@ -353,17 +355,17 @@ public final class MonthCalendarView extends View {
                     float pRight = continuesRight ? (right - dp(0.5f)) : (right - dp(3f));
                     tmpRect.set(pLeft, yCursor, pRight, yCursor + pillH);
 
-                    int pColor = isPast
+                    int pColor = faded
                             ? AppTheme.pastPillColor(ev.color, palette)
                             : AppTheme.displayEventColor(ev.color, palette);
                     pillPaint.setColor(pColor);
                     canvas.drawRoundRect(tmpRect, dp(3.6f), dp(3.6f), pillPaint);
                     float stripeW = continuesLeft ? 0f : AppTheme.drawCalendarStripe(
-                            canvas, tmpRect, dp(3.6f), ev, palette, isPast, dp(1f), pillPaint);
+                            canvas, tmpRect, dp(3.6f), ev, palette, faded, dp(1f), pillPaint);
 
                     float textAvailW = (pRight - pLeft) - dp(5f) - stripeW;
                     if (textAvailW > dp(6f)) {
-                        pillTextPaint.setColor(isPast
+                        pillTextPaint.setColor(faded
                                 ? AppTheme.pastTextColorOnPill(ev.color, palette)
                                 : AppTheme.textColorOnPill(pColor));
                         float textX = pLeft + stripeW + dp(2.8f);
@@ -386,7 +388,7 @@ public final class MonthCalendarView extends View {
                 if (hasOverflow) {
                     int remaining = 0;
                     for (int i = renderCount; i < dayEvents.length; i++) if (dayEvents[i] != null) remaining++;
-                    pillTextPaint.setColor(isPast ? palette.textDim : palette.textPrimary);
+                    pillTextPaint.setColor(faded ? palette.textDim : palette.textPrimary);
                     String dots = "••• +" + remaining;
                     canvas.drawText(dots, left + dp(4f), yCursor + Math.max(dp(10.5f), eventTextPx * 1.05f), pillTextPaint);
                 }
