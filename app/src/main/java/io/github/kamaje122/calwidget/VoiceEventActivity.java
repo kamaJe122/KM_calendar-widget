@@ -35,8 +35,9 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * New events by voice: a panel that listens, shows what it understood, and saves only after 新增 is pressed.
- * The sentence stays editable, and every change is understood anew.
+ * The calendar by voice: a panel that listens, shows what it understood, and saves only after a button is pressed.
+ * The sentence stays editable, and every change is understood anew. This class makes new events;
+ * {@link VoiceCommandPanel} looks them up, changes and deletes them.
  */
 public class VoiceEventActivity extends Activity {
 
@@ -44,16 +45,18 @@ public class VoiceEventActivity extends Activity {
     private static final int REQ_CALENDAR = 2;
     private static final int REQ_SYSTEM_VOICE = 3;
 
-    private static final String EXAMPLES = "「明天下午三點到五點在公司開會」\n"
-            + "「每週二晚上七點上課，提前一小時提醒」\n"
-            + "「明天早上十點開會，下午三點看牙醫」\n"
-            + "「一月五號到八號出差，存到工作日曆」";
+    private static final String EXAMPLES = "新增　「明天下午三點到五點在公司開會」\n"
+            + "　　　「每週二晚上七點上課，提前一小時提醒」\n"
+            + "修改　「把明天的會議改到後天下午四點」\n"
+            + "刪除　「刪除週五的聚餐」\n"
+            + "查詢　「下週有什麼行程？」";
 
     private AppTheme.Palette palette;
     private SpeechListener speech;
     /** The moment "tomorrow" is counted from; it stays while the panel is open. */
-    private LocalDateTime now;
+    LocalDateTime now;
     private SpokenEvents spoken;
+    private VoiceCommandPanel command;
     private final Set<Integer> dropped = new HashSet<>();
     private List<CalendarDialogs.TargetDestination> destinations = new ArrayList<>();
     private int dest = -1;
@@ -61,15 +64,15 @@ public class VoiceEventActivity extends Activity {
     private boolean saving;
 
     private LinearLayout sheet;
-    private TextView heading;
+    TextView heading;
     private LinearLayout listening;
     private TextView live;
     private TextView hint;
     private VoiceWaveView wave;
     private TextView micLabel;
     private LinearLayout result;
-    private EditText input;
-    private LinearLayout cards;
+    EditText input;
+    LinearLayout cards;
     private TextView where;
     private TextView whereNote;
     private TextView more;
@@ -80,6 +83,7 @@ public class VoiceEventActivity extends Activity {
         super.onCreate(state);
         palette = AppTheme.of(this);
         now = LocalDateTime.now();
+        command = new VoiceCommandPanel(this, palette);
         speech = new SpeechListener(this, new SpeechListener.Callbacks() {
             @Override
             public void onPartial(String text) {
@@ -119,14 +123,24 @@ public class VoiceEventActivity extends Activity {
     }
 
     @Override
+    protected void onRestart() {
+        super.onRestart();
+        command.forget(); // something may have changed meanwhile
+        if (command.isOn() && !command.isBusy()) understand();
+    }
+
+    @Override
     protected void onDestroy() {
         speech.stop();
+        command.close();
         super.onDestroy();
     }
 
     // ===================== Listening =====================
 
     private void listen() {
+        command.reset();
+        input.setEnabled(true);
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             listenWithSystem();
         } else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
@@ -159,6 +173,11 @@ public class VoiceEventActivity extends Activity {
         } else if (request == REQ_CALENDAR) {
             boolean known = dest >= 0;
             loadDestinations();
+            if (command.isOn()) {
+                command.forget();
+                understand();
+                return;
+            }
             if (spoken != null) {
                 chooseDestination();
                 drawCards();
@@ -209,7 +228,6 @@ public class VoiceEventActivity extends Activity {
     }
 
     private void showResult(String text) {
-        heading.setText("要新增這些嗎？");
         listening.setVisibility(View.GONE);
         result.setVisibility(View.VISIBLE);
         input.setText(text); // understood through the field's own listener
@@ -217,12 +235,19 @@ public class VoiceEventActivity extends Activity {
     }
 
     /** Reads the sentence in the field again and draws the cards. */
-    private void understand() {
+    void understand() {
         String text = input.getText().toString();
         spoken = SpokenEvents.parse(text, now, LunarCalendarHelper::next);
         dropped.clear();
-        chooseDestination();
-        drawCards();
+        boolean found = command.understand(text, now, !spoken.items.isEmpty());
+        where.setVisibility(found ? View.GONE : View.VISIBLE);
+        if (found) {
+            whereNote.setVisibility(View.GONE);
+            command.draw();
+        } else {
+            chooseDestination();
+            drawCards();
+        }
     }
 
     /** The calendar that was named, or else the usual one; what was picked by hand stays. */
@@ -264,13 +289,28 @@ public class VoiceEventActivity extends Activity {
         }
         where.setText(dest < 0 ? "還沒有可以存的日曆"
                 : "存到：" + AppTheme.plainLabel(destinations.get(dest).collapsedLabel) + " ▾");
-        more.setText(count == 0 ? "自己填" : "更多設定");
-        more.setVisibility(count <= 1 ? View.VISIBLE : View.GONE);
-        save.setText(count > 1 ? "新增 " + count + " 筆" : "新增");
-        save.setVisibility(count > 0 ? View.VISIBLE : View.GONE);
+        showButtons(count == 0 ? "自己填" : count == 1 ? "更多設定" : "",
+                count == 0 ? "" : count == 1 ? "新增" : "新增 " + count + " 筆");
+    }
+
+    /** An empty label takes the button away. */
+    void showButtons(String second, String main) {
+        more.setText(second);
+        more.setVisibility(second.isEmpty() ? View.GONE : View.VISIBLE);
+        save.setText(main);
+        save.setVisibility(main.isEmpty() ? View.GONE : View.VISIBLE);
         LinearLayout.LayoutParams moreLp = (LinearLayout.LayoutParams) more.getLayoutParams();
-        moreLp.setMarginEnd(count > 0 ? dp(10) : 0);
+        moreLp.setMarginEnd(main.isEmpty() ? 0 : dp(10));
         more.setLayoutParams(moreLp); // set again, or the new margin is not used
+    }
+
+    void setBusy(boolean busy, String label) {
+        if (busy) {
+            hideKeyboard();
+            save.setText(label);
+        }
+        save.setEnabled(!busy);
+        input.setEnabled(!busy);
     }
 
     private View card(SpokenEvents.Item it, Runnable drop) {
@@ -302,7 +342,7 @@ public class VoiceEventActivity extends Activity {
         col.addView(head);
         TextView time = RepeatDialog.text(this, palette, 15f, true);
         time.setTypeface(android.graphics.Typeface.DEFAULT);
-        time.setText(when(it));
+        time.setText(when(it.start, it.end, it.allDay));
         col.addView(time, RepeatDialog.margins(this, 3));
         if (it.repeat.freq != Repeat.NONE) {
             addLine(col, LineIconView.REPEAT, it.repeat.describe(it.start.toLocalDate(), it.allDay, ZoneId.systemDefault()));
@@ -322,7 +362,7 @@ public class VoiceEventActivity extends Activity {
         return row;
     }
 
-    private void addLine(LinearLayout col, int icon, String text) {
+    TextView addLine(LinearLayout col, int icon, String text) {
         LinearLayout line = new LinearLayout(this);
         line.setGravity(Gravity.CENTER_VERTICAL);
         line.addView(new LineIconView(this, icon, palette.textSecondary), new LinearLayout.LayoutParams(dp(20), dp(20)));
@@ -331,22 +371,24 @@ public class VoiceEventActivity extends Activity {
         t.setPadding(dp(7), 0, 0, 0);
         line.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         col.addView(line, RepeatDialog.margins(this, 5));
+        return t;
     }
 
     /** 明天 12/27（週日）15:00 – 17:00（2 小時） */
-    private String when(SpokenEvents.Item it) {
-        LocalDate a = it.start.toLocalDate();
-        LocalDate b = it.end.toLocalDate();
-        if (it.allDay) {
+    String when(LocalDateTime start, LocalDateTime end, boolean allDay) {
+        LocalDate a = start.toLocalDate();
+        LocalDate b = end.toLocalDate();
+        if (allDay) {
             return a.equals(b) ? day(a) + " 全天"
                     : day(a) + " – " + day(b) + " 共 " + (ChronoUnit.DAYS.between(a, b) + 1) + " 天";
         }
-        String from = day(a) + " " + clock(it.start) + " – ";
-        long min = ChronoUnit.MINUTES.between(it.start, it.end);
+        if (!end.isAfter(start)) return day(a) + " " + clock(start);
+        String from = day(a) + " " + clock(start) + " – ";
+        long min = ChronoUnit.MINUTES.between(start, end);
         String length = (min >= 60 ? min / 60 + " 小時" : "") + (min % 60 == 0 ? "" : (min >= 60 ? " " : "") + min % 60 + " 分");
-        boolean sameNight = a.equals(b) || it.end.equals(b.atStartOfDay()) && b.equals(a.plusDays(1));
-        return sameNight ? from + (a.equals(b) ? clock(it.end) : "24:00") + "（" + length + "）"
-                : from + day(b) + " " + clock(it.end);
+        boolean sameNight = a.equals(b) || end.equals(b.atStartOfDay()) && b.equals(a.plusDays(1));
+        return sameNight ? from + (a.equals(b) ? clock(end) : "24:00") + "（" + length + "）"
+                : from + day(b) + " " + clock(end);
     }
 
     private String day(LocalDate d) {
@@ -361,6 +403,10 @@ public class VoiceEventActivity extends Activity {
     }
 
     // ===================== Where it goes =====================
+
+    void askForCalendar() {
+        requestPermissions(new String[]{Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR}, REQ_CALENDAR);
+    }
 
     private void loadDestinations() {
         String key = dest >= 0 && destPicked ? destinations.get(dest).orderKey : "";
@@ -396,7 +442,7 @@ public class VoiceEventActivity extends Activity {
 
     private void pickDestination() {
         if (destinations.isEmpty()) {
-            requestPermissions(new String[]{Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR}, REQ_CALENDAR);
+            askForCalendar();
             return;
         }
         String[] labels = new String[destinations.size()];
@@ -438,7 +484,7 @@ public class VoiceEventActivity extends Activity {
             }
         }
         if (dest < 0 || !destinations.get(dest).isNotion && !CalendarDataRepository.hasWritePermission(this)) {
-            requestPermissions(new String[]{Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR}, REQ_CALENDAR);
+            askForCalendar();
             return;
         }
         final CalendarDialogs.TargetDestination target = destinations.get(dest);
@@ -491,10 +537,7 @@ public class VoiceEventActivity extends Activity {
     private void write(CalendarDialogs.TargetDestination target, List<EventWriter.Draft> drafts) {
         if (saving) return;
         saving = true;
-        hideKeyboard();
-        save.setEnabled(false);
-        input.setEnabled(false);
-        save.setText("儲存中…");
+        setBusy(true, "儲存中…");
         EventWriter.createAll(this, target, drafts, null,
                 n -> save.setText(drafts.size() == 1 ? "儲存中…" : n + " / " + drafts.size()),
                 (created, error) -> {
@@ -507,8 +550,7 @@ public class VoiceEventActivity extends Activity {
                         return;
                     }
                     if (isFinishing() || isDestroyed()) return;
-                    save.setEnabled(true);
-                    input.setEnabled(true);
+                    setBusy(false, "");
                     drawCards();
                     // Only what is missing is written again, so nothing is there twice.
                     List<EventWriter.Draft> left = new ArrayList<>(drafts.subList(created, drafts.size()));
@@ -536,7 +578,7 @@ public class VoiceEventActivity extends Activity {
     }
 
     /** Hands {@code data} to the calendar below, or opens the calendar with it when this was started from elsewhere. */
-    private void finishWith(Intent data, boolean open) {
+    void finishWith(Intent data, boolean open) {
         if (getCallingActivity() != null) {
             setResult(RESULT_OK, data);
         } else if (open) {
@@ -554,7 +596,7 @@ public class VoiceEventActivity extends Activity {
         root.setBackgroundColor(0x73000000);
         root.setOnClickListener(v -> {
             // A tap beside the panel must not throw away what was said.
-            if (result.getVisibility() != View.VISIBLE) finish();
+            if (result.getVisibility() != View.VISIBLE || command.isAnswer()) finish();
         });
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars()
@@ -662,7 +704,7 @@ public class VoiceEventActivity extends Activity {
                 new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         again.setContentDescription("重說");
         again.setOnClickListener(v -> {
-            if (!saving) listen();
+            if (!saving && !command.isBusy()) listen();
         });
         LinearLayout.LayoutParams againLp = new LinearLayout.LayoutParams(dp(44), dp(44));
         againLp.setMarginStart(dp(8));
@@ -695,10 +737,14 @@ public class VoiceEventActivity extends Activity {
         LinearLayout buttons = new LinearLayout(this);
         more = CalendarDialogs.makeChipButton(this, "更多設定", palette.textPrimary, palette.chipBg, 15f);
         more.setOnClickListener(v -> {
-            if (!saving) openEditor();
+            if (command.isOn()) command.second();
+            else if (!saving) openEditor();
         });
         save = CalendarDialogs.makeChipButton(this, "新增", palette.todayText, palette.todayFill, 15.5f);
-        save.setOnClickListener(v -> save());
+        save.setOnClickListener(v -> {
+            if (command.isOn()) command.press();
+            else save();
+        });
         LinearLayout.LayoutParams moreLp = new LinearLayout.LayoutParams(0, dp(48), 1f);
         buttons.addView(more, moreLp);
         buttons.addView(save, new LinearLayout.LayoutParams(0, dp(48), 1.6f));
@@ -711,7 +757,7 @@ public class VoiceEventActivity extends Activity {
         if (input != null) getSystemService(InputMethodManager.class).hideSoftInputFromWindow(input.getWindowToken(), 0);
     }
 
-    private int dp(int v) {
+    int dp(int v) {
         return CalendarDialogs.dp(this, v);
     }
 }

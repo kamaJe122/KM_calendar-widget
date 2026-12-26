@@ -17,6 +17,7 @@ import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -78,10 +79,25 @@ final class UndoDelete {
      * @param delete  does the deletion; must call {@link #settled} when it is over
      */
     static void start(Activity activity, String title, Target target, Runnable refresh, Runnable delete) {
-        flush();
-        HIDDEN.add(target);
-
         Dialog bar = new Dialog(activity);
+        Runnable undo = hold(activity, Collections.singletonList(target), bar::dismiss, delete);
+        showBar(activity, bar, title, () -> {
+            undo.run();
+            refresh.run();
+        });
+        refresh.run();
+    }
+
+    /**
+     * Hides the events at once and deletes them a little later, or as soon as the user leaves the screen.
+     *
+     * @param over   runs when the time is up, just before {@code delete}, and also when it is taken back
+     * @param delete as in {@link #start}
+     * @return takes the deletion back
+     */
+    static Runnable hold(Activity activity, List<Target> targets, Runnable over, Runnable delete) {
+        flush();
+        HIDDEN.addAll(targets);
         Application.ActivityLifecycleCallbacks onLeave = new Application.ActivityLifecycleCallbacks() {
             @Override
             public void onActivityStopped(Activity a) {
@@ -116,21 +132,20 @@ final class UndoDelete {
             MAIN.removeCallbacksAndMessages(HIDDEN);
             commitPending = null;
             activity.unregisterActivityLifecycleCallbacks(onLeave);
-            bar.dismiss();
+            over.run();
         };
-        commitPending = () -> {
+        Runnable commit = () -> {
             close.run();
             delete.run();
         };
+        commitPending = commit;
         activity.registerActivityLifecycleCallbacks(onLeave);
         MAIN.postDelayed(UndoDelete::flush, HIDDEN, WAIT_MS);
-
-        showBar(activity, bar, title, () -> {
+        return () -> {
+            if (commitPending != commit) return; // too late
             close.run();
-            settled(target);
-            refresh.run();
-        });
-        refresh.run();
+            HIDDEN.removeAll(targets);
+        };
     }
 
     static void flush() {
