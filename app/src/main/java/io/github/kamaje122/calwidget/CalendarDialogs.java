@@ -104,6 +104,7 @@ public final class CalendarDialogs {
         LocalTime endTime;
         String location = "";
         String description = "";
+        String amount = "";
         boolean targetNotion;
         long preferredCalendarId = -1L;
         /** Filled in from text shared by another app, not from an existing event. */
@@ -311,6 +312,7 @@ public final class CalendarDialogs {
             DIALOG_IO.execute(() -> {
                 List<CalendarEvent> evs = CalendarDataRepository.loadEventsInRange(
                         appCtx, d.minusDays(5), d.plusDays(5), hidden);
+                NotionManager.refreshDaysAsync(appCtx, evs, d, 1);
                 activity.runOnUiThread(() -> {
                     if (g != gen[0] || !dialog.isShowing() || activity.isFinishing()) return;
                     applyData.accept(evs);
@@ -416,6 +418,20 @@ public final class CalendarDialogs {
                 uiHandler.postDelayed(delayedDayReload, 120L);
             }
         };
+        // Google Calendar changes reach the observer; a Notion sync only says so here.
+        final CalendarSyncEngine.StatusListener dayListener = new CalendarSyncEngine.StatusListener() {
+            @Override
+            public void onSyncStateChanged(int state, String message, CalendarSyncEngine.DirtyReport report) {
+            }
+
+            @Override
+            public void onSyncCompleted() {
+                if (activity.isDestroyed()) CalendarSyncEngine.removeListener(this);
+                uiHandler.removeCallbacks(delayedDayReload);
+                uiHandler.postDelayed(delayedDayReload, 120L);
+            }
+        };
+        CalendarSyncEngine.addListener(dayListener);
         final boolean[] obsRegistered = {false};
         if (CalendarDataRepository.hasReadPermission(activity)) {
             try {
@@ -426,6 +442,7 @@ public final class CalendarDialogs {
             }
         }
         dialog.setOnDismissListener(d -> {
+            CalendarSyncEngine.removeListener(dayListener);
             uiHandler.removeCallbacks(delayedDayReload);
             if (obsRegistered[0]) {
                 try {
@@ -437,6 +454,10 @@ public final class CalendarDialogs {
 
         dialog.setContentView(card);
         dialog.show();
+        // Back from Notion or from the editor.
+        card.getViewTreeObserver().addOnWindowFocusChangeListener(focused -> {
+            if (focused && dialog.isShowing()) reload[0].run();
+        });
         Window w = dialog.getWindow();
         if (w != null) {
             DisplayMetrics dm = activity.getResources().getDisplayMetrics();
@@ -1103,6 +1124,60 @@ public final class CalendarDialogs {
         }
         userEditedLoc[0] = false;
         showAddress.run();
+
+        // ---- 💰 Amount: the money column of the Notion database
+        LinearLayout amountContent = new LinearLayout(activity);
+        amountContent.setOrientation(LinearLayout.HORIZONTAL);
+        amountContent.setGravity(Gravity.CENTER_VERTICAL);
+        EditText amountInput = makeBorderlessInput(activity, palette, "新增金額");
+        amountInput.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_SIGNED
+                | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        amountInput.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        if (isCopyDraft) amountInput.setText(draft.amount);
+        // Many number keyboards have no minus key.
+        TextView signBtn = makeChipButton(activity, "＋／−", palette.selectedStroke, palette.chipBg, 12.5f);
+        signBtn.setContentDescription("切換正負號");
+        signBtn.setPadding(dp(activity, 12), 0, dp(activity, 12), 0);
+        amountContent.addView(amountInput, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        amountContent.addView(signBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 30)));
+        LinearLayout amountCol = new LinearLayout(activity);
+        amountCol.setOrientation(LinearLayout.VERTICAL);
+        TextView amountLabel = new TextView(activity);
+        amountLabel.setTextSize(12.5f);
+        amountLabel.setTextColor(palette.textSecondary);
+        amountCol.addView(amountLabel);
+        amountCol.addView(amountContent, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout amountRow = makeSheetRow(activity, palette, LineIconView.MONEY, amountCol);
+        body.addView(amountRow);
+        final NotionAmount[] amount = {null};
+        // An event that is already in Notion is only written to once its own amount is known.
+        final boolean[] amountKnown = {!editingNotion};
+        final boolean[] userEditedAmount = {false};
+        final String[] baseAmount = {""};
+        final java.util.function.BooleanSupplier canWriteAmount = () -> targetNotion[0] && amount[0] != null
+                && amount[0].isWritable() && amountKnown[0] && !readOnly;
+        final Runnable showAmount = () -> {
+            boolean write = canWriteAmount.getAsBoolean();
+            boolean empty = amountInput.getText().toString().trim().isEmpty();
+            amountRow.setVisibility(targetNotion[0] && amount[0] != null && (write || editingNotion && !empty)
+                    ? View.VISIBLE : View.GONE);
+            amountLabel.setText(amount[0] == null ? "" : "Notion 欄位：" + amount[0].prop
+                    + (amount[0].isWritable() ? "" : " · 由 Notion 計算，不能在這裡改"));
+            amountInput.setEnabled(write);
+            signBtn.setVisibility(write && !empty ? View.VISIBLE : View.GONE);
+        };
+        amountInput.addTextChangedListener(new SimpleWatcher(() -> {
+            userEditedAmount[0] = true;
+            showAmount.run();
+        }));
+        signBtn.setOnClickListener(v -> {
+            String t = amountInput.getText().toString().trim();
+            amountInput.setText(t.startsWith("-") ? t.substring(1) : "-" + t);
+            amountInput.setSelection(amountInput.length());
+        });
+        showAmount.run();
 
         // ---- 📝 Description / Notion note
         final boolean[] userEditedDesc = {false};
@@ -1786,6 +1861,7 @@ public final class CalendarDialogs {
             renderColorPicker[0].run();
 
             showAddress.run();
+            showAmount.run();
             reminderRow.setVisibility(View.VISIBLE);
             reminderDivider.setVisibility(View.VISIBLE);
             if (!isEdit && !userTouchedReminders[0]) {
@@ -1915,6 +1991,8 @@ public final class CalendarDialogs {
                 statusRow.setVisibility(View.GONE);
                 address[0] = null;
                 showAddress.run();
+                amount[0] = null;
+                showAmount.run();
             }
             baseStatusPos[0] = 0;
             String pid = editingNotion ? existingEvent.notionPageId : null;
@@ -1953,6 +2031,16 @@ public final class CalendarDialogs {
                         }
                     }
                     showAddress.run();
+                    amount[0] = schema.amount;
+                    if (editingNotion && schema.pageLoaded) {
+                        amountKnown[0] = true;
+                        if (!userEditedAmount[0]) {
+                            baseAmount[0] = schema.amount == null ? "" : NotionAmount.text(schema.amount.value);
+                            amountInput.setText(baseAmount[0]);
+                            userEditedAmount[0] = false;
+                        }
+                    }
+                    showAmount.run();
                     boolean dateOk = schema.dateEditable && !readOnly;
                     computedDateHint.setVisibility(schema.dateEditable ? View.GONE : View.VISIBLE);
                     allDayChip.setEnabled(dateOk);
@@ -2083,6 +2171,7 @@ public final class CalendarDialogs {
                 copied.endTime = endTime[0];
                 copied.location = locInput.getText().toString().trim();
                 copied.description = descInput.getText().toString().trim();
+                copied.amount = canWriteAmount.getAsBoolean() ? amountInput.getText().toString().trim() : "";
                 copied.targetNotion = editingNotion;
                 if (editingNotion) {
                     copied.preferredNotionSourceKey = existingEvent.sourceKey;
@@ -2235,6 +2324,17 @@ public final class CalendarDialogs {
                 titleInput.requestFocus();
                 return;
             }
+            final org.json.JSONObject amountProp;
+            try {
+                String text = amountInput.getText().toString().trim();
+                // Only a change is written; an empty field empties the column.
+                amountProp = !canWriteAmount.getAsBoolean() || text.equals(baseAmount[0]) ? null
+                        : amount[0].write(NotionAmount.parse(text));
+            } catch (NumberFormatException | org.json.JSONException e) {
+                Toast.makeText(activity, "金額只能填數字", Toast.LENGTH_SHORT).show();
+                amountInput.requestFocus();
+                return;
+            }
             final boolean ad = allDay[0];
             ZonedDateTime bZdt = startDate[0].atTime(startTime[0]).atZone(zone);
             ZonedDateTime eZdt = endDate[0].atTime(endTime[0]).atZone(zone);
@@ -2278,7 +2378,7 @@ public final class CalendarDialogs {
                     d.alarmLead = alarmOn[0] && i == 0 ? alarmLead[0] : -1;
                     d.important = important[0];
                     d.travel = i == 0 ? travel[0] : null;
-                    d.moreProps = targetNotion[0] ? moreProps(activity, links, linksOn, travel[0]) : null;
+                    d.moreProps = targetNotion[0] ? moreProps(activity, links, linksOn, travel[0], amountProp) : null;
                     d.rrule = rrule;
                     int sp = statusSpinner.getSelectedItemPosition();
                     d.status = targetNotion[0] && statusRow.getVisibility() == View.VISIBLE
@@ -2345,7 +2445,7 @@ public final class CalendarDialogs {
                         || !startDate[0].equals(baseStartDate[0]) || !endDate[0].equals(baseEndDate[0])
                         || !ad && (!startTime[0].equals(baseStartTime[0]) || !endTime[0].equals(baseEndTime[0]));
                 final boolean writePage = titleVal != null || dateChanged || noteVal != null
-                        || addressVal != null;
+                        || addressVal != null || amountProp != null;
                 NotionManager.MutationCallback mutCb = new NotionManager.MutationCallback() {
                     @Override
                     public void onSuccess() {
@@ -2439,12 +2539,12 @@ public final class CalendarDialogs {
                         NotionManager.updateNotionEventAsync(activity, existingEvent.sourceKey,
                                 existingEvent.notionPageId, activeNotionSchema[0], titleVal, ad,
                                 dateChanged ? startDate[0] : null, endDate[0],
-                                finalBegin, finalEnd, chosenStatus, noteVal, addressVal, mutCb);
+                                finalBegin, finalEnd, chosenStatus, noteVal, addressVal, amountProp, mutCb);
                     } else if (chosenDest != null && chosenDest.notionSrc != null) {
                         NotionManager.createNotionEventAsync(activity, chosenDest.notionSrc.sourceKey,
                                 activeNotionSchema[0], title, ad, startDate[0], endDate[0],
                                 finalBegin, finalEnd, chosenStatus, noteVal, locText,
-                                moreProps(activity, links, linksOn, travel[0]), mutCb);
+                                moreProps(activity, links, linksOn, travel[0], amountProp), mutCb);
                     }
                 };
                 if (!movingToNotion) {
@@ -2637,6 +2737,8 @@ public final class CalendarDialogs {
             if (!Objects.equals(titleInput.getText().toString().trim(), baseTitle[0])) return true;
             if (!Objects.equals(locInput.getText().toString().trim(), baseLoc[0])) return true;
             if (!Objects.equals(descInput.getText().toString().trim(), baseDesc[0])) return true;
+            if (canWriteAmount.getAsBoolean()
+                    && !amountInput.getText().toString().trim().equals(baseAmount[0])) return true;
             if (allDay[0] != baseAllDay[0]) return true;
             if (!Objects.equals(startDate[0], baseStartDate[0])) return true;
             if (!Objects.equals(endDate[0], baseEndDate[0])) return true;
@@ -3055,7 +3157,8 @@ public final class CalendarDialogs {
                 ZonedDateTime eZdt = allDay
                         ? newEndDate.atStartOfDay(zone) : Instant.ofEpochMilli(newEndMillis).atZone(zone);
                 NotionManager.updateNotionEventAsync(activity, ev.sourceKey, ev.notionPageId,
-                        schema, null, allDay, newStartDate, newEndDate, bZdt, eZdt, "", null, null, callback);
+                        schema, null, allDay, newStartDate, newEndDate, bZdt, eZdt, "", null, null, null,
+                        callback);
             }
 
             @Override
@@ -3221,10 +3324,17 @@ public final class CalendarDialogs {
         EventAlarmManager.setLead(activity, key, on ? lead : 0);
     }
 
-    /** Links and travel time to write together with a new Notion page; null when there are none. */
+    /** Links, amount and travel time to write together with a new Notion page; null when there are none. */
     private static org.json.JSONObject moreProps(Activity activity, NotionLinksRow links, boolean linksOn,
-                                                 TravelTime travel) {
+                                                 TravelTime travel, org.json.JSONObject amountProp) {
         org.json.JSONObject picked = linksOn ? links.picked() : null;
+        if (amountProp != null) {
+            try {
+                if (picked == null) picked = new org.json.JSONObject();
+                NotionManager.putAll(picked, amountProp);
+            } catch (org.json.JSONException ignored) {
+            }
+        }
         if (travel == null || travel.travel <= 0 || links.travelProp().isEmpty()
                 || !Features.on(activity, Features.TRAVEL_NOTION)) return picked;
         try {

@@ -1042,6 +1042,9 @@ public class MainActivity extends Activity {
             List<CalendarEvent> events = CalendarDataRepository.loadEventsInRange(
                     getApplicationContext(), fStart, fEnd, hiddenKeys);
             FocusFilter.apply(events);
+            if (mode == AppPrefs.VIEW_DAY_1 || mode == AppPrefs.VIEW_DAY_3) {
+                NotionManager.refreshDaysAsync(this, events, fPeriodStart, mode == AppPrefs.VIEW_DAY_1 ? 1 : 3);
+            }
             Map<Long, List<CalendarEvent>> grouped = (mode == AppPrefs.VIEW_MONTH || mode == AppPrefs.VIEW_SCHEDULE)
                     ? CalendarDataRepository.groupEventsByEpochDay(events, fStart.toEpochDay(), fEnd.toEpochDay())
                     : Collections.emptyMap();

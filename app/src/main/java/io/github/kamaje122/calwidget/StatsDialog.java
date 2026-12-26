@@ -200,7 +200,7 @@ final class StatsDialog {
         row.addView(tile(activity, palette, "次數", total.count + " 次"));
         row.addView(tile(activity, palette, "天數", total.days.size() + " 天"));
         if (pay > 0) row.addView(tile(activity, palette, "薪水、鐘點費", Stats.dollars(pay)));
-        if (total.money > 0) row.addView(tile(activity, palette, "行程裡的金額", Stats.dollars(total.money)));
+        if (total.money != 0) row.addView(tile(activity, palette, "行程裡的金額", Stats.dollars(total.money)));
         if (stops > 0) row.addView(tile(activity, palette, "到了", stops + " 站"));
         return row;
     }
@@ -251,7 +251,7 @@ final class StatsDialog {
                     int stops = stopsDone(activity, g.events);
                     title.setText((period == Stats.YEAR ? d.getMonthValue() + " 月" : FreeTime.dayLabel(d)) + "　"
                             + Stats.hours(g.minutes) + " · " + g.count + " 次"
-                            + (g.money > 0 ? " · " + Stats.dollars(g.money) : "")
+                            + (g.money != 0 ? " · " + Stats.dollars(g.money) : "")
                             + (stops > 0 ? " · 到了 " + stops + " 站" : ""));
                 });
         view.setContentDescription(heading + "長條圖");
@@ -391,7 +391,7 @@ final class StatsDialog {
         StringBuilder sb = new StringBuilder(label).append("：").append(Stats.hours(total.minutes))
                 .append("、").append(total.count).append(" 次、").append(total.days.size()).append(" 天");
         if (pay > 0) sb.append("、").append(Stats.dollars(pay));
-        if (total.money > 0) sb.append("、行程裡的金額 ").append(Stats.dollars(total.money));
+        if (total.money != 0) sb.append("、行程裡的金額 ").append(Stats.dollars(total.money));
         for (Stats.Group g : groups) {
             Stats.Terms t = Stats.terms(context, by, g.key);
             sb.append("\n").append(g.name).append("：")
