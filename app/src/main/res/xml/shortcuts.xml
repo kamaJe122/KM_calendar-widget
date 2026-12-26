@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Shown when the app icon is held -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="voice_event"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_voice"
+        android:shortcutLongLabel="@string/voice_event_long"
+        android:shortcutShortLabel="@string/voice_event_label">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="io.github.kamaje122.calwidget.VoiceEventActivity"
+            android:targetPackage="io.github.kamaje122.calwidget" />
+    </shortcut>
+</shortcuts>

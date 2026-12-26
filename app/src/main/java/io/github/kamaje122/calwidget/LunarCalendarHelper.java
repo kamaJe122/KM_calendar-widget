@@ -127,6 +127,16 @@ public final class LunarCalendarHelper {
         return a.yearGanZhi + a.monthName + " - " + b.yearGanZhi + b.monthName;
     }
 
+    /** The next date, from {@code from} on, with this lunar month and day (leap months left out); null when there is none. */
+    static LocalDate next(int month, int day, LocalDate from) {
+        if (month < 1 || month > 12 || day < 1 || day > 30) return null;
+        for (LocalDate d = from; d.isBefore(from.plusDays(800)); d = d.plusDays(1)) {
+            LunarInfo i = of(d);
+            if (i.dayOfMonth == day && i.monthName.equals(LUNAR_MONTHS[month - 1])) return d;
+        }
+        return null;
+    }
+
     /** Returns full lunar date string such as "農曆丙午年十月十八". */
     public static String getFullDateLabel(LocalDate date) {
         LunarInfo i = of(date);

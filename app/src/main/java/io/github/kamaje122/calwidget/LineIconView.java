@@ -23,14 +23,22 @@ final class LineIconView extends View {
     static final int CLIP = 11;
     static final int PERSON = 12;
     static final int MONEY = 13;
+    static final int MIC = 14;
+    static final int REPEAT = 15;
 
     private final int icon;
+    private final float scale;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
 
     LineIconView(Context context, int icon, int color) {
+        this(context, icon, color, 1f);
+    }
+
+    LineIconView(Context context, int icon, int color, float scale) {
         super(context);
         this.icon = icon;
+        this.scale = scale;
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(1.6f);
         paint.setStrokeCap(Paint.Cap.ROUND);
@@ -131,6 +139,18 @@ final class LineIconView extends View {
                 line(7.2f, 18.2f, 5.6f, 20.2f);
                 line(16.8f, 18.2f, 18.4f, 20.2f);
                 break;
+            case MIC:
+                path.addRoundRect(9.2f, 3.5f, 14.8f, 14.1f, 2.8f, 2.8f, Path.Direction.CW);
+                path.addArc(6f, 5.3f, 18f, 17.3f, 0f, 180f);
+                line(12f, 17.3f, 12f, 20.5f);
+                line(9f, 20.5f, 15f, 20.5f);
+                break;
+            case REPEAT:
+                line(5f, 11.5f, 5f, 9.5f, 7.5f, 7f, 18.5f, 7f);
+                line(16f, 4.2f, 18.8f, 7f, 16f, 9.8f);
+                line(19f, 12.5f, 19f, 14.5f, 16.5f, 17f, 5.5f, 17f);
+                line(8f, 14.2f, 5.2f, 17f, 8f, 19.8f);
+                break;
             default:
                 break;
         }
@@ -146,7 +166,7 @@ final class LineIconView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        float s = 21f / 24f * getResources().getDisplayMetrics().density;
+        float s = scale * 21f / 24f * getResources().getDisplayMetrics().density;
         canvas.save();
         canvas.translate((getWidth() - 24f * s) * 0.5f, (getHeight() - 24f * s) * 0.5f);
         canvas.scale(s, s);

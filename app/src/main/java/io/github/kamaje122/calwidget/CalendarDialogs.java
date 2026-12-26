@@ -94,6 +94,9 @@ public final class CalendarDialogs {
             "週一", "週二", "週三", "週四", "週五", "週六", "週日"
     };
 
+    /** Minutes before a new event in a Google calendar. */
+    static final int DEFAULT_REMINDER = 10;
+
     /** Pre-filled draft used when duplicating ("⧉ 複製") an existing event into a new editor window. */
     private static final class EventDraft {
         String title = "";
@@ -116,6 +119,9 @@ public final class CalendarDialogs {
         int chosenCustomColor;
         String chosenColorName = "";
         final List<Integer> reminders = new ArrayList<>();
+        /** {@link #reminders} counts, also when it is empty. */
+        boolean remindersGiven;
+        Repeat repeat;
         boolean alarmOn;
         int alarmLead;
         boolean important;
@@ -512,6 +518,42 @@ public final class CalendarDialogs {
         showEventEditorDialogInternal(activity, null, draft, draft.startDate, -1, palette, callbacks);
     }
 
+    /**
+     * Opens a new event filled in with what was said.
+     *
+     * @param item null when no day was understood: then only the title is filled in
+     * @param destKey the calendar or database that was chosen, or ""
+     */
+    static void showCreateFromSpoken(Activity activity, SpokenEvents.Item item, String title, String destKey,
+                                     LocalDate day, AppTheme.Palette palette, Callbacks callbacks) {
+        EventDraft draft = new EventDraft();
+        draft.fromShare = true;
+        java.time.LocalDateTime start = item != null ? item.start
+                : day.atTime(LocalTime.now().withMinute(0).withSecond(0).withNano(0)).plusHours(1);
+        java.time.LocalDateTime end = item != null ? item.end : start.plusHours(1);
+        draft.title = item != null ? item.title : title;
+        if (item != null) {
+            draft.location = item.location;
+            draft.description = item.description;
+            draft.allDay = item.allDay;
+            draft.repeat = item.repeat;
+            draft.remindersGiven = item.reminders != null;
+            if (item.reminders != null) draft.reminders.addAll(item.reminders);
+        }
+        draft.startDate = start.toLocalDate();
+        draft.endDate = end.toLocalDate();
+        draft.startTime = draft.allDay ? LocalTime.of(9, 0) : start.toLocalTime();
+        draft.endTime = draft.allDay ? LocalTime.of(10, 0) : end.toLocalTime();
+        List<TargetDestination> destinations = loadCreateDestinations(activity);
+        int at = indexOfDestination(destinations, destKey);
+        if (at >= 0) {
+            draft.targetNotion = destinations.get(at).isNotion;
+            if (draft.targetNotion) draft.preferredNotionSourceKey = destKey;
+            else draft.preferredCalendarId = Long.parseLong(destKey);
+        }
+        showEventEditorDialogInternal(activity, null, draft, draft.startDate, -1, palette, callbacks);
+    }
+
     /** A new event at this time, such as in a gap the user picked. */
     static void showCreateAt(Activity activity, LocalDate day, LocalTime start, int minutes,
                              AppTheme.Palette palette, Callbacks callbacks) {
@@ -696,10 +738,11 @@ public final class CalendarDialogs {
         }
 
         final boolean copiesEvent = isCopyDraft && !draft.fromShare;
-        final boolean[] userTouchedReminders = {copiesEvent};
+        final boolean remindersGiven = copiesEvent || isCopyDraft && draft.remindersGiven;
+        final boolean[] userTouchedReminders = {remindersGiven};
         final List<Integer> reminders = new ArrayList<>();
         final List<Integer> originalReminders = new ArrayList<>();
-        if (copiesEvent) {
+        if (remindersGiven) {
             reminders.addAll(draft.reminders);
             originalReminders.addAll(reminders);
         } else if (editingSystem) {
@@ -709,7 +752,7 @@ public final class CalendarDialogs {
             reminders.addAll(AppPrefs.getEffectiveNotionReminders(activity, existingEvent));
             originalReminders.addAll(reminders);
         } else {
-            int defMin = targetNotion[0] ? AppPrefs.getNotionDefaultReminderMinutes(activity) : 10;
+            int defMin = targetNotion[0] ? AppPrefs.getNotionDefaultReminderMinutes(activity) : DEFAULT_REMINDER;
             if (defMin >= 0) reminders.add(defMin);
             originalReminders.addAll(reminders);
         }
@@ -726,7 +769,7 @@ public final class CalendarDialogs {
         final TravelTime[] travel = {isCopyDraft ? draft.travel
                 : isEdit ? TravelTime.of(activity, existingEvent, sysMeta) : null};
         final TravelTime baseTravel = travel[0];
-        final Repeat[] repeat = {new Repeat()};
+        final Repeat[] repeat = {isCopyDraft && draft.repeat != null ? draft.repeat : new Repeat()};
         final LocalDate[] repeatStart = {null};
         /** More than 0: the time is cut into one event for every this many minutes. */
         final int[] split = {0};
@@ -1866,7 +1909,7 @@ public final class CalendarDialogs {
             reminderDivider.setVisibility(View.VISIBLE);
             if (!isEdit && !userTouchedReminders[0]) {
                 reminders.clear();
-                int defMin = notion ? AppPrefs.getNotionDefaultReminderMinutes(activity) : 10;
+                int defMin = notion ? AppPrefs.getNotionDefaultReminderMinutes(activity) : DEFAULT_REMINDER;
                 if (defMin >= 0) reminders.add(defMin);
                 renderReminders[0].run();
             }

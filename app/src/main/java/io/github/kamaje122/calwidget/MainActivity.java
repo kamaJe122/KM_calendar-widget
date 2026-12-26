@@ -41,6 +41,7 @@ import android.widget.Toast;
 
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
@@ -65,6 +66,11 @@ public class MainActivity extends Activity {
     public static final String EXTRA_OPEN_CREATE_EVENT = "km_open_create_event";
     static final String EXTRA_SHARED_TEXT = "km_shared_text";
     static final String EXTRA_SHARED_SUBJECT = "km_shared_subject";
+    /** What was said in {@link VoiceEventActivity}, when, which of its events to open (-1: none), and for which calendar. */
+    static final String EXTRA_SPOKEN_TEXT = "km_spoken_text";
+    static final String EXTRA_SPOKEN_AT = "km_spoken_at";
+    static final String EXTRA_SPOKEN_INDEX = "km_spoken_index";
+    static final String EXTRA_SPOKEN_CALENDAR = "km_spoken_calendar";
     public static final String EXTRA_OPEN_DAY_OVERVIEW = "km_open_day_overview";
     public static final String EXTRA_FORCE_VIEW_MODE = "km_force_view_mode";
     public static final String EXTRA_SOURCE_WIDGET_ID = "km_source_widget_id";
@@ -72,6 +78,7 @@ public class MainActivity extends Activity {
 
     private static final int REQ_PERMISSIONS = 201;
     private static final int REQ_POST_NOTIF_PREVIEW = 202;
+    private static final int REQ_VOICE = 203;
     private static final String[] CALENDAR_PERMS = {
             Manifest.permission.READ_CALENDAR,
             Manifest.permission.WRITE_CALENDAR
@@ -108,6 +115,8 @@ public class MainActivity extends Activity {
     private Button permissionBtn;
     private FrameLayout viewportFrame;
     private View fabPlus;
+    private FrameLayout fabMic;
+    private LineIconView fabMicIcon;
 
     // Calendar Views
     private MonthCalendarView monthView;
@@ -409,6 +418,10 @@ public class MainActivity extends Activity {
             reloadCalendarData();
             return;
         }
+        if (requestCode == REQ_VOICE) {
+            if (resultCode == RESULT_OK) handleIncomingDeepLink(data); // onResume follows and loads that day
+            return;
+        }
         super.onActivityResult(requestCode, resultCode, data);
     }
 
@@ -464,6 +477,17 @@ public class MainActivity extends Activity {
             intent.removeExtra(EXTRA_SHARED_TEXT);
             mainHandler.post(() -> CalendarDialogs.showCreateFromSharedText(
                     this, sharedSubject, sharedText, palette, dialogCallbacks));
+        } else if (intent.hasExtra(EXTRA_SPOKEN_TEXT)) {
+            final String said = intent.getStringExtra(EXTRA_SPOKEN_TEXT);
+            final String calendar = intent.getStringExtra(EXTRA_SPOKEN_CALENDAR);
+            final int index = intent.getIntExtra(EXTRA_SPOKEN_INDEX, -1);
+            final LocalDateTime at = LocalDateTime.parse(intent.getStringExtra(EXTRA_SPOKEN_AT));
+            intent.removeExtra(EXTRA_SPOKEN_TEXT);
+            mainHandler.post(() -> {
+                List<SpokenEvents.Item> items = SpokenEvents.parse(said, at, LunarCalendarHelper::next).items;
+                CalendarDialogs.showCreateFromSpoken(this, index >= 0 && index < items.size() ? items.get(index) : null,
+                        SpokenEvents.titleOnly(said), calendar, anchorDate, palette, dialogCallbacks);
+            });
         } else if (intent.getBooleanExtra(EXTRA_OPEN_CREATE_EVENT, false)) {
             intent.removeExtra(EXTRA_OPEN_CREATE_EVENT);
             mainHandler.post(() -> CalendarDialogs.showCreateEventDialog(
@@ -768,6 +792,14 @@ public class MainActivity extends Activity {
         fabLp.setMargins(0, 0, dp(16), dp(18));
         bodyOverlay.addView(fabPlus, fabLp);
 
+        fabMic = new FrameLayout(this);
+        fabMic.setContentDescription("用說的新增行程");
+        fabMic.setElevation(dp(5));
+        fabMic.setOnClickListener(v -> startActivityForResult(new Intent(this, VoiceEventActivity.class), REQ_VOICE));
+        FrameLayout.LayoutParams micLp = new FrameLayout.LayoutParams(dp(46), dp(46), Gravity.BOTTOM | Gravity.END);
+        micLp.setMargins(0, 0, dp(84), dp(23)); // beside the + button, where it hides no dates
+        bodyOverlay.addView(fabMic, micLp);
+
         mainRoot.addView(bodyOverlay, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -801,6 +833,13 @@ public class MainActivity extends Activity {
         }
         if (fabPlus != null) {
             fabPlus.invalidate();
+            fabMic.setBackground(CalendarDialogs.roundedBg(
+                    AppTheme.blend(palette.fabBg, palette.cardElevated, 0.2f), dp(16)));
+            if (fabMicIcon != null) fabMic.removeView(fabMicIcon);
+            fabMicIcon = new LineIconView(this, LineIconView.MIC, palette.selectedStroke);
+            fabMic.addView(fabMicIcon, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            fabMic.setVisibility(Features.on(this, Features.VOICE) ? View.VISIBLE : View.GONE);
         }
 
         Window win = getWindow();
