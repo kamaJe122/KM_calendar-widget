@@ -4235,24 +4235,64 @@ public final class NotionManager {
         final String text;
         /** What to look up in Google Maps when it is more exact than the text, otherwise "". */
         final String map;
+        /** What a single choice can be; null for the other types and while the options are not known. */
+        final List<StatusOption> options;
 
-        private NotionAddress(String prop, String type, String text, String map) {
+        private NotionAddress(String prop, String type, String text, String map, List<StatusOption> options) {
             this.prop = prop;
             this.type = type;
             this.text = text;
             this.map = map;
+            this.options = options;
         }
 
-        /** Notion needs coordinates for a place, and a choice may only be one of its options. */
+        boolean isChoice() {
+            return "select".equals(type);
+        }
+
+        /** Notion needs coordinates for its own place type. */
         boolean isWritable() {
-            return "rich_text".equals(type) || "url".equals(type);
+            return "rich_text".equals(type) || "url".equals(type) || options != null;
+        }
+
+        /** Whether this text can be written as it is. A choice only takes its options, so none is added unasked. */
+        boolean takes(String newText) {
+            return isWritable() && (!isChoice() || newText.trim().isEmpty() || !optionFor(newText).isEmpty());
+        }
+
+        /** The option with this name (Notion ignores upper and lower case), or "". */
+        String optionFor(String name) {
+            for (int i = 0; options != null && i < options.size(); i++) {
+                if (options.get(i).name.equalsIgnoreCase(name.trim())) return options.get(i).name;
+            }
+            return "";
         }
 
         NotionAddress withText(String newText) {
-            return new NotionAddress(prop, type, newText.trim(), "");
+            String option = optionFor(newText);
+            return new NotionAddress(prop, type, option.isEmpty() ? newText.trim() : option, "", options);
+        }
+
+        /** Notion adds an option it does not have yet when a page is saved with it. */
+        NotionAddress withNewOption(String name) {
+            List<StatusOption> more = new ArrayList<>(options);
+            more.add(new StatusOption(name.trim(), "", StatusStage.NONE));
+            return new NotionAddress(prop, type, name.trim(), "", more);
+        }
+
+        /** A page only says which option it has; the database has the others. */
+        private NotionAddress withOptionsOf(JSONObject schemaProps) {
+            NotionAddress column = !isChoice() || schemaProps == null ? null
+                    : read(prop, schemaProps.optJSONObject(prop));
+            return column == null || column.options == null ? this
+                    : new NotionAddress(prop, type, text, map, column.options);
         }
 
         private JSONObject toProperty() throws Exception {
+            if (isChoice()) {
+                return new JSONObject().put("select",
+                        text.isEmpty() ? JSONObject.NULL : new JSONObject().put("name", text));
+            }
             return "url".equals(type)
                     ? new JSONObject().put("url", text.isEmpty() ? JSONObject.NULL : text)
                     : new JSONObject().put("rich_text", buildRichTextJson(text));
@@ -4264,12 +4304,12 @@ public final class NotionManager {
 
         private static NotionAddress fromCache(JSONObject o) {
             return o == null ? null : new NotionAddress(
-                    o.optString("prop"), o.optString("type"), o.optString("text"), o.optString("map"));
+                    o.optString("prop"), o.optString("type"), o.optString("text"), o.optString("map"), null);
         }
 
         /**
          * Reads page properties or a database schema (whose columns have no text). With several address
-         * columns, one that is filled in comes first, then one that can be edited here.
+         * columns, one that is filled in comes first, then one that takes any text, then a choice.
          */
         static NotionAddress find(JSONObject props) {
             if (props == null) return null;
@@ -4291,9 +4331,13 @@ public final class NotionManager {
             NotionAddress best = null;
             for (NotionAddress a : found.values()) {
                 if (!a.text.isEmpty()) return a;
-                if (best == null || a.isWritable() && !best.isWritable()) best = a;
+                if (best == null || a.freedom() > best.freedom()) best = a;
             }
             return best;
+        }
+
+        private int freedom() {
+            return "place".equals(type) ? 0 : isChoice() ? 1 : 2;
         }
 
         private static boolean isNoteName(String name) {
@@ -4313,19 +4357,28 @@ public final class NotionManager {
                         link = optCleanString(parts.optJSONObject(i), "href");
                     }
                     return new NotionAddress(name, type, extractPlainText(parts).trim(),
-                            link.startsWith("http") ? link : "");
+                            link.startsWith("http") ? link : "", null);
                 }
                 case "url":
                     return new NotionAddress(name, type,
-                            p.opt("url") instanceof String ? p.optString("url").trim() : "", "");
+                            p.opt("url") instanceof String ? p.optString("url").trim() : "", "", null);
                 case "select": {
                     JSONObject option = p.optJSONObject("select");
+                    JSONArray choices = option == null ? null : option.optJSONArray("options");
+                    List<StatusOption> options = choices == null ? null : new ArrayList<>();
+                    for (int i = 0; choices != null && i < choices.length(); i++) {
+                        JSONObject o = choices.optJSONObject(i);
+                        String choice = optCleanString(o, "name");
+                        if (!choice.isEmpty()) {
+                            options.add(new StatusOption(choice, optCleanString(o, "color"), StatusStage.NONE));
+                        }
+                    }
                     return new NotionAddress(name, type,
-                            option == null ? "" : optCleanString(option, "name"), "");
+                            option == null ? "" : optCleanString(option, "name"), "", options);
                 }
                 case "place": {
                     JSONObject place = p.optJSONObject("place");
-                    if (place == null) return new NotionAddress(name, type, "", "");
+                    if (place == null) return new NotionAddress(name, type, "", "", null);
                     String title = optCleanString(place, "name");
                     String street = optCleanString(place, "address");
                     String text = street.contains(title) ? street
@@ -4333,7 +4386,7 @@ public final class NotionManager {
                     String point = place.has("lat") && place.has("lon")
                             ? place.optDouble("lat") + "," + place.optDouble("lon") : "";
                     return new NotionAddress(name, type, text.isEmpty() ? point : text,
-                            point.isEmpty() || title.isEmpty() ? point : point + "(" + title + ")");
+                            point.isEmpty() || title.isEmpty() ? point : point + "(" + title + ")", null);
                 }
                 default:
                     return null;
@@ -4468,6 +4521,7 @@ public final class NotionManager {
                     pageLoaded = true;
                     page = pageJson;
                     address = NotionAddress.find(pageProps);
+                    if (address != null) address = address.withOptionsOf(propsSchema);
                     if (amount != null) amount = amount.on(pageProps);
                     Iterator<String> pk = pageProps.keys();
                     while (pk.hasNext()) {
@@ -4566,9 +4620,9 @@ public final class NotionManager {
                         ? schemaOrNull
                         : resolveSchemaBlocking(token, src, null);
 
-                // A database without an address column still keeps the location, in the note.
+                // A location that has no column, or is not one of its options, is still kept, in the note.
                 final boolean hasLocation = !TextUtils.isEmpty(location);
-                final boolean ownColumn = schema.address != null && schema.address.isWritable();
+                final boolean ownColumn = schema.address != null && schema.address.takes(location);
                 final String note = hasLocation && !ownColumn
                         ? ("地點：" + location + "\n" + noteText).trim() : noteText;
                 JSONObject props = buildMutationPropertiesJson(
@@ -4606,6 +4660,7 @@ public final class NotionManager {
 
                 JSONObject createdPage = new JSONObject(res.body);
                 final String createdId = createdPage.optString("id", "");
+                if (ownColumn) forgetSchemaWithout(src, schema.address.withText(location));
                 applyWrite(appContext, createdId, src.dataSourceId, createdPage);
                 if (callback != null) MAIN_HANDLER.post(() -> callback.onCreatedPage(createdId));
                 refreshAfterWrite(appContext);
@@ -4677,6 +4732,7 @@ public final class NotionManager {
                     return;
                 }
 
+                forgetSchemaWithout(src, address);
                 applyWrite(appContext, pageId, src.dataSourceId, new JSONObject(res.body));
                 if (callback != null) MAIN_HANDLER.post(callback::onSuccess);
                 refreshAfterWrite(appContext);
@@ -4714,6 +4770,15 @@ public final class NotionManager {
                 postMutErr(callback, "刪除 Notion 行程失敗：" + e.getMessage());
             }
         });
+    }
+
+    /** Saving a page may have added an option to the database, so its columns are read again next time. */
+    private static void forgetSchemaWithout(NotionSource src, NotionAddress written) {
+        if (written == null || !written.isChoice() || written.text.isEmpty()) return;
+        JSONObject known = DS_SCHEMA_MEM_CACHE.get(src.dataSourceId);
+        NotionAddress column = known == null ? null
+                : NotionAddress.read(written.prop, known.optJSONObject(written.prop));
+        if (column != null && column.optionFor(written.text).isEmpty()) DS_SCHEMA_MEM_CACHE.remove(src.dataSourceId);
     }
 
     static void putAll(JSONObject props, JSONObject moreOrNull) throws JSONException {

@@ -722,6 +722,11 @@ final class VoiceCommandPanel {
                     notChanged("這個 Notion 資料庫沒有可以直接寫字的地點欄位，請到 Notion 修改地點。");
                     return;
                 }
+                if (newPlace && !schema.address.takes(after.location)) {
+                    notChanged("「" + after.location + "」不是 Notion「" + schema.address.prop
+                            + "」現有的選項。請點開這個行程，在「" + schema.address.prop + "」選擇或新增。");
+                    return;
+                }
                 if (newTitle == null && !newPlace && !after.moved) {
                     pageChanged(ev, after);
                     return;

@@ -1064,7 +1064,14 @@ public final class CalendarDialogs {
         }
         TextView mapBtn = makeChipButton(activity, "地圖", palette.selectedStroke, palette.chipBg, 12.5f);
         mapBtn.setPadding(dp(activity, 12), 0, dp(activity, 12), 0);
+        TextView optionBtn = makeChipButton(activity, "選項", palette.selectedStroke, palette.chipBg, 12.5f);
+        optionBtn.setPadding(dp(activity, 12), 0, dp(activity, 12), 0);
+        optionBtn.setVisibility(View.GONE);
         locContent.addView(locInput, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams optionLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 30));
+        optionLp.setMarginEnd(dp(activity, 6));
+        locContent.addView(optionBtn, optionLp);
         locContent.addView(mapBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 30)));
         LinearLayout locCol = new LinearLayout(activity);
         locCol.setOrientation(LinearLayout.VERTICAL);
@@ -1077,12 +1084,15 @@ public final class CalendarDialogs {
         LinearLayout locRow = makeSheetRow(activity, palette, LineIconView.PIN, locCol);
         body.addView(locRow);
 
+        final NotionManager.NotionEditableSchema[] activeNotionSchema = {null};
         // The address of a Notion event is a link to Google Maps until 編輯 is tapped.
         final NotionManager.NotionAddress[] address = {editingNotion
                 ? NotionManager.cachedAddress(activity, existingEvent.notionPageId) : null};
         final boolean[] addressKnown = {!editingNotion || address[0] != null};
         final boolean[] userEditedLoc = {false};
         final boolean[] locEditing = {false};
+        final boolean[] schemaAnswered = {false};
+        final String[] baseLoc = {""};
         if (address[0] != null) locInput.setText(address[0].text);
         final Runnable showAddress = () -> {
             boolean notion = targetNotion[0];
@@ -1092,15 +1102,23 @@ public final class CalendarDialogs {
             locRow.setVisibility(!notion || canEdit || a != null && editingNotion && !(readOnly && empty)
                     ? View.VISIBLE : View.GONE);
             locLabel.setVisibility(notion ? View.VISIBLE : View.GONE);
+            boolean choice = a != null && a.isChoice();
+            optionBtn.setVisibility(notion && !editingNotion && choice && canEdit ? View.VISIBLE : View.GONE);
             if (editingNotion) {
                 boolean link = !empty && !locEditing[0];
-                locLabel.setText(a == null ? "" : "Notion 欄位：" + a.prop + (link ? " · 點地址開啟 Google 地圖" : ""));
-                locInput.setHint(canEdit ? "新增地址" : "空的，請到 Notion 填寫");
+                boolean changed = choice && canEdit && addressKnown[0]
+                        && !locInput.getText().toString().trim().equals(baseLoc[0]);
+                locLabel.setText(a == null ? "" : "Notion 欄位：" + a.prop + (changed ? " · 按「儲存」寫回 Notion"
+                        : link ? " · 點地址開啟 Google 地圖" : ""));
+                locInput.setHint(canEdit ? choice ? "選擇" + a.prop : "新增地址"
+                        : !choice || readOnly ? "空的，請到 Notion 填寫"
+                        : schemaAnswered[0] ? "讀不到 Notion 的選項，請確認網路後再開一次" : "正在讀取 Notion 的選項…");
                 locInput.setTextColor(link ? palette.selectedStroke : palette.textPrimary);
-                mapBtn.setText(locEditing[0] ? "完成" : canEdit ? "編輯" : "地圖");
-                mapBtn.setVisibility(empty && !locEditing[0] ? View.GONE : View.VISIBLE);
+                mapBtn.setText(locEditing[0] ? "完成" : !canEdit ? "地圖" : choice ? "選項" : "編輯");
+                mapBtn.setVisibility(empty && !locEditing[0] && !(choice && canEdit) ? View.GONE : View.VISIBLE);
             } else {
-                locLabel.setText(a == null ? "" : "Notion 欄位：" + a.prop);
+                locLabel.setText(a == null ? "" : "Notion 欄位：" + a.prop
+                        + (canEdit && !a.takes(locInput.getText().toString()) ? " · 不是現有選項，會寫進備註" : ""));
                 mapBtn.setText(EventLinks.firstUrl(locInput.getText()).isEmpty() ? "地圖" : "開啟連結");
                 mapBtn.setVisibility(empty ? View.GONE : View.VISIBLE);
             }
@@ -1114,8 +1132,19 @@ public final class CalendarDialogs {
             boolean exact = address[0] != null && !address[0].map.isEmpty() && text.equals(address[0].text);
             MapLinks.open(activity, exact ? address[0].map : text);
         };
+        final Runnable pickOption = () -> OptionPicker.show(activity, palette, address[0],
+                locInput.getText().toString().trim(), chosen -> {
+                    address[0] = chosen;
+                    if (activeNotionSchema[0] != null) activeNotionSchema[0].address = chosen;
+                    locInput.setText(chosen.text);
+                });
+        optionBtn.setOnClickListener(v -> pickOption.run());
         if (editingNotion) {
             final java.util.function.Consumer<Boolean> editAddress = on -> {
+                if (on && address[0].isChoice()) {
+                    pickOption.run();
+                    return;
+                }
                 locEditing[0] = on;
                 locInput.setSingleLine(on);
                 if (!on) locInput.setMaxLines(4);
@@ -1965,7 +1994,6 @@ public final class CalendarDialogs {
 
         // ---- Baseline snapshot for unsaved-changes detection
         final String[] baseTitle = {""};
-        final String[] baseLoc = {""};
         final String[] baseDesc = {""};
         final boolean[] baseAllDay = {allDay[0]};
         final LocalDate[] baseStartDate = {startDate[0]};
@@ -2026,7 +2054,6 @@ public final class CalendarDialogs {
         }, endDate[0].getYear(), endDate[0].getMonthValue() - 1, endDate[0].getDayOfMonth()).show());
 
         // ---- Notion schema loader
-        final NotionManager.NotionEditableSchema[] activeNotionSchema = {null};
         final List<String> statusValues = new ArrayList<>();
         final java.util.function.Consumer<String> loadNotionSchema = srcKey -> {
             activeNotionSchema[0] = null;
@@ -2044,6 +2071,7 @@ public final class CalendarDialogs {
                 public void onReady(NotionManager.NotionEditableSchema schema) {
                     if (!targetNotion[0]) return;
                     activeNotionSchema[0] = schema;
+                    schemaAnswered[0] = true;
                     if (editingNotion && !userEditedTitle[0] && !TextUtils.isEmpty(schema.livePlainTitle)) {
                         titleInput.setText(schema.livePlainTitle);
                         userEditedTitle[0] = false;
@@ -2140,6 +2168,8 @@ public final class CalendarDialogs {
 
                 @Override
                 public void onError(String message) {
+                    schemaAnswered[0] = true;
+                    showAddress.run();
                 }
             });
         };
@@ -2598,7 +2628,7 @@ public final class CalendarDialogs {
                         .setTitle("搬到 Notion")
                         .setMessage("會先在 Notion 建立「" + title + "」，成功後再從 Google 日曆刪除原本的行程。"
                                 + (locText.isEmpty() ? "" : activeNotionSchema[0] == null
-                                ? "\n\n地點也會一起搬到 Notion。" : address[0] != null && address[0].isWritable()
+                                ? "\n\n地點也會一起搬到 Notion。" : address[0] != null && address[0].takes(locText)
                                 ? "\n\n地點會寫進 Notion 的「" + address[0].prop + "」欄位。"
                                 : "\n\n地點會寫進 Notion 備註。")
                                 + "\n\n如果這個行程有邀請其他人，他們的行程也會一起取消。")
@@ -2995,7 +3025,7 @@ public final class CalendarDialogs {
     }
 
     /** Background of a Notion option tag, in Notion's own light and dark colors. */
-    private static int notionOptionColor(String name, boolean dark) {
+    static int notionOptionColor(String name, boolean dark) {
         switch (name) {
             case "brown":
                 return dark ? 0xFF603B2C : 0xFFEEE0DA;
