@@ -542,7 +542,7 @@ public final class ShortcutProfileManager {
         root.setOrientation(LinearLayout.VERTICAL);
         int pad = dp(activity, 18);
         root.setPadding(pad, dp(activity, 14), pad, dp(activity, 8));
-        root.setBackground(Glass.insideDialog(palette, 0));
+        root.setBackgroundColor(palette.cardElevated);
         scroll.addView(root);
 
         // Live Icon + Name Preview Banner

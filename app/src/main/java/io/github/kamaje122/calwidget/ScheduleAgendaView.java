@@ -2,7 +2,6 @@ package io.github.kamaje122.calwidget;
 
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
@@ -112,8 +111,8 @@ public final class ScheduleAgendaView extends FrameLayout {
             Map<Long, List<CalendarEvent>> groupedEvents) {
         this.palette = themePalette;
         this.showStatusIcon = AppPrefs.isStatusIconShown(getContext(), AppPrefs.VIEW_SCHEDULE);
-        setBackgroundColor(palette.isGlass ? Color.TRANSPARENT : palette.bgAppBar);
-        listView.setBackgroundColor(palette.isGlass ? Color.TRANSPARENT : palette.bgAppBar);
+        setBackgroundColor(palette.bgAppBar);
+        listView.setBackgroundColor(palette.bgAppBar);
 
         rows.clear();
         LocalDate today = LocalDate.now();
@@ -251,7 +250,7 @@ public final class ScheduleAgendaView extends FrameLayout {
                 bg.setCornerRadius(dp(12));
                 bg.setColor(palette.bgCell);
                 bg.setStroke(dp(1), palette.divider);
-                emptyCard.setBackground(palette.isGlass ? Glass.pane(palette, Glass.THIN, dp(14)) : bg);
+                emptyCard.setBackground(bg);
                 emptyCard.setOnClickListener(v -> {
                     if (listener != null) listener.onEmptyDayClicked(item.date);
                 });
@@ -267,7 +266,23 @@ public final class ScheduleAgendaView extends FrameLayout {
             // An event with its own color shows both: its calendar's color first, then its own.
             boolean twoColors = ev.hasOwnColor() && !palette.isMonochrome;
             card.setPadding(dp(twoColors ? 23 : 18), dp(10), dp(14), dp(10));
-            LayerDrawable cardBg = palette.isGlass ? glassCard(ev, twoColors) : flatCard(ev, twoColors);
+            // Calendar color becomes a spine on a softly tinted card, so long lists stay readable.
+            GradientDrawable spine = new GradientDrawable();
+            spine.setCornerRadius(dp(12));
+            FrostedColor.fill(spine, twoColors ? AppTheme.displayEventColor(ev.calendarColor, palette) : dispColor);
+            spine.setOrientation(GradientDrawable.Orientation.TOP_BOTTOM); // only its left edge is seen
+            GradientDrawable face = new GradientDrawable();
+            float r = dp(12);
+            float ri = dp(3);
+            face.setCornerRadii(new float[]{ri, ri, r, r, r, r, ri, ri});
+            face.setColor(AppTheme.blend(dispColor, palette.bgCell, palette.isDark ? 0.22f : 0.13f));
+            GradientDrawable ownSpine = new GradientDrawable();
+            ownSpine.setCornerRadii(new float[]{ri, ri, r, r, r, r, ri, ri});
+            ownSpine.setColor(dispColor);
+            LayerDrawable cardBg = new LayerDrawable(twoColors
+                    ? new Drawable[]{spine, ownSpine, face} : new Drawable[]{spine, face});
+            cardBg.setLayerInset(1, dp(5), 0, 0, 0);
+            if (twoColors) cardBg.setLayerInset(2, dp(10), 0, 0, 0);
             card.setBackground(cardBg);
 
             int mainColor = palette.textPrimary;
@@ -321,41 +336,6 @@ public final class ScheduleAgendaView extends FrameLayout {
             row.addView(card, new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             return row;
-        }
-
-        /** Bars in the colors of the event, laid on a pane that is tinted with them. */
-        private LayerDrawable glassCard(CalendarEvent ev, boolean twoColors) {
-            Drawable pane = Glass.tinted(palette, AppTheme.displayEventColor(ev.color, palette), dp(16)).lifted(dp(3));
-            Drawable own = Glass.swatch(ev.color, palette, dp(2));
-            LayerDrawable card = new LayerDrawable(twoColors
-                    ? new Drawable[]{pane, own, Glass.swatch(ev.calendarColor, palette, dp(2))}
-                    : new Drawable[]{pane, own});
-            for (int i = 1; i < card.getNumberOfLayers(); i++) {
-                card.setLayerWidth(i, dp(4));
-                card.setLayerInset(i, dp(twoColors && i == 1 ? 15 : 9), dp(9), 0, dp(11));
-            }
-            return card;
-        }
-
-        /** Calendar color becomes a spine on a softly tinted card, so long lists stay readable. */
-        private LayerDrawable flatCard(CalendarEvent ev, boolean twoColors) {
-            int dispColor = AppTheme.displayEventColor(ev.color, palette);
-            GradientDrawable spine = new GradientDrawable();
-            spine.setCornerRadius(dp(12));
-            spine.setColor(twoColors ? AppTheme.displayEventColor(ev.calendarColor, palette) : dispColor);
-            GradientDrawable face = new GradientDrawable();
-            float r = dp(12);
-            float ri = dp(3);
-            face.setCornerRadii(new float[]{ri, ri, r, r, r, r, ri, ri});
-            face.setColor(AppTheme.blend(dispColor, palette.bgCell, palette.isDark ? 0.22f : 0.13f));
-            GradientDrawable ownSpine = new GradientDrawable();
-            ownSpine.setCornerRadii(new float[]{ri, ri, r, r, r, r, ri, ri});
-            ownSpine.setColor(dispColor);
-            LayerDrawable cardBg = new LayerDrawable(twoColors
-                    ? new Drawable[]{spine, ownSpine, face} : new Drawable[]{spine, face});
-            cardBg.setLayerInset(1, dp(5), 0, 0, 0);
-            if (twoColors) cardBg.setLayerInset(2, dp(10), 0, 0, 0);
-            return cardBg;
         }
 
         private View buildDateGutter(Context ctx, LocalDate date, boolean visible) {

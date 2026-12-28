@@ -45,29 +45,6 @@
         <item name="android:windowBackground">@drawable/dialog_bg_dark_mono</item>
     </style>
 
-    <!-- Frosted glass; Pane is for phones that cannot blur what is behind a dialog. -->
-    <style name="Theme.KMCalendar.Dialog.Light.Blur" parent="Theme.KMCalendar.Dialog.Light">
-        <item name="android:windowBackground">@drawable/dialog_bg_light_blur</item>
-        <item name="android:windowBlurBehindEnabled">true</item>
-        <item name="android:windowBlurBehindRadius">24dp</item>
-        <item name="android:backgroundDimAmount">0.2</item>
-    </style>
-
-    <style name="Theme.KMCalendar.Dialog.Light.Pane" parent="Theme.KMCalendar.Dialog.Light">
-        <item name="android:windowBackground">@drawable/dialog_bg_light_pane</item>
-    </style>
-
-    <style name="Theme.KMCalendar.Dialog.Dark.Blur" parent="Theme.KMCalendar.Dialog.Dark">
-        <item name="android:windowBackground">@drawable/dialog_bg_dark_blur</item>
-        <item name="android:windowBlurBehindEnabled">true</item>
-        <item name="android:windowBlurBehindRadius">24dp</item>
-        <item name="android:backgroundDimAmount">0.2</item>
-    </style>
-
-    <style name="Theme.KMCalendar.Dialog.Dark.Pane" parent="Theme.KMCalendar.Dialog.Dark">
-        <item name="android:windowBackground">@drawable/dialog_bg_dark_pane</item>
-    </style>
-
     <style name="Theme.KMCalendar.Overlay" parent="Theme.KMCalendar.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>

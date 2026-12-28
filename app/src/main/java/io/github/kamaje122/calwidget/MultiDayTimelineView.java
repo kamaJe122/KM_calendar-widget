@@ -4,11 +4,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
-import android.graphics.RenderEffect;
-import android.graphics.RenderNode;
-import android.graphics.Shader;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.text.Layout;
 import android.text.StaticLayout;
 import android.text.TextPaint;
@@ -1396,38 +1392,9 @@ public final class MultiDayTimelineView extends View {
         int h = getHeight();
         if (w <= 0 || h <= 0) return;
 
-        scrollYOffset = isFullDayFit() ? 0f : clampScroll(Math.max(0f, scrollYOffset));
-        if (!palette.isGlass) {
-            bgPaint.setColor(palette.bgCanvas);
-            canvas.drawRect(0, 0, w, h, bgPaint);
-        }
-        if (palette.isGlass && canvas.isHardwareAccelerated()) {
-            // The hours go on behind the frosted header, where only their colors are still seen.
-            float pinnedH = getPinnedHeaderHeight();
-            hours.setPosition(0, 0, w, h);
-            drawHours(hours.beginRecording(), w, h, pinnedH);
-            hours.endRecording();
-            canvas.save();
-            canvas.clipRect(0f, pinnedH, w, h);
-            canvas.drawRenderNode(hours);
-            canvas.restore();
-            frost.setPosition(0, 0, w, (int) Math.ceil(pinnedH));
-            frost.setRenderEffect(RenderEffect.createBlurEffect(dp(14f), dp(14f), Shader.TileMode.CLAMP));
-            frost.beginRecording().drawRenderNode(hours);
-            frost.endRecording();
-            canvas.drawRenderNode(frost);
-        } else {
-            drawHours(canvas, w, h, 0f);
-        }
-        drawPinned(canvas, w, h);
-    }
+        bgPaint.setColor(palette.bgCanvas);
+        canvas.drawRect(0, 0, w, h, bgPaint);
 
-    /** What was drawn between the hours, so that the header can show it blurred. */
-    private final RenderNode hours = new RenderNode("hours");
-    private final RenderNode frost = new RenderNode("frost");
-
-    /** @param behindHeader how far up the hours go on behind the pinned header */
-    private void drawHours(Canvas canvas, int w, int h, float behindHeader) {
         float gutterW = getGutterWidth();
         float rightPad = getRightPadding();
         float gridRightEdge = w - rightPad;
@@ -1436,7 +1403,7 @@ public final class MultiDayTimelineView extends View {
         float pinnedH = getPinnedHeaderHeight();
         float viewportH = Math.max(1f, h - pinnedH);
         float hourPx = getEffectiveHourPx();
-        float seenTop = scrollYOffset - behindHeader;
+        scrollYOffset = isFullDayFit() ? 0f : clampScroll(Math.max(0f, scrollYOffset));
         LocalDate today = LocalDate.now();
 
         int firstVisCol = Math.max(minRenderCol, (int) Math.floor(horizScrollPx / colW) - 1);
@@ -1444,7 +1411,7 @@ public final class MultiDayTimelineView extends View {
 
         // ================= 1A. PINNED LEFT TIME GUTTER (00:00 – 24:00) =================
         canvas.save();
-        canvas.clipRect(0, pinnedH - behindHeader, gutterW, h);
+        canvas.clipRect(0, pinnedH, gutterW, h);
         canvas.translate(0f, pinnedH - scrollYOffset);
 
         timeGutterPaint.setTextSize(Math.min(hourPx * 0.8f, hourPx < dp(29f) ? sp(9.6f) : sp(10.6f)));
@@ -1463,8 +1430,7 @@ public final class MultiDayTimelineView extends View {
             } else {
                 baseline = hr * hourPx + labelHalfH;
             }
-            // Without a frosted header to slide under, a label that is cut by its edge is left out.
-            if (baseline + (behindHeader > 0f ? gFm.descent : gFm.ascent) < seenTop - dp(1f)
+            if (baseline + gFm.ascent < scrollYOffset - dp(1f)
                     || baseline + gFm.descent > scrollYOffset + viewportH + dp(1f)) {
                 continue;
             }
@@ -1475,18 +1441,17 @@ public final class MultiDayTimelineView extends View {
 
         // ================= 1B. SCROLLABLE DAY COLUMNS & TIMED EVENTS =================
         canvas.save();
-        canvas.clipRect(gutterW, pinnedH - behindHeader, gridRightEdge, h);
+        canvas.clipRect(gutterW, pinnedH, gridRightEdge, h);
         canvas.translate(-horizScrollPx, pinnedH - scrollYOffset);
 
         // Flat day columns with hairline hour rules; today's column carries a faint accent wash.
-        float gridTop = Math.max(0f, seenTop);
+        float gridTop = Math.max(0f, scrollYOffset);
         float gridBottom = Math.min(24f * hourPx, scrollYOffset + viewportH);
         for (int c = firstVisCol; c <= lastVisCol; c++) {
             float left = gutterW + c * colW;
             boolean tintToday = columnCount > 1 && !palette.isMonochrome && startDate.plusDays(c).equals(today);
-            if (palette.isGlass && !tintToday) continue; // the pane below is seen
-            slotPaint.setColor(palette.isGlass ? (palette.nowIndicator & 0x00FFFFFF) | 0x16000000
-                    : tintToday ? AppTheme.blend(palette.nowIndicator, palette.bgCell, 0.07f)
+            slotPaint.setColor(tintToday
+                    ? AppTheme.blend(palette.nowIndicator, palette.bgCell, 0.07f)
                     : palette.bgCell);
             canvas.drawRect(left, gridTop, left + colW, gridBottom, slotPaint);
         }
@@ -1536,23 +1501,22 @@ public final class MultiDayTimelineView extends View {
             }
 
             b.statusRect.setEmpty();
-            if (bottom < seenTop - dp(20) || top > scrollYOffset + viewportH + dp(20)) {
+            if (bottom < scrollYOffset - dp(20) || top > scrollYOffset + viewportH + dp(20)) {
                 continue;
             }
 
             boolean isBeingDragged = isDraggingEvent && !draggingAllDay && b.event == draggingEvent;
             int dispTimedColor = AppTheme.displayEventColor(b.event.color, palette);
             tmpRect.set(left, top, right, bottom);
-            float blockRadius = dp(palette.isGlass ? 8f : 5.5f);
             if (isBeingDragged) {
                 pillPaint.setColor((dispTimedColor & 0x00FFFFFF) | 0x4A000000);
-                canvas.drawRoundRect(tmpRect, blockRadius, blockRadius, pillPaint);
+                canvas.drawRoundRect(tmpRect, dp(5.5f), dp(5.5f), pillPaint);
             } else {
-                Glass.block(canvas, tmpRect, blockRadius, b.event.color, dispTimedColor, palette, false, dp(1f),
+                FrostedColor.block(canvas, tmpRect, dp(5.5f), b.event.color, dispTimedColor, palette, false, dp(1f),
                         pillPaint);
             }
             float textLeft = left + dp(4f) + (isBeingDragged ? 0f : AppTheme.drawCalendarStripe(
-                    canvas, tmpRect, blockRadius, b.event, palette, false, dp(1f), pillPaint));
+                    canvas, tmpRect, dp(5.5f), b.event, palette, false, dp(1f), pillPaint));
 
             float contentTop = (top < scrollYOffset)
                     ? Math.min(Math.max(top, bottom - dp(24f)), scrollYOffset + dp(2f))
@@ -1644,7 +1608,7 @@ public final class MultiDayTimelineView extends View {
                 float nLeft = gutterW + c * colW + dp(1.5f);
                 tmpRect.set(nLeft, 0f, nLeft + colW - dp(3f),
                         Math.max(dp(6f), Math.min(1440, overMin) / 60f * hourPx));
-                Glass.block(canvas, tmpRect, dp(6.5f), draggingEvent.color,
+                FrostedColor.block(canvas, tmpRect, dp(6.5f), draggingEvent.color,
                         AppTheme.displayEventColor(draggingEvent.color, palette), palette, false, dp(1f), pillPaint);
             }
             float dLeft = gutterW + dragTargetCol * colW + dp(1.5f);
@@ -1662,7 +1626,8 @@ public final class MultiDayTimelineView extends View {
             // Vivid lifted block + crisp highlight border
             int dispDragColor = AppTheme.displayEventColor(draggingEvent.color, palette);
             tmpRect.set(dLeft, dTop, dRight, dBottom);
-            Glass.block(canvas, tmpRect, dp(6.5f), draggingEvent.color, dispDragColor, palette, false, dp(1f), pillPaint);
+            FrostedColor.block(canvas, tmpRect, dp(6.5f), draggingEvent.color, dispDragColor, palette, false, dp(1f),
+                    pillPaint);
             float dragStripeW = AppTheme.drawCalendarStripe(
                     canvas, tmpRect, dp(6.5f), draggingEvent, palette, false, dp(1f), pillPaint);
             dragStrokePaint.setColor(palette.isDark ? 0xFFFFFFFF : palette.selectedStroke);
@@ -1685,31 +1650,10 @@ public final class MultiDayTimelineView extends View {
         }
 
         canvas.restore();
-    }
-
-    private final GradientDrawable headerShadow = new GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0x24201A10, 0x00201A10});
-
-    private void drawPinned(Canvas canvas, int w, int h) {
-        float gutterW = getGutterWidth();
-        float rightPad = getRightPadding();
-        float gridRightEdge = w - rightPad;
-        float colW = getColumnWidth();
-        float dayHeaderH = getDayHeaderHeight();
-        float pinnedH = getPinnedHeaderHeight();
-        float viewportH = Math.max(1f, h - pinnedH);
-        float hourPx = getEffectiveHourPx();
-        LocalDate today = LocalDate.now();
-        int firstVisCol = Math.max(minRenderCol, (int) Math.floor(horizScrollPx / colW) - 1);
-        int lastVisCol = Math.min(maxRenderCol, (int) Math.ceil((horizScrollPx + (gridRightEdge - gutterW)) / colW) + 1);
 
         // ================= 2. PINNED HEADER + ALL-DAY BANNER =================
-        bgPaint.setColor(!palette.isGlass ? palette.bgAppBar : palette.isDark ? 0x40202127 : 0x73FFFFFF);
+        bgPaint.setColor(palette.bgAppBar);
         canvas.drawRect(0, 0, w, pinnedH, bgPaint);
-        if (palette.isGlass) {
-            headerShadow.setBounds(0, (int) pinnedH, w, (int) (pinnedH + dp(7f)));
-            headerShadow.draw(canvas);
-        }
 
         canvas.save();
         canvas.clipRect(gutterW, 0, gridRightEdge, pinnedH);
@@ -1772,7 +1716,7 @@ public final class MultiDayTimelineView extends View {
                 pillPaint.setColor((dispSpanColor & 0x00FFFFFF) | 0x4A000000);
                 canvas.drawRoundRect(tmpRect, dp(5f), dp(5f), pillPaint);
             } else {
-                Glass.block(canvas, tmpRect, dp(5f), span.event.color, dispSpanColor, palette, false, dp(0.7f),
+                FrostedColor.block(canvas, tmpRect, dp(5f), span.event.color, dispSpanColor, palette, false, dp(0.7f),
                         pillPaint);
             }
             float spanStripeW = isBeingDragged ? 0f : AppTheme.drawCalendarStripe(
@@ -1821,7 +1765,8 @@ public final class MultiDayTimelineView extends View {
             float dBottom = dTop + dp(19.5f);
             int dispDragSpan = AppTheme.displayEventColor(draggingEvent.color, palette);
             tmpRect.set(dLeft, dTop, dRight, dBottom);
-            Glass.block(canvas, tmpRect, dp(5.5f), draggingEvent.color, dispDragSpan, palette, false, dp(1f), pillPaint);
+            FrostedColor.block(canvas, tmpRect, dp(5.5f), draggingEvent.color, dispDragSpan, palette, false, dp(1f),
+                    pillPaint);
             AppTheme.drawCalendarStripe(
                     canvas, tmpRect, dp(5.5f), draggingEvent, palette, false, dp(1f), pillPaint);
             dragStrokePaint.setColor(palette.isDark ? 0xFFFFFFFF : palette.selectedStroke);
