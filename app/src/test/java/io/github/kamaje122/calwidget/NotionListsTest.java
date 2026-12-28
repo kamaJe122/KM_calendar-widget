@@ -5,17 +5,21 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import android.app.Activity;
 import android.app.Application;
+import android.view.View;
 
 import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowDialog;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -219,6 +223,44 @@ public class NotionListsTest {
         assertEquals(1, ticked.size());
         assertEquals(1, events("open").size());
         assertEquals(1, events("done").size());
+    }
+
+    // ---- A color for one event
+
+    @Test
+    public void goldStaysWithAnEventFromNotion() throws Exception {
+        save(open());
+        sync();
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+        CalendarDialogs.showEventDetailDialog(activity, shown(), AppTheme.of(activity),
+                new CalendarDialogs.Callbacks() {
+                    @Override
+                    public void onJumpToDateAndView(LocalDate date, int view) {
+                    }
+
+                    @Override
+                    public void onEventsMutated() {
+                        answer = "";
+                    }
+
+                    @Override
+                    public void onRequestWritePermission() {
+                    }
+                });
+        View sheet = ShadowDialog.getLatestDialog().getWindow().getDecorView();
+        until(() -> FrostedEventsTest.text(sheet, t -> t.equals("儲存")) != null);
+        FrostedEventsTest.find(sheet, v -> "金色".contentEquals(String.valueOf(v.getContentDescription()))).performClick();
+        assertNull("Notion events keep any color", FrostedEventsTest.text(sheet, t -> t.contains("Google 沒有這個顏色")));
+        answer = null;
+        FrostedEventsTest.text(sheet, t -> t.equals("儲存")).performClick();
+        until(() -> answer != null);
+        assertEquals(FrostedColor.GOLD, shown().color);
+        sync();
+        assertEquals("after a sync", FrostedColor.GOLD, shown().color);
+    }
+
+    private CalendarEvent shown() {
+        return NotionManager.loadAppEventsInRange(app, day, day, Collections.emptySet()).get(0);
     }
 
     // ---- Lists of the same name

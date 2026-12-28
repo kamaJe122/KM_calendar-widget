@@ -211,12 +211,8 @@ final class EventWriter {
     static CalendarDataRepository.EventColorSelection pickColor(
             List<CalendarDataRepository.EventColorOption> options, int color) {
         if (color == 0) return CalendarDataRepository.EventColorSelection.calendarDefault();
-        String name = CalendarDataRepository.nearestColorName(color);
-        for (CalendarDataRepository.EventColorOption o : options) {
-            if (o.color == (color | 0xFF000000) || name.equals(o.name)) {
-                return CalendarDataRepository.EventColorSelection.custom(o.colorKey, o.color);
-            }
-        }
-        return CalendarDataRepository.EventColorSelection.custom("", color);
+        CalendarDataRepository.EventColorOption o = CalendarDataRepository.findColor(options, "", color, "");
+        return o != null ? CalendarDataRepository.EventColorSelection.custom(o.colorKey, o.color)
+                : CalendarDataRepository.EventColorSelection.custom("", color);
     }
 }

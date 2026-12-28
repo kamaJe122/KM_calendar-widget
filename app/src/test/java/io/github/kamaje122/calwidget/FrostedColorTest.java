@@ -25,12 +25,11 @@ import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
 import org.robolectric.shadows.ShadowDialog;
 
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/** Gold and its partners: colors for calendars and lists that look like frosted glass. */
+/** Gold and its partners: colors for lists and events that look like frosted glass. */
 @RunWith(RobolectricTestRunner.class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = 35, qualifiers = "zh-rTW-w411dp-h891dp-420dpi")
@@ -45,9 +44,7 @@ public class FrostedColorTest {
     }
 
     private static List<CalendarDataRepository.EventColorOption> frosted() {
-        List<CalendarDataRepository.EventColorOption> all = new ArrayList<>(CalendarDataRepository.goldChoices());
-        all.addAll(CalendarDataRepository.goldPartnerChoices());
-        return all;
+        return CalendarDataRepository.frostedChoices();
     }
 
     @Test

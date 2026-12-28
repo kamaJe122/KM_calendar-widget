@@ -108,8 +108,10 @@ final class TemplateEditor {
 
         label(box, activity, palette, "顏色");
         FlowRow colors = new FlowRow(activity);
-        List<CalendarDataRepository.EventColorOption> options =
-                CalendarDataRepository.loadEventColorOptions(activity, "", "");
+        List<CalendarDataRepository.EventColorOption> options = CalendarDataRepository.plainEventColors();
+        if (FrostedColor.is(t.color)) { // made from an event with this color
+            options.add(new CalendarDataRepository.EventColorOption("", t.color, FrostedColor.name(t.color)));
+        }
         Runnable paint = () -> {
             for (int i = 0; i < colors.getChildCount(); i++) {
                 int c = i == 0 ? 0 : options.get(i - 1).color;

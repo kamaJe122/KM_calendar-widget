@@ -162,6 +162,7 @@ final class EventAlarmManager {
         sp(context).edit().remove(KEY_STATE + keyOf(ev)).remove(KEY_LEAD + keyOf(ev)).apply();
         ImportantEvents.set(context, keyOf(ev), false, false);
         EndsOnly.set(context, keyOf(ev), false, false);
+        if (!ev.isNotion()) FrostedEvents.set(context, ev.eventId, 0, "", false);
         TravelTime.set(context, keyOf(ev), null, "");
         Attachments.removeAll(context, keyOf(ev));
     }

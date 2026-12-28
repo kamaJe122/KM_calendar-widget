@@ -65,7 +65,7 @@ final class TitleRulesDialog {
                 List<TitleRules.Rule> rules = TitleRules.load(app);
                 List<TitleRules.Rule> more = TitleRules.suggest(CalendarDataRepository.loadEventsInRange(app,
                         LocalDate.now().minusDays(60), LocalDate.now().plusDays(60),
-                        AppPrefs.getAppHiddenCalendars(app)), rules, colors(app));
+                        AppPrefs.getAppHiddenCalendars(app)), rules, colors());
                 activity.runOnUiThread(() -> {
                     if (more.isEmpty()) {
                         hint.setText("前後兩個月內，沒有出現 3 次以上又還沒有顏色的標題。");
@@ -90,9 +90,9 @@ final class TitleRulesDialog {
                 .show();
     }
 
-    private static List<Integer> colors(Context context) {
+    private static List<Integer> colors() {
         List<Integer> out = new ArrayList<>();
-        for (CalendarDataRepository.EventColorOption o : CalendarDataRepository.loadEventColorOptions(context, "", "")) {
+        for (CalendarDataRepository.EventColorOption o : CalendarDataRepository.plainEventColors()) {
             out.add(o.color);
         }
         return out;
@@ -148,7 +148,7 @@ final class TitleRulesDialog {
 
         EditText icon = TemplateEditor.field(activity, palette, "不加圖示，或自己打一個表情符號", rule.icon);
         TemplateEditor.label(box, activity, palette, "顏色");
-        final List<Integer> options = colors(activity);
+        final List<Integer> options = colors();
         FlowRow dots = new FlowRow(activity);
         final Runnable paint = () -> {
             for (int i = 0; i < dots.getChildCount(); i++) {

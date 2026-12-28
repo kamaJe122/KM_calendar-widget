@@ -12,10 +12,12 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
-/** Every color a calendar or list can get, as patches to choose from. */
+/** The colors a list or an event can get, as patches to choose from. */
 final class ColorPicker {
 
     private static final int COLUMNS = 4;
@@ -23,9 +25,19 @@ final class ColorPicker {
     private ColorPicker() {
     }
 
-    /** @param withDefault offers "原本的日曆顏色", reported as color 0. */
+    /** For a list. @param withDefault offers "原本的日曆顏色", reported as color 0. */
     static void show(Activity activity, AppTheme.Palette palette, String title,
                      int currentColor, boolean withDefault, IntConsumer onPick) {
+        List<CalendarDataRepository.EventColorOption> colors = CalendarDataRepository.frostedChoices();
+        colors.addAll(CalendarDataRepository.calendarColorChoices());
+        show(activity, palette, title, colors, currentColor, withDefault ? "原本的日曆顏色" : "",
+                o -> onPick.accept(o == null ? 0 : o.color));
+    }
+
+    /** @param defaultName what no color of its own is called, reported as null; "" = not offered */
+    static void show(Activity activity, AppTheme.Palette palette, String title,
+                     List<CalendarDataRepository.EventColorOption> colors, int currentColor, String defaultName,
+                     Consumer<CalendarDataRepository.EventColorOption> onPick) {
         LinearLayout box = new LinearLayout(activity);
         box.setOrientation(LinearLayout.VERTICAL);
         int side = dp(activity, 16);
@@ -37,29 +49,36 @@ final class ColorPicker {
                 .setView(scroll)
                 .setNegativeButton("取消", null)
                 .create();
-        IntConsumer pick = color -> {
+        Consumer<CalendarDataRepository.EventColorOption> pick = color -> {
             dialog.dismiss();
             onPick.accept(color);
         };
 
-        if (withDefault) {
+        if (!defaultName.isEmpty()) {
             TextView original = CalendarDialogs.makeChipButton(activity,
-                    currentColor == 0 ? "✓ 原本的日曆顏色" : "原本的日曆顏色", palette.textPrimary, palette.chipBg, 14.5f);
+                    currentColor == 0 ? "✓ " + defaultName : defaultName, palette.textPrimary, palette.chipBg, 14.5f);
             original.setSelected(currentColor == 0);
-            original.setOnClickListener(v -> pick.accept(0));
+            original.setOnClickListener(v -> pick.accept(null));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 46));
             lp.topMargin = dp(activity, 8);
             box.addView(original, lp);
         }
-        addGroup(activity, palette, box, "金色毛玻璃", CalendarDataRepository.goldChoices(), currentColor, pick);
-        addGroup(activity, palette, box, "和金色很搭的毛玻璃", CalendarDataRepository.goldPartnerChoices(), currentColor, pick);
-        addGroup(activity, palette, box, "其他顏色", CalendarDataRepository.calendarColorChoices(), currentColor, pick);
+        List<CalendarDataRepository.EventColorOption> golds = new ArrayList<>();
+        List<CalendarDataRepository.EventColorOption> partners = new ArrayList<>();
+        List<CalendarDataRepository.EventColorOption> others = new ArrayList<>();
+        for (CalendarDataRepository.EventColorOption o : colors) {
+            (FrostedColor.isGold(o.color) ? golds : FrostedColor.is(o.color) ? partners : others).add(o);
+        }
+        addGroup(activity, palette, box, "金色毛玻璃", golds, currentColor, pick);
+        addGroup(activity, palette, box, "和金色很搭的毛玻璃", partners, currentColor, pick);
+        addGroup(activity, palette, box, "其他顏色", others, currentColor, pick);
         dialog.show();
     }
 
     private static void addGroup(Activity activity, AppTheme.Palette palette, LinearLayout box, String name,
-                                 List<CalendarDataRepository.EventColorOption> colors, int current, IntConsumer pick) {
+                                 List<CalendarDataRepository.EventColorOption> colors, int current,
+                                 Consumer<CalendarDataRepository.EventColorOption> pick) {
         TextView head = new TextView(activity);
         head.setText(name);
         head.setTextSize(13f);
@@ -79,14 +98,15 @@ final class ColorPicker {
     }
 
     private static View patch(Activity activity, AppTheme.Palette palette,
-                              CalendarDataRepository.EventColorOption option, int current, IntConsumer pick) {
+                              CalendarDataRepository.EventColorOption option, int current,
+                              Consumer<CalendarDataRepository.EventColorOption> pick) {
         boolean chosen = current != 0 && option.color == (current | 0xFF000000);
         LinearLayout cell = new LinearLayout(activity);
         cell.setOrientation(LinearLayout.VERTICAL);
         cell.setPadding(dp(activity, 4), dp(activity, 6), dp(activity, 4), dp(activity, 6));
         cell.setContentDescription(option.name);
         cell.setSelected(chosen);
-        cell.setOnClickListener(v -> pick.accept(option.color));
+        cell.setOnClickListener(v -> pick.accept(option));
 
         // Black-and-white mode hides colors everywhere else, but nobody can choose one without seeing it.
         TextView patch = new TextView(activity);
