@@ -1016,6 +1016,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
             }
             return Long.compare(a.begin, b.begin);
         });
+        FrostedEvents.applyToWidget(context, list);
         TitleRules.applyToWidget(context, list);
         EndsOnly.applyToWidget(context, list, zone);
         return list;

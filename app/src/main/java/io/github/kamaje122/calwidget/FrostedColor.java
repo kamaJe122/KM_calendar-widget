@@ -12,7 +12,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Colors for calendars and lists that look like frosted glass: gold, and colors that go well with it. Light comes
+ * Colors for lists and events that look like frosted glass: gold, and colors that go well with it. Light comes
  * from the upper left, the upper edge is bright, and the glass throws a soft shadow. Every other color stays flat.
  */
 final class FrostedColor {
@@ -24,6 +24,9 @@ final class FrostedColor {
 
     static final int[] PARTNERS = {0xFF2C4F85, 0xFF1F6B57, 0xFF8C2F45};
     static final String[] PARTNER_NAMES = {"夜幕藍", "墨綠", "酒紅"};
+
+    /** The closest colors that Google has for an event: golds first, then partners. */
+    private static final String[] GOOGLE_KEYS = {"5", "5", "4", "6", "9", "10", "11"};
 
     /** From the lit corner to the far one: golds first, then partners. */
     private static final int[][] TONES = {
@@ -49,6 +52,23 @@ final class FrostedColor {
 
     static boolean is(int color) {
         return indexOf(color) >= 0;
+    }
+
+    static boolean isGold(int color) {
+        int i = indexOf(color);
+        return i >= 0 && i < GOLDS.length;
+    }
+
+    /** What a color of this class is called, or null for every other color. */
+    static String name(int color) {
+        int i = indexOf(color);
+        return i < 0 ? null : i < GOLDS.length ? GOLD_NAMES[i] : PARTNER_NAMES[i - GOLDS.length];
+    }
+
+    /** The color that Google gets for an event in this one, or "" for every other color. */
+    static String googleKey(int color) {
+        int i = indexOf(color);
+        return i < 0 ? "" : GOOGLE_KEYS[i];
     }
 
     /** Fills a shape with a color. */

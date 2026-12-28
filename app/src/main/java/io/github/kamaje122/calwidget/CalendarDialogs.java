@@ -36,11 +36,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.CalendarContract;
 import android.text.Editable;
-import android.text.SpannableString;
-import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.TextWatcher;
-import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -1540,8 +1537,20 @@ public final class CalendarDialogs {
         HorizontalScrollView swatchScroll = new HorizontalScrollView(activity);
         swatchScroll.setHorizontalScrollBarEnabled(false);
         swatchScroll.addView(swatchStrip);
+        // Gold has its own row, so that nobody has to scroll to find it.
+        LinearLayout frostedStrip = new LinearLayout(activity);
+        frostedStrip.setGravity(Gravity.CENTER_VERTICAL);
+        frostedStrip.setPadding(0, dp(activity, 4), dp(activity, 6), dp(activity, 4));
+        HorizontalScrollView frostedScroll = new HorizontalScrollView(activity);
+        frostedScroll.setHorizontalScrollBarEnabled(false);
+        frostedScroll.addView(frostedStrip);
+        TextView frostedHint = new TextView(activity);
+        frostedHint.setTextSize(12f);
+        frostedHint.setTextColor(palette.textSecondary);
         if (!readOnly) {
             colorCol.addView(swatchScroll);
+            colorCol.addView(frostedScroll);
+            colorCol.addView(frostedHint);
         }
 
         View eventColorDot = new View(activity);
@@ -1556,44 +1565,14 @@ public final class CalendarDialogs {
         final Runnable openColorListDialog = () -> {
             if (readOnly) return;
             String defLabel = targetNotion[0] ? "預設顏色（跟隨資料庫顏色）" : "預設顏色（跟隨所屬日曆）";
-            CharSequence[] items = new CharSequence[colorPalette.size() + 1];
-            SpannableString defSpan = new SpannableString("●  " + defLabel);
-            defSpan.setSpan(new ForegroundColorSpan(baseCalColor[0]), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            items[0] = defSpan;
-
-            int checkedIdx = 0;
-            for (int i = 0; i < colorPalette.size(); i++) {
-                CalendarDataRepository.EventColorOption opt = colorPalette.get(i);
-                SpannableString sp = new SpannableString("●  " + opt.name);
-                sp.setSpan(new ForegroundColorSpan(opt.color), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                items[i + 1] = sp;
-                if (customColorEnabled[0]) {
-                    boolean match = (!TextUtils.isEmpty(chosenColorKey[0])
-                            && chosenColorKey[0].equals(opt.colorKey))
-                            || (opt.color == chosenCustomColor[0]);
-                    if (match && checkedIdx == 0) checkedIdx = i + 1;
-                }
-            }
-
-            new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
-                    .setTitle("選擇此行程專屬顏色")
-                    .setSingleChoiceItems(items, checkedIdx, (d, which) -> {
-                        if (which == 0) {
-                            customColorEnabled[0] = false;
-                            chosenColorKey[0] = "";
-                            chosenColorName[0] = "";
-                        } else {
-                            CalendarDataRepository.EventColorOption picked = colorPalette.get(which - 1);
-                            customColorEnabled[0] = true;
-                            chosenColorKey[0] = picked.colorKey;
-                            chosenCustomColor[0] = picked.color;
-                            chosenColorName[0] = picked.name;
-                        }
+            ColorPicker.show(activity, palette, "選擇此行程專屬顏色", colorPalette,
+                    customColorEnabled[0] ? chosenCustomColor[0] : 0, defLabel, picked -> {
+                        customColorEnabled[0] = picked != null;
+                        chosenColorKey[0] = picked == null ? "" : picked.colorKey;
+                        chosenColorName[0] = picked == null ? "" : picked.name;
+                        if (picked != null) chosenCustomColor[0] = picked.color;
                         renderColorPicker[0].run();
-                        d.dismiss();
-                    })
-                    .setNegativeButton("取消", null)
-                    .show();
+                    });
         };
 
         if (!readOnly) {
@@ -1618,12 +1597,21 @@ public final class CalendarDialogs {
             } else {
                 String cName = !TextUtils.isEmpty(chosenColorName[0])
                         ? chosenColorName[0]
-                        : CalendarDataRepository.nearestColorName(chosenCustomColor[0]);
+                        : CalendarDataRepository.colorName(chosenCustomColor[0]);
                 colorLabelTv.setText("活動顏色：" + cName + (readOnly ? "" : " ▾"));
             }
 
             if (readOnly) return;
+            boolean onlyHere = customColorEnabled[0] && FrostedColor.is(chosenCustomColor[0])
+                    && !TextUtils.isEmpty(chosenColorKey[0]);
+            frostedHint.setVisibility(onlyHere ? View.VISIBLE : View.GONE);
+            if (onlyHere) {
+                frostedHint.setText("這支手機會顯示" + CalendarDataRepository.colorName(chosenCustomColor[0])
+                        + "；Google 沒有這個顏色，在 Google 日曆上會是"
+                        + CalendarDataRepository.googleColorName(chosenColorKey[0]) + "。");
+            }
             swatchStrip.removeAllViews();
+            frostedStrip.removeAllViews();
             int size = dp(activity, 34);
             int gap = dp(activity, 8);
             int subtleBorder = palette.isDark ? 0x33FFFFFF : 0x26000000;
@@ -1655,9 +1643,10 @@ public final class CalendarDialogs {
 
             // Swatches 1..N: Individual event colors
             for (CalendarDataRepository.EventColorOption opt : colorPalette) {
+                boolean frosted = FrostedColor.is(opt.color);
                 boolean selected = customColorEnabled[0] && (
-                        (!TextUtils.isEmpty(chosenColorKey[0]) && chosenColorKey[0].equals(opt.colorKey))
-                                || (TextUtils.isEmpty(chosenColorKey[0]) && opt.color == chosenCustomColor[0]));
+                        frosted || FrostedColor.is(chosenCustomColor[0]) || TextUtils.isEmpty(chosenColorKey[0])
+                                ? opt.color == chosenCustomColor[0] : chosenColorKey[0].equals(opt.colorKey));
                 TextView sw = new TextView(activity);
                 sw.setGravity(Gravity.CENTER);
                 sw.setTypeface(Typeface.DEFAULT_BOLD);
@@ -1666,7 +1655,7 @@ public final class CalendarDialogs {
                 sw.setTextColor(AppTheme.textColorOnPill(opt.color));
                 GradientDrawable bg = new GradientDrawable();
                 bg.setShape(GradientDrawable.OVAL);
-                bg.setColor(opt.color);
+                FrostedColor.fill(bg, opt.color);
                 bg.setStroke(dp(activity, selected ? 3 : 1),
                         selected ? palette.textPrimary : subtleBorder);
                 sw.setBackground(bg);
@@ -1680,7 +1669,7 @@ public final class CalendarDialogs {
                 });
                 LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(size, size);
                 sLp.setMarginEnd(gap);
-                swatchStrip.addView(sw, sLp);
+                (frosted ? frostedStrip : swatchStrip).addView(sw, sLp);
             }
         };
 
@@ -1992,26 +1981,8 @@ public final class CalendarDialogs {
 
             // Re-align selected custom color against active destination's colorPalette so colorKey is valid
             if (customColorEnabled[0] && !colorPalette.isEmpty()) {
-                CalendarDataRepository.EventColorOption matched = null;
-                if (!TextUtils.isEmpty(chosenColorKey[0])) {
-                    for (CalendarDataRepository.EventColorOption o : colorPalette) {
-                        if (chosenColorKey[0].equals(o.colorKey)) {
-                            matched = o;
-                            break;
-                        }
-                    }
-                }
-                if (matched == null) {
-                    String targetName = !TextUtils.isEmpty(chosenColorName[0])
-                            ? chosenColorName[0]
-                            : CalendarDataRepository.nearestColorName(chosenCustomColor[0]);
-                    for (CalendarDataRepository.EventColorOption o : colorPalette) {
-                        if (o.color == chosenCustomColor[0] || targetName.equals(o.name)) {
-                            matched = o;
-                            break;
-                        }
-                    }
-                }
+                CalendarDataRepository.EventColorOption matched = CalendarDataRepository.findColor(
+                        colorPalette, chosenColorKey[0], chosenCustomColor[0], chosenColorName[0]);
                 if (matched != null) {
                     chosenColorKey[0] = matched.colorKey;
                     chosenCustomColor[0] = matched.color;

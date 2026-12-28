@@ -18,6 +18,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.temporal.JulianFields;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -243,30 +244,59 @@ public final class CalendarDataRepository {
                                 e.getKey(), e.getValue(), nearestColorName(e.getValue())));
                     }
                 }
+                for (EventColorOption o : frostedChoices()) {
+                    String key = FrostedColor.googleKey(o.color);
+                    ordered.add(new EventColorOption(byKey.containsKey(key) ? key : "", o.color, o.name));
+                }
                 return ordered;
             }
         }
 
-        List<EventColorOption> fallback = new ArrayList<>(DEFAULT_EVENT_COLORS.length);
-        for (int i = 0; i < DEFAULT_EVENT_COLORS.length; i++) {
-            fallback.add(new EventColorOption("", DEFAULT_EVENT_COLORS[i], DEFAULT_EVENT_COLOR_NAMES[i]));
-        }
+        List<EventColorOption> fallback = plainEventColors();
+        fallback.addAll(frostedChoices());
         return fallback;
     }
 
-    static List<EventColorOption> goldChoices() {
-        return named(FrostedColor.GOLDS, FrostedColor.GOLD_NAMES);
-    }
-
-    /** Colors that go well with gold. */
-    static List<EventColorOption> goldPartnerChoices() {
-        return named(FrostedColor.PARTNERS, FrostedColor.PARTNER_NAMES);
-    }
-
-    private static List<EventColorOption> named(int[] colors, String[] names) {
-        List<EventColorOption> out = new ArrayList<>();
-        for (int i = 0; i < colors.length; i++) out.add(new EventColorOption("", colors[i], names[i]));
+    /** The colors for templates and title rules. */
+    static List<EventColorOption> plainEventColors() {
+        List<EventColorOption> out = new ArrayList<>(DEFAULT_EVENT_COLORS.length);
+        for (int i = 0; i < DEFAULT_EVENT_COLORS.length; i++) {
+            out.add(new EventColorOption("", DEFAULT_EVENT_COLORS[i], DEFAULT_EVENT_COLOR_NAMES[i]));
+        }
         return out;
+    }
+
+    /** Gold, and colors that go well with it. */
+    static List<EventColorOption> frostedChoices() {
+        List<EventColorOption> out = new ArrayList<>();
+        for (int c : FrostedColor.GOLDS) out.add(new EventColorOption("", c, FrostedColor.name(c)));
+        for (int c : FrostedColor.PARTNERS) out.add(new EventColorOption("", c, FrostedColor.name(c)));
+        return out;
+    }
+
+    /** The option that a chosen color belongs to, or null. A frosted color shares its key with a color of Google. */
+    static EventColorOption findColor(List<EventColorOption> options, String key, int color, String name) {
+        if (FrostedColor.is(color)) {
+            for (EventColorOption o : options) if (o.color == (color | 0xFF000000)) return o;
+        }
+        if (!TextUtils.isEmpty(key)) {
+            for (EventColorOption o : options) if (key.equals(o.colorKey)) return o;
+        }
+        String wanted = TextUtils.isEmpty(name) ? nearestColorName(color) : name;
+        for (EventColorOption o : options) {
+            if (o.color == (color | 0xFF000000) || wanted.equals(o.name)) return o;
+        }
+        return null;
+    }
+
+    static String colorName(int argb) {
+        String frosted = FrostedColor.name(argb);
+        return frosted != null ? frosted : nearestColorName(argb);
+    }
+
+    /** What Google calls one of its event colors. */
+    static String googleColorName(String key) {
+        return DEFAULT_EVENT_COLOR_NAMES[Math.max(0, Arrays.asList(GOOGLE_SPECTRUM_KEYS).indexOf(key))];
     }
 
     /** The other built-in swatches: the event palette, then the Notion colors it does not contain. */
@@ -427,6 +457,8 @@ public final class CalendarDataRepository {
                 } else if (!m.eventColorKey.isEmpty()) {
                     m.hasCustomColor = true;
                 }
+                int frosted = FrostedEvents.colorOf(context, eventId, origId, m.eventColorKey);
+                if (frosted != 0) m.eventColor = frosted;
                 return m;
             }
         } catch (RuntimeException ignored) {
@@ -694,6 +726,7 @@ public final class CalendarDataRepository {
         }
 
         UndoDelete.removeHidden(all);
+        FrostedEvents.apply(context, all);
         TitleRules.apply(context, all);
         EndsOnly.apply(context, all);
         sortEvents(all);
@@ -911,8 +944,12 @@ public final class CalendarDataRepository {
                         computeDurationString(allDay, startDate, endDate, beginMillis, endMillis));
                 cv.remove(CalendarContract.Events.DTEND);
             }
-            return parseId(copyOf != null ? copyOf.insert(context, cv, reminders)
+            long id = parseId(copyOf != null ? copyOf.insert(context, cv, reminders)
                     : context.getContentResolver().insert(CalendarContract.Events.CONTENT_URI, cv));
+            if (id >= 0L && colorSelection != null && colorSelection.isCustom) {
+                FrostedEvents.set(context, id, colorSelection.color, colorSelection.colorKey, false);
+            }
+            return id;
         } catch (RuntimeException | android.os.RemoteException | android.content.OperationApplicationException e) {
             sLastWriteError = String.valueOf(e.getMessage());
             return -1L;
@@ -964,6 +1001,30 @@ public final class CalendarDataRepository {
      * optional per-event color override, immediately pushing expedited sync back to the account.
      */
     public static long updateSystemEvent(
+            Context context,
+            SystemEventMeta meta,
+            int scope,
+            long targetCalendarId,
+            long instanceBeginMillis,
+            boolean instanceAllDay,
+            String title,
+            String location,
+            String description,
+            boolean allDay,
+            LocalDate startDate,
+            LocalDate endDate,
+            long beginMillis,
+            long endMillis,
+            EventColorSelection colorSelection) {
+        long id = writeSystemEvent(context, meta, scope, targetCalendarId, instanceBeginMillis, instanceAllDay,
+                title, location, description, allDay, startDate, endDate, beginMillis, endMillis, colorSelection);
+        if (id >= 0L && FrostedEvents.follow(context, meta, scope, id, colorSelection)) {
+            CalendarWidgetProvider.updateAll(context);
+        }
+        return id;
+    }
+
+    private static long writeSystemEvent(
             Context context,
             SystemEventMeta meta,
             int scope,
@@ -1132,7 +1193,10 @@ public final class CalendarDataRepository {
             } else if (!isBrandNewInsert) {
                 cv.putNull(CalendarContract.Events.EVENT_COLOR_KEY);
             }
-            cv.put(CalendarContract.Events.EVENT_COLOR, colorSel.color);
+            // Google and other apps get a color that Google has; FrostedEvents remembers the one that was meant.
+            int google = Arrays.asList(GOOGLE_SPECTRUM_KEYS).indexOf(colorSel.colorKey);
+            cv.put(CalendarContract.Events.EVENT_COLOR, google >= 0 && FrostedColor.is(colorSel.color)
+                    ? DEFAULT_EVENT_COLORS[google] : colorSel.color);
         } else if (!isBrandNewInsert) {
             cv.putNull(CalendarContract.Events.EVENT_COLOR_KEY);
             cv.putNull(CalendarContract.Events.EVENT_COLOR);
