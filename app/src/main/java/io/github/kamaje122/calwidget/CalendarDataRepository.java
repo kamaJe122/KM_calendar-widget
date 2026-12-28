@@ -847,7 +847,7 @@ public final class CalendarDataRepository {
             long endMillis,
             EventColorSelection colorSelection) {
         long id = insertRow(context, calendarId, title, location, description, allDay, startDate, endDate,
-                beginMillis, endMillis, colorSelection, "");
+                beginMillis, endMillis, colorSelection, "", null, null);
         if (id >= 0) finishInsert(context, calendarId);
         return id;
     }
@@ -857,7 +857,12 @@ public final class CalendarDataRepository {
         CalendarWidgetProvider.updateAll(context);
     }
 
-    /** Only writes to the phone's calendar storage; call {@link #finishInsert} once afterwards. */
+    /**
+     * Only writes to the phone's calendar storage; call {@link #finishInsert} once afterwards.
+     *
+     * @param copyOf    the event this one is a copy of, or null; its details are written along with the event
+     * @param reminders for a copy only
+     */
     static long insertRow(
             Context context,
             long calendarId,
@@ -870,7 +875,9 @@ public final class CalendarDataRepository {
             long beginMillis,
             long endMillis,
             EventColorSelection colorSelection,
-            String rrule) {
+            String rrule,
+            EventCopy copyOf,
+            List<Integer> reminders) {
         sLastWriteError = "";
         if (!hasWritePermission(context)) return -1L;
         try {
@@ -888,8 +895,9 @@ public final class CalendarDataRepository {
                         computeDurationString(allDay, startDate, endDate, beginMillis, endMillis));
                 cv.remove(CalendarContract.Events.DTEND);
             }
-            return parseId(context.getContentResolver().insert(CalendarContract.Events.CONTENT_URI, cv));
-        } catch (RuntimeException e) {
+            return parseId(copyOf != null ? copyOf.insert(context, cv, reminders)
+                    : context.getContentResolver().insert(CalendarContract.Events.CONTENT_URI, cv));
+        } catch (RuntimeException | android.os.RemoteException | android.content.OperationApplicationException e) {
             sLastWriteError = String.valueOf(e.getMessage());
             return -1L;
         }
@@ -1334,7 +1342,7 @@ public final class CalendarDataRepository {
         return joinRRule(parts);
     }
 
-    private static int countInstancesBefore(Context context, long eventId, long fromMillis, long beforeMillis) {
+    static int countInstancesBefore(Context context, long eventId, long fromMillis, long beforeMillis) {
         if (beforeMillis <= fromMillis) return 0;
         Uri.Builder b = CalendarContract.Instances.CONTENT_URI.buildUpon();
         ContentUris.appendId(b, fromMillis - 86_400_000L);
@@ -1534,7 +1542,7 @@ public final class CalendarDataRepository {
     }
 
     /** Rows changed or cancelled on their own, optionally only those whose original time matches `timeTest`. */
-    private static List<Long> detachedExceptionIds(
+    static List<Long> detachedExceptionIds(
             ContentResolver cr, SystemEventMeta series, String timeTest, long instanceMs) {
         StringBuilder sel = new StringBuilder();
         List<String> args = new ArrayList<>();
@@ -1624,15 +1632,19 @@ public final class CalendarDataRepository {
         return endMillis > beginMillis ? endMillis : beginMillis + 900_000L;
     }
 
-    private static boolean appendExdateFallback(
-            ContentResolver cr, SystemEventMeta series, long origInstance, boolean origAllDay) {
-        if (series == null || origInstance <= 0L) return false;
-        String stamp = origAllDay
+    static String exdateStamp(long origInstance, boolean origAllDay) {
+        return origAllDay
                 ? toLocalDate(origInstance, true, ZoneId.systemDefault())
                 .format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE) + "T000000Z"
                 : java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'", Locale.US)
                 .withZone(java.time.ZoneOffset.UTC)
                 .format(Instant.ofEpochMilli(origInstance));
+    }
+
+    private static boolean appendExdateFallback(
+            ContentResolver cr, SystemEventMeta series, long origInstance, boolean origAllDay) {
+        if (series == null || origInstance <= 0L) return false;
+        String stamp = exdateStamp(origInstance, origAllDay);
         String updated = TextUtils.isEmpty(series.exdate) ? stamp : (series.exdate + "," + stamp);
         ContentValues cv = new ContentValues();
         clearStaleDtEnd(cv);

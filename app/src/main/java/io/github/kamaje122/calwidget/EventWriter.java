@@ -29,6 +29,8 @@ final class EventWriter {
         LocalDateTime end;
         /** 0 = the calendar's own color. */
         int color;
+        /** The same color in the account's own list, or "" to look it up. */
+        String colorKey = "";
         List<Integer> reminders = new ArrayList<>();
         /** Minutes before the start at which the alarm rings; negative = no alarm. */
         int alarmLead = -1;
@@ -38,6 +40,8 @@ final class EventWriter {
         org.json.JSONObject moreProps;
         String rrule = "";
         String status = "";
+        /** The event this one is a copy of; may be null. Then a null status, description or location stays the same. */
+        EventCopy copyOf;
         /** Set once it exists: what {@link #removeAll} needs to take it back. */
         String createdKey = "";
     }
@@ -78,10 +82,16 @@ final class EventWriter {
                 ZonedDateTime end = d.end.atZone(ZoneId.systemDefault());
                 long id = CalendarDataRepository.insertRow(app, dest.sysCal.id, d.title, d.location, d.description,
                         d.allDay, d.start.toLocalDate(), d.end.toLocalDate(), begin.toInstant().toEpochMilli(),
-                        end.toInstant().toEpochMilli(), pickColor(colors, d.color), d.rrule);
+                        end.toInstant().toEpochMilli(), d.colorKey.isEmpty() ? pickColor(colors, d.color)
+                                : CalendarDataRepository.EventColorSelection.custom(d.colorKey, d.color),
+                        d.rrule, d.copyOf, d.reminders);
                 if (id < 0L) break;
                 d.createdKey = SYSTEM + id;
-                if (!d.reminders.isEmpty()) CalendarDataRepository.saveEventReminders(app, id, d.reminders);
+                if (d.copyOf != null) {
+                    d.copyOf.finishRow(app, id, d);
+                } else if (!d.reminders.isEmpty()) {
+                    CalendarDataRepository.saveEventReminders(app, id, d.reminders);
+                }
                 setAlarm(app, EventAlarmManager.systemKey(id), d);
                 created++;
                 final int n = created;
@@ -106,7 +116,7 @@ final class EventWriter {
         final ZoneId zone = ZoneId.systemDefault();
         NotionManager.createNotionEventAsync(app, dest.notionSrc.sourceKey, schema, d.title, d.allDay,
                 d.start.toLocalDate(), d.end.toLocalDate(), d.start.atZone(zone), d.end.atZone(zone),
-                d.status, d.description, d.location, d.moreProps, new NotionManager.MutationCallback() {
+                d.status, d.description, d.location, d.moreProps, d.copyOf, new NotionManager.MutationCallback() {
                     @Override
                     public void onCreatedPage(String pageId) {
                         if (!TextUtils.isEmpty(pageId)) {
@@ -114,6 +124,9 @@ final class EventWriter {
                             AppPrefs.setCustomNotionReminders(app, pageId, d.reminders);
                             setAlarm(app, EventAlarmManager.notionKey(pageId), d);
                             if (d.color != 0) AppPrefs.setCustomNotionEventColor(app, pageId, d.color);
+                            if (d.copyOf != null) {
+                                IO.execute(() -> d.copyOf.copyFiles(app, EventAlarmManager.notionKey(pageId), true));
+                            }
                         }
                         onSuccess();
                     }

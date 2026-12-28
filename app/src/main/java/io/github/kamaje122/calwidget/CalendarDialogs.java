@@ -127,6 +127,14 @@ public final class CalendarDialogs {
         boolean important;
         TravelTime travel;
         List<NotionLinks.Field> links = new ArrayList<>();
+        /** The event this is a copy of; null for a draft that comes from elsewhere. */
+        EventCopy copyOf;
+        /** What was already changed before 「複製」 was tapped; the rest is read from the original again. */
+        boolean titleEdited;
+        boolean descEdited;
+        boolean locEdited;
+        boolean amountEdited;
+        boolean statusPicked;
     }
 
     static final class TargetDestination {
@@ -596,6 +604,12 @@ public final class CalendarDialogs {
         final boolean editingNotion = isEdit && existingEvent.isNotion();
         final boolean editingSystem = isEdit && !editingNotion && existingEvent.eventId >= 0L;
         final ZoneId zone = ZoneId.systemDefault();
+        final EventCopy copyOf = isCopyDraft ? draft.copyOf : null;
+        final NotionManager.NotionSource copiedSrc = copyOf == null || copyOf.pageId.isEmpty() ? null
+                : NotionManager.exactSource(activity, draft.preferredNotionSourceKey);
+        // Whether a copy goes into the database it comes from, so that it can have every column.
+        final java.util.function.Predicate<TargetDestination> sameDatabase = td -> copiedSrc != null && td != null
+                && td.isNotion && td.notionSrc.dataSourceId.equals(copiedSrc.dataSourceId);
 
         final CalendarDataRepository.SystemEventMeta sysMeta = editingSystem
                 ? CalendarDataRepository.inspectSystemEvent(activity, existingEvent.eventId)
@@ -623,6 +637,7 @@ public final class CalendarDialogs {
         if (!isEdit || (!readOnly && editingSystem && !isRecurring)) {
             destinations.addAll(loadCreateDestinations(activity));
         }
+        if (copiedSrc != null) useOwnSource(activity, destinations, copiedSrc);
         // Editing keeps the event's own calendar; a duplicate keeps the original's calendar.
         final String keepDestKey = isEdit
                 ? (sysMeta != null ? String.valueOf(sysMeta.calendarId) : "")
@@ -769,7 +784,8 @@ public final class CalendarDialogs {
         final TravelTime[] travel = {isCopyDraft ? draft.travel
                 : isEdit ? TravelTime.of(activity, existingEvent, sysMeta) : null};
         final TravelTime baseTravel = travel[0];
-        final Repeat[] repeat = {isCopyDraft && draft.repeat != null ? draft.repeat : new Repeat()};
+        final boolean repeatGiven = isCopyDraft && draft.repeat != null;
+        final Repeat[] repeat = {repeatGiven ? draft.repeat : new Repeat()};
         final LocalDate[] repeatStart = {null};
         /** More than 0: the time is cut into one event for every this many minutes. */
         final int[] split = {0};
@@ -1021,7 +1037,8 @@ public final class CalendarDialogs {
         splitChip.setPadding(dp(activity, 12), 0, dp(activity, 12), 0);
         TextView repeatChip = makeChipButton(activity, "", palette.textPrimary, palette.chipBg, 13f);
         repeatChip.setPadding(dp(activity, 12), 0, dp(activity, 12), 0);
-        final boolean canRepeat = !readOnly && !isRecurring && !editingNotion && Features.on(activity, Features.REPEAT);
+        final boolean canRepeat = !readOnly && !isRecurring && !editingNotion
+                && (repeatGiven || Features.on(activity, Features.REPEAT));
         for (TextView c : new TextView[]{splitChip, repeatChip}) {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 32));
@@ -1312,10 +1329,13 @@ public final class CalendarDialogs {
         };
         final Runnable[] showActions = {() -> {
         }};
+        final Runnable[] linksLoaded = {() -> {
+        }};
         final NotionLinksRow links = new NotionLinksRow(activity, palette, readOnly, new NotionLinksRow.Host() {
             @Override
             public void onLinksChanged() {
                 showActions[0].run();
+                linksLoaded[0].run();
             }
 
             @Override
@@ -1333,6 +1353,24 @@ public final class CalendarDialogs {
         linksRow.setVisibility(View.GONE);
         final boolean linksOn = Features.on(activity, Features.NOTION_LINKS);
         if (linksOn) body.addView(linksRow);
+
+        // ---- What a copy takes along although it has no field here
+        TextView copiedLabel = new TextView(activity);
+        copiedLabel.setText("按「儲存」時一起複製");
+        copiedLabel.setTextSize(12.5f);
+        copiedLabel.setTextColor(palette.textSecondary);
+        TextView copiedText = new TextView(activity);
+        copiedText.setTextSize(15f);
+        copiedText.setTextColor(palette.textPrimary);
+        copiedText.setLineSpacing(0f, 1.2f);
+        LinearLayout copiedCol = new LinearLayout(activity);
+        copiedCol.setOrientation(LinearLayout.VERTICAL);
+        copiedCol.setPadding(0, dp(activity, 8), 0, dp(activity, 8));
+        copiedCol.addView(copiedLabel);
+        copiedCol.addView(copiedText);
+        LinearLayout copiedRow = makeSheetRow(activity, palette, LineIconView.COPY, copiedCol);
+        copiedRow.setVisibility(View.GONE);
+        if (copyOf != null) body.addView(copiedRow);
         showActions[0] = () -> {
             actionRow.removeAllViews();
             if (!isEdit) return;
@@ -1874,6 +1912,16 @@ public final class CalendarDialogs {
                     refreshTime.run();
                 }));
 
+        final Runnable showCopied = () -> {
+            if (copyOf == null) return;
+            String text = CopySummary.of(copyOf, targetNotion[0], showDestSpinner && !destinations.isEmpty()
+                            && sameDatabase.test(destinations.get(Math.max(0, destSpinner.getSelectedItemPosition()))),
+                    activeNotionSchema[0], linksOn, links.travelProp());
+            copiedText.setText(text);
+            copiedRow.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
+        };
+        linksLoaded[0] = showCopied;
+
         final Runnable applyTargetMode = () -> {
             boolean notion = targetNotion[0];
             TargetDestination td = (showDestSpinner && !destinations.isEmpty())
@@ -1881,8 +1929,10 @@ public final class CalendarDialogs {
             if (linksOn || canTravel) {
                 links.show(editingNotion ? existingEvent.sourceKey
                                 : notion && td != null && td.notionSrc != null ? td.notionSrc.sourceKey : "",
-                        editingNotion ? existingEvent.notionPageId : "");
+                        editingNotion ? existingEvent.notionPageId : "",
+                        sameDatabase.test(td) ? copyOf.pageId : "");
             }
+            showCopied.run();
             baseCalColor[0] = td != null ? td.color : initialBaseCalColor;
 
             String accName = "";
@@ -1954,7 +2004,8 @@ public final class CalendarDialogs {
             calSubTv.setText(notion ? (editingSystem
                     ? "儲存後搬到 Notion，並從 Google 日曆移除"
                     : "Notion 資料庫 · 儲存後直接寫回 Notion")
-                    : "忙碌 · 預設瀏覽權限" + (isRecurring ? " · 重複活動" : ""));
+                    : EventCopy.busyAndAccess(copyOf != null ? copyOf.meta : sysMeta)
+                            + (isRecurring ? " · 重複活動" : ""));
         };
 
         useTemplate[0] = t -> {
@@ -2055,23 +2106,52 @@ public final class CalendarDialogs {
 
         // ---- Notion schema loader
         final List<String> statusValues = new ArrayList<>();
+        final int[] schemaRound = {0};
+        // The copied page was read, so what the fields show is what it has.
+        final boolean[] originalRead = {false};
         final java.util.function.Consumer<String> loadNotionSchema = srcKey -> {
+            final int mine = ++schemaRound[0];
             activeNotionSchema[0] = null;
             if (!editingNotion) {
                 statusRow.setVisibility(View.GONE);
                 address[0] = null;
                 showAddress.run();
                 amount[0] = null;
+                baseAmount[0] = "";
                 showAmount.run();
             }
             baseStatusPos[0] = 0;
-            String pid = editingNotion ? existingEvent.notionPageId : null;
+            boolean fromOriginal = false;
+            for (TargetDestination td : destinations) {
+                fromOriginal |= srcKey.equals(td.orderKey) && sameDatabase.test(td);
+            }
+            String pid = editingNotion ? existingEvent.notionPageId : fromOriginal ? copyOf.pageId : null;
             NotionManager.fetchEditableSchemaAsync(activity, srcKey, pid, new NotionManager.SchemaCallback() {
                 @Override
                 public void onReady(NotionManager.NotionEditableSchema schema) {
-                    if (!targetNotion[0]) return;
+                    if (!targetNotion[0] || mine != schemaRound[0]) return;
                     activeNotionSchema[0] = schema;
                     schemaAnswered[0] = true;
+                    if (isCopyDraft && schema.pageLoaded) {
+                        originalRead[0] = true;
+                        if (!draft.titleEdited && !userEditedTitle[0] && !TextUtils.isEmpty(schema.livePlainTitle)) {
+                            titleInput.setText(schema.livePlainTitle);
+                            userEditedTitle[0] = false;
+                        }
+                        if (!draft.descEdited && !userEditedDesc[0]) {
+                            descInput.setText(schema.liveNoteText);
+                            userEditedDesc[0] = false;
+                        }
+                        if (!draft.locEdited && !userEditedLoc[0]) {
+                            locInput.setText(schema.address == null ? "" : schema.address.text);
+                            userEditedLoc[0] = false;
+                        }
+                        baseAmount[0] = schema.amount == null ? "" : NotionAmount.text(schema.amount.value);
+                        if (!draft.amountEdited && !userEditedAmount[0]) {
+                            amountInput.setText(baseAmount[0]);
+                            userEditedAmount[0] = false;
+                        }
+                    }
                     if (editingNotion && !userEditedTitle[0] && !TextUtils.isEmpty(schema.livePlainTitle)) {
                         titleInput.setText(schema.livePlainTitle);
                         userEditedTitle[0] = false;
@@ -2112,6 +2192,7 @@ public final class CalendarDialogs {
                         }
                     }
                     showAmount.run();
+                    showCopied.run();
                     boolean dateOk = schema.dateEditable && !readOnly;
                     computedDateHint.setVisibility(schema.dateEditable ? View.GONE : View.VISIBLE);
                     allDayChip.setEnabled(dateOk);
@@ -2147,7 +2228,9 @@ public final class CalendarDialogs {
                         statusSpinner.setAdapter(makeStringSpinnerAdapter(
                                 activity, statusSpinner, display, palette));
                         String target;
-                        if (isCopyDraft && !TextUtils.isEmpty(draft.notionStatus)) {
+                        if (isCopyDraft && schema.pageLoaded && !draft.statusPicked) {
+                            target = schema.liveStatus;
+                        } else if (isCopyDraft && !TextUtils.isEmpty(draft.notionStatus)) {
                             target = draft.notionStatus;
                         } else {
                             target = "";
@@ -2168,6 +2251,7 @@ public final class CalendarDialogs {
 
                 @Override
                 public void onError(String message) {
+                    if (mine != schemaRound[0]) return;
                     schemaAnswered[0] = true;
                     showAddress.run();
                 }
@@ -2282,9 +2366,21 @@ public final class CalendarDialogs {
                 copied.important = important[0];
                 copied.travel = travel[0];
                 copied.links.addAll(links.fields());
+                copied.titleEdited = !curTitle.isEmpty() && !curTitle.equals(baseTitle[0]);
+                copied.descEdited = !copied.description.equals(baseDesc[0]);
+                copied.locEdited = !copied.location.equals(baseLoc[0]);
+                copied.amountEdited = canWriteAmount.getAsBoolean() && !copied.amount.equals(baseAmount[0]);
+                copied.statusPicked = statusPicked[0];
+                copied.copyOf = editingNotion ? EventCopy.ofNotion(activity, existingEvent.notionPageId)
+                        : EventCopy.ofSystem(activity, existingEvent, sysMeta, shownDesc);
+                copied.repeat = copied.copyOf.repeat;
 
                 dialog.dismiss();
-                Toast.makeText(activity, "📋 已複製整個事件，確認或修改後按「儲存」即可新增", Toast.LENGTH_SHORT).show();
+                Toast.makeText(activity, copied.repeat != null
+                                ? "📋 已複製整個重複活動。只要這一天的話，點「" + copied.repeat.describe(
+                                copied.startDate, copied.allDay, zone) + "」改成不重複"
+                                : "📋 已複製整個事件，確認或修改後按「儲存」即可新增",
+                        copied.repeat != null ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT).show();
                 showEventEditorDialogInternal(
                         activity, null, copied, copied.startDate, -1, palette, callbacks);
             });
@@ -2423,6 +2519,12 @@ public final class CalendarDialogs {
             // ---- Several events at once: a repeat, or one long time cut into pieces
             final boolean repeats = canRepeat && repeat[0].freq != Repeat.NONE && !(editingSystem && targetNotion[0]);
             final boolean copies = repeats && (targetNotion[0] || repeat[0].skipDaysOff);
+            if (copies && !repeat[0].exact) {
+                showError(activity, "這個重複規則要重新選",
+                        "「" + repeatChip.getText() + "」是在 Google 日曆設定的特殊規則，沒辦法拆成一筆一筆的"
+                                + (targetNotion[0] ? " Notion 頁面" : "行程") + "。\n\n請點它重新選一次。");
+                return;
+            }
             if (copies && !repeat[0].hasEnd()) {
                 showError(activity, "請選擇重複到什麼時候",
                         "這裡的每一次都是獨立的" + (targetNotion[0] ? " Notion 頁面" : "行程")
@@ -2456,28 +2558,84 @@ public final class CalendarDialogs {
                     int sp = statusSpinner.getSelectedItemPosition();
                     d.status = targetNotion[0] && statusRow.getVisibility() == View.VISIBLE
                             && sp > 0 && sp < statusValues.size() ? statusValues.get(sp) : "";
+                    if (copyOf != null) {
+                        d.copyOf = copyOf;
+                        d.colorKey = customColorEnabled[0] ? chosenColorKey[0] : "";
+                        if (!targetNotion[0]) {
+                            d.description = copyOf.descriptionFor(d.description);
+                        } else if (copiedSrc == null) {
+                            d.description = EventShareHelper.toPlainText(d.description);
+                        } else {
+                            // What was not changed, or not even read yet, comes from the original page itself.
+                            boolean same = sameDatabase.test(chosenDest);
+                            boolean locEdited = draft.locEdited || userEditedLoc[0];
+                            if (!originalRead[0] && !draft.descEdited && !userEditedDesc[0]) d.description = null;
+                            if (!locEdited && (same || !originalRead[0])) d.location = null;
+                            if (same && d.status.isEmpty() && (sp == baseStatusPos[0]
+                                    || statusRow.getVisibility() != View.VISIBLE)) d.status = null;
+                        }
+                    }
                     drafts.add(d);
                 }
             }
-            if (!isEdit && chosenDest != null && (repeats || pieces > 1)) {
+            if (!isEdit && chosenDest != null && (repeats || pieces > 1 || copyOf != null)) {
                 if (!targetNotion[0] && !CalendarDataRepository.hasWritePermission(activity)) {
                     callbacks.onRequestWritePermission();
                     return;
                 }
-                saveBtn.setEnabled(false);
-                EventWriter.createAll(activity, chosenDest, drafts, activeNotionSchema[0],
-                        n -> saveBtn.setText(drafts.size() == 1 ? "儲存中…" : n + "/" + drafts.size()),
-                        (created, error) -> {
-                            dialog.dismiss();
-                            callbacks.onEventsMutated();
-                            if (error.isEmpty()) {
-                                Toast.makeText(activity, drafts.size() == 1 ? "✅ 已新增重複活動"
-                                        : "✅ 已新增 " + created + " 筆", Toast.LENGTH_SHORT).show();
-                            } else {
-                                showError(activity, "只新增了 " + created + " 筆", "還有 "
-                                        + (drafts.size() - created) + " 筆沒有新增。\n\n原因：" + error);
-                            }
-                        });
+                final Runnable create = () -> {
+                    if (!saveBtn.isEnabled()) return; // already on its way
+                    saveBtn.setEnabled(false);
+                    if (copyOf != null) {
+                        copyOf.left.clear();
+                        saveBtn.setText("複製中…");
+                    }
+                    EventWriter.createAll(activity, chosenDest, drafts, activeNotionSchema[0],
+                            n -> saveBtn.setText(drafts.size() == 1 ? "儲存中…" : n + "/" + drafts.size()),
+                            (created, error) -> {
+                                if (activity.isDestroyed()) return;
+                                if (created == 0) {
+                                    saveBtn.setEnabled(true);
+                                    saveBtn.setText("儲存");
+                                    showError(activity, copyOf != null ? "沒有複製成功" : "沒有新增", error);
+                                    return;
+                                }
+                                dialog.dismiss();
+                                callbacks.onEventsMutated();
+                                if (!error.isEmpty()) {
+                                    showError(activity, "只新增了 " + created + " 筆", "還有 "
+                                            + (drafts.size() - created) + " 筆沒有新增。\n\n原因：" + error);
+                                } else if (copyOf != null && !copyOf.left.isEmpty()) {
+                                    showError(activity, "已複製，但有些東西帶不過去", "・"
+                                            + String.join("\n・", new ArrayList<>(copyOf.left))
+                                            + "\n\n其他內容都已經複製好了。");
+                                } else {
+                                    Toast.makeText(activity, drafts.size() > 1 ? "✅ 已新增 " + created + " 筆"
+                                            : copyOf == null ? "✅ 已新增重複活動" : "✅ 已完整複製",
+                                            Toast.LENGTH_SHORT).show();
+                                }
+                            });
+                };
+                if (copyOf == null || copyOf.guests.isEmpty() || targetNotion[0]
+                        || !String.valueOf(chosenDest.sysCal.accountType).contains("google")) {
+                    create.run();
+                    return;
+                }
+                // Others hear of it only when that is wanted.
+                new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
+                        .setTitle("要邀請原本的 " + copyOf.guests.size() + " 位來賓嗎？")
+                        .setMessage("「一起邀請」：複製的活動也有同樣的來賓，Google 可能會寄邀請信給他們。\n\n"
+                                + "「不邀請」：只複製內容，沒有人會收到通知。")
+                        .setPositiveButton("一起邀請", (d, w) -> {
+                            copyOf.invite = true;
+                            create.run();
+                        })
+                        .setNegativeButton("不邀請", (d, w) -> {
+                            copyOf.invite = false;
+                            create.run();
+                        })
+                        .setNeutralButton("取消", null)
+                        .show();
                 return;
             }
 
@@ -2617,7 +2775,7 @@ public final class CalendarDialogs {
                         NotionManager.createNotionEventAsync(activity, chosenDest.notionSrc.sourceKey,
                                 activeNotionSchema[0], title, ad, startDate[0], endDate[0],
                                 finalBegin, finalEnd, chosenStatus, noteVal, locText,
-                                moreProps(activity, links, linksOn, travel[0], amountProp), mutCb);
+                                moreProps(activity, links, linksOn, travel[0], amountProp), null, mutCb);
                     }
                 };
                 if (!movingToNotion) {
@@ -3614,6 +3772,25 @@ public final class CalendarDialogs {
         }
         sortDestinations(activity, out);
         return out;
+    }
+
+    /**
+     * A copy goes where the original is. The list has one entry for all views of a database, and none for a view
+     * whose dates are worked out by Notion, so the original's own view takes its place there.
+     */
+    private static void useOwnSource(
+            Activity activity, List<TargetDestination> destinations, NotionManager.NotionSource src) {
+        int at = -1;
+        boolean moreDates = false;
+        for (int i = 0; i < destinations.size(); i++) {
+            TargetDestination td = destinations.get(i);
+            if (!td.isNotion || !td.notionSrc.dataSourceId.equals(src.dataSourceId)) continue;
+            if (Objects.equals(td.notionSrc.datePropName, src.datePropName)) at = i;
+            else moreDates = true;
+        }
+        TargetDestination own = new TargetDestination(activity, src, moreDates);
+        if (at >= 0) destinations.set(at, own);
+        else destinations.add(0, own);
     }
 
     private static void sortDestinations(Activity activity, List<TargetDestination> destinations) {

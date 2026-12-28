@@ -178,6 +178,33 @@ final class Attachments {
         sp(context).edit().remove(from).putString(to, items).apply();
     }
 
+    /**
+     * Gives another event its own copy of the files, so that removing one there leaves it here.
+     *
+     * @param inNotion files that are in the page of the first event are also in the page of the other one
+     * @return how many could not be copied
+     */
+    static synchronized int copy(Context context, String from, String to, boolean inNotion) {
+        List<Item> items = load(context, to);
+        int missing = 0;
+        for (Item old : load(context, from)) {
+            Item item = new Item();
+            item.name = old.name;
+            item.mime = old.mime;
+            item.state = inNotion && old.state == IN_NOTION ? IN_NOTION : LOCAL;
+            item.file = Long.toString(System.nanoTime(), 36) + "_" + old.file;
+            try {
+                Files.copy(file(context, old).toPath(), file(context, item).toPath());
+                items.add(item);
+            } catch (IOException e) {
+                file(context, item).delete();
+                missing++;
+            }
+        }
+        if (!items.isEmpty()) save(context, to, items);
+        return missing;
+    }
+
     /** Copies what the user picked into the app, photos in a size that is quick to open and upload. */
     static synchronized Item add(Context context, String key, Uri source, boolean photo) throws IOException {
         Item item = new Item();
