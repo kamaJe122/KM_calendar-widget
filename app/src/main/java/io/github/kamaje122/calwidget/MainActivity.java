@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.NotificationManager;
 import android.appwidget.AppWidgetManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
@@ -46,6 +47,7 @@ import java.time.YearMonth;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -102,6 +104,7 @@ public class MainActivity extends Activity {
     private LinearLayout mainRoot;
     private LinearLayout topBar;
     private LinearLayout viewSwitcher;
+    private String viewSwitcherLook = "";
     private LinearLayout shortcutModeStrip;
     private TextView topMonthTitle;
     private TextView topLunarSubtitle;
@@ -217,9 +220,7 @@ public class MainActivity extends Activity {
                 @Override
                 public void onSyncCompleted() {
                     reloadCalendarData();
-                    whenUntouched.run(() -> {
-                        if (!isFinishing() && !isDestroyed()) rebuildDrawerContent();
-                    });
+                    rebuildDrawerContent();
                 }
             };
 
@@ -230,7 +231,7 @@ public class MainActivity extends Activity {
             if (optionalViewMode >= AppPrefs.VIEW_SCHEDULE && optionalViewMode <= AppPrefs.VIEW_MONTH) {
                 viewMode = optionalViewMode;
                 saveActiveViewMode(viewMode);
-                rebuildDrawerContent();
+                rebuildViewSwitcher();
             }
             reloadCalendarData();
         }
@@ -481,7 +482,7 @@ public class MainActivity extends Activity {
             if (forced >= AppPrefs.VIEW_SCHEDULE && forced <= AppPrefs.VIEW_MONTH) {
                 viewMode = forced;
                 saveActiveViewMode(viewMode);
-                rebuildDrawerContent();
+                rebuildViewSwitcher();
             }
         }
 
@@ -743,7 +744,7 @@ public class MainActivity extends Activity {
                 if (viewMode != AppPrefs.VIEW_DAY_1) {
                     viewMode = AppPrefs.VIEW_DAY_1;
                     saveActiveViewMode(viewMode);
-                    rebuildDrawerContent();
+                    rebuildViewSwitcher();
                     reloadCalendarData();
                 } else {
                     CalendarDialogs.showCreateEventDialog(MainActivity.this, date, -1, palette, dialogCallbacks);
@@ -837,6 +838,7 @@ public class MainActivity extends Activity {
         drawerLayout.attachViews(mainRoot, drawerScroll, drawerW);
         BackGesture closesDrawer = new BackGesture(this, drawerLayout::closeDrawer);
         drawerLayout.setOnOpenChanged(() -> closesDrawer.setEnabled(drawerLayout.isDrawerOpen()));
+        drawerLayout.setBeforeShown(this::finishDrawer);
 
         setContentView(drawerLayout);
         rebuildDrawerContent();
@@ -1140,13 +1142,94 @@ public class MainActivity extends Activity {
                 Toast.LENGTH_SHORT).show();
     }
 
+    /** Away from the thread that draws the screen. */
+    private static final ExecutorService DRAWER_IO = Executors.newSingleThreadExecutor();
+    /** How much of a frame may go into rows of a drawer that nobody sees yet. */
+    private static final long DRAWER_SLICE_NS = 4_000_000L;
+
+    private int drawerRequest;
+    /** Read, but not shown yet. */
+    private ReorderableCalendarList.Content drawerWaiting;
+    /** What the part above the list shows. */
+    private String drawerTopLook = "";
+    private ReorderableCalendarList.Live drawerList;
+    private TextView drawerEmptyNote;
+    /** Follows every tick in the drawer. */
+    private Set<String> drawerHidden = new HashSet<>();
+    private final Runnable drawerSteps = this::fillDrawer;
+
+    /**
+     * Brings the buttons for the views and the drawer up to date. The drawer is long, and mostly closed and
+     * unchanged: what it shows is read in the background, and only what looks different by now is built again.
+     */
     private void rebuildDrawerContent() {
         rebuildViewSwitcher();
         if (drawerContent == null) return;
-        drawerContent.removeAllViews();
+        final int request = ++drawerRequest;
+        final Context app = getApplicationContext();
+        DRAWER_IO.execute(() -> {
+            ReorderableCalendarList.Content now = ReorderableCalendarList.read(app);
+            mainHandler.post(() -> {
+                if (request != drawerRequest || isFinishing() || isDestroyed()) return;
+                drawerWaiting = now;
+                whenUntouched.run(this::showWaitingDrawer);
+            });
+        });
+    }
 
+    private void showWaitingDrawer() {
+        ReorderableCalendarList.Content now = drawerWaiting;
+        drawerWaiting = null;
+        if (now == null || isFinishing() || isDestroyed()) return;
         ShortcutProfileManager.ShortcutProfile activeShortcut = isShortcutMode()
                 ? ShortcutProfileManager.getProfile(this, activeShortcutId) : null;
+        String topLook = TextUtils.join("\n", new Object[]{
+                palette.isDark, palette.isMonochrome, hasAvailableUpdate, now.unlistedCount(),
+                activeShortcut == null ? "" : activeShortcut.id + "\n" + activeShortcut.displayTitle(),
+                Features.on(this, Features.ROUTE), Features.on(this, Features.FREE_TIME),
+                Features.on(this, Features.STATS), Features.on(this, Features.TITLE_RULES),
+                Features.on(this, Features.IMPORT_EXPORT)});
+        if (drawerList == null || !topLook.equals(drawerTopLook)) {
+            drawerTopLook = topLook;
+            buildDrawerTop(activeShortcut, now.unlistedCount());
+        }
+        if (!drawerList.show(now, () -> drawerHidden = getActiveHiddenCalendars())) {
+            rebuildDrawerContent();
+            return;
+        }
+        drawerEmptyNote.setVisibility(now.isEmpty() ? View.VISIBLE : View.GONE);
+        fillDrawer();
+    }
+
+    /** All at once when it can be seen, otherwise a few rows per frame. */
+    private void fillDrawer() {
+        mainHandler.removeCallbacks(drawerSteps);
+        if (drawerList == null) return;
+        boolean inView = drawerLayout.isDrawerInView();
+        if (!inView && whenUntouched.isTouched()) {
+            mainHandler.postDelayed(drawerSteps, 200L);
+            return;
+        }
+        long until = System.nanoTime() + DRAWER_SLICE_NS;
+        while (drawerList.step()) {
+            if (!inView && System.nanoTime() >= until) {
+                mainHandler.postDelayed(drawerSteps, 16L);
+                return;
+            }
+        }
+    }
+
+    /** The drawer is about to be seen. */
+    private void finishDrawer() {
+        if (drawerList == null && drawerWaiting == null) drawerWaiting = ReorderableCalendarList.read(this);
+        showWaitingDrawer();
+        while (drawerList != null && drawerList.step()) {
+            // Everything is built in here.
+        }
+    }
+
+    private void buildDrawerTop(ShortcutProfileManager.ShortcutProfile activeShortcut, int unlistedCount) {
+        drawerContent.removeAllViews();
 
         // 1. Name of the app or of the shortcut view, with the version or the way to the new one
         LinearLayout brandRow = new LinearLayout(this);
@@ -1216,7 +1299,6 @@ public class MainActivity extends Activity {
         calTitleRow.addView(manageTv);
         drawerContent.addView(calTitleRow);
 
-        final int unlistedCount = ReorderableCalendarList.countUnlisted(this);
         TextView calHint = new TextView(this);
         calHint.setText("點色塊換顏色，按住「≡」拖曳排序。"
                 + (unlistedCount > 0 ? "另有 " + unlistedCount + " 個已從清單隱藏。" : ""));
@@ -1225,11 +1307,10 @@ public class MainActivity extends Activity {
         calHint.setPadding(0, 0, 0, dp(10));
         drawerContent.addView(calHint);
 
-        final Set<String> activeHidden = getActiveHiddenCalendars();
         LinearLayout calListBox = new LinearLayout(this);
         calListBox.setOrientation(LinearLayout.VERTICAL);
 
-        int count = ReorderableCalendarList.populate(
+        drawerList = ReorderableCalendarList.live(
                 this,
                 calListBox,
                 drawerScroll,
@@ -1237,16 +1318,16 @@ public class MainActivity extends Activity {
                 new ReorderableCalendarList.Callbacks() {
                     @Override
                     public boolean isRowChecked(ReorderableCalendarList.CalendarRow row) {
-                        return row.synced && !activeHidden.contains(row.key);
+                        return row.synced && !drawerHidden.contains(row.key);
                     }
 
                     @Override
                     public void onRowCheckedChanged(ReorderableCalendarList.CalendarRow row, boolean checked) {
                         if (checked) {
-                            activeHidden.remove(row.key);
-                            if (!TextUtils.isEmpty(row.groupKey)) activeHidden.remove(row.groupKey);
+                            drawerHidden.remove(row.key);
+                            if (!TextUtils.isEmpty(row.groupKey)) drawerHidden.remove(row.groupKey);
                         } else {
-                            activeHidden.add(row.key);
+                            drawerHidden.add(row.key);
                         }
                         setActiveCalendarHidden(row.key, !checked);
                         if (checked && !TextUtils.isEmpty(row.groupKey)) {
@@ -1265,14 +1346,14 @@ public class MainActivity extends Activity {
                         for (ReorderableCalendarList.CalendarRow r : groupRows) {
                             keys.add(r.key);
                             if (checked && !TextUtils.isEmpty(r.groupKey)) {
-                                activeHidden.remove(r.groupKey);
+                                drawerHidden.remove(r.groupKey);
                                 setActiveCalendarHidden(r.groupKey, false);
                             }
                         }
                         if (checked) {
-                            activeHidden.removeAll(keys);
+                            drawerHidden.removeAll(keys);
                         } else {
-                            activeHidden.addAll(keys);
+                            drawerHidden.addAll(keys);
                         }
                         setActiveCalendarKeysHidden(keys, !checked);
                         refreshShortcutModeStrip();
@@ -1307,15 +1388,14 @@ public class MainActivity extends Activity {
                     }
                 });
 
-        if (count == 0) {
-            TextView emptyTv = new TextView(this);
-            emptyTv.setText(unlistedCount > 0 ? "所有日曆都已從清單隱藏。" : "尚未讀取到日曆，請至「設定中心」授權系統日曆或連接 Notion。");
-            emptyTv.setTextSize(12.5f);
-            emptyTv.setTextColor(palette.textSecondary);
-            emptyTv.setPadding(dp(8), dp(4), dp(8), dp(8));
-            calListBox.addView(emptyTv);
-        }
         drawerContent.addView(calListBox);
+
+        drawerEmptyNote = new TextView(this);
+        drawerEmptyNote.setText(unlistedCount > 0 ? "所有日曆都已從清單隱藏。" : "尚未讀取到日曆，請至「設定中心」授權系統日曆或連接 Notion。");
+        drawerEmptyNote.setTextSize(12.5f);
+        drawerEmptyNote.setTextColor(palette.textSecondary);
+        drawerEmptyNote.setPadding(dp(8), dp(4), dp(8), dp(8));
+        drawerContent.addView(drawerEmptyNote);
     }
 
     /** Two weeks of four "days": every tool sits in a cell like the ones of the month view. */
@@ -1430,12 +1510,15 @@ public class MainActivity extends Activity {
     private void switchViewMode(int targetMode) {
         viewMode = targetMode;
         saveActiveViewMode(viewMode);
-        rebuildDrawerContent();
+        rebuildViewSwitcher();
         reloadCalendarData();
     }
 
     private void rebuildViewSwitcher() {
         if (viewSwitcher == null) return;
+        String look = viewMode + "\n" + palette.isDark + "\n" + palette.isMonochrome;
+        if (look.equals(viewSwitcherLook)) return;
+        viewSwitcherLook = look;
         viewSwitcher.removeAllViews();
         GradientDrawable track = new GradientDrawable();
         track.setCornerRadius(dp(12));

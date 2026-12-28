@@ -7,6 +7,7 @@ import android.content.ContentValues;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
+import android.os.Looper;
 import android.provider.CalendarContract;
 import android.provider.CalendarContract.Calendars;
 import android.provider.CalendarContract.Colors;
@@ -16,9 +17,13 @@ import android.provider.CalendarContract.Instances;
 import org.robolectric.Robolectric;
 import org.robolectric.Shadows;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /** The phone's calendar, with nothing in it but what a test adds. */
 public final class FakeCalendar extends ContentProvider {
@@ -30,6 +35,10 @@ public final class FakeCalendar extends ContentProvider {
 
     /** The columns of the events by id. */
     static final Map<Long, ContentValues> ROWS = new TreeMap<>();
+    /** The tables that were read on the thread that draws the screen. */
+    static final List<String> READ_ON_SCREEN_THREAD = Collections.synchronizedList(new ArrayList<>());
+    /** How often an event was written. */
+    static final AtomicInteger WRITES = new AtomicInteger();
     /** Whether there is a Google calendar that events can be written to. */
     private static boolean google;
     /** Name and account of the calendars after the first one, by id. */
@@ -38,6 +47,8 @@ public final class FakeCalendar extends ContentProvider {
     static void install(Application app) {
         ROWS.clear();
         OTHERS.clear();
+        READ_ON_SCREEN_THREAD.clear();
+        WRITES.set(0);
         google = false;
         Shadows.shadowOf(app).grantPermissions(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR,
                 Manifest.permission.POST_NOTIFICATIONS);
@@ -74,6 +85,7 @@ public final class FakeCalendar extends ContentProvider {
     public Cursor query(Uri uri, String[] columns, String where, String[] args, String order) {
         MatrixCursor c = new MatrixCursor(columns);
         String table = uri.getPathSegments().get(0);
+        if (Looper.myLooper() == Looper.getMainLooper()) READ_ON_SCREEN_THREAD.add(table);
         if (table.equals("instances")) {
             if (uri.toString().contains("/instances/when/")) {
                 for (Long id : ROWS.keySet()) addRow(c, columns, event(id));
@@ -203,6 +215,7 @@ public final class FakeCalendar extends ContentProvider {
             row.put(Events.DIRTY, 1);
         }
         row.putAll(values);
+        WRITES.incrementAndGet();
         return 1;
     }
 

@@ -155,6 +155,15 @@ public final class ReorderableCalendarList {
             this.rawColor = NotionManager.getSourceColor(ctx, src);
             this.synced = true;
         }
+
+        /** Two rows with the same look need no new views. Also holds what is only seen after a tap. */
+        private String look() {
+            return TextUtils.join("\n", new Object[]{
+                    key, title, inGroupTitle, standaloneSubtitle, inGroupSubtitle, groupKey, groupTitle,
+                    totalSiblingsInDb, detached, eventCount, rawColor, synced, difference,
+                    sysCal == null ? "" : sysCal.accountName + "\n" + sysCal.accountType + "\n" + sysCal.writable,
+                    notionSrc == null ? "" : notionSrc.look()});
+        }
     }
 
     public interface Callbacks {
@@ -266,6 +275,67 @@ public final class ReorderableCalendarList {
         return rows;
     }
 
+    /** The calendars as they are now. Reading them takes a moment, so the main screen does it in the background. */
+    static final class Content {
+        private final List<CalendarRow> all;
+        private final List<CalendarRow> listed = new ArrayList<>();
+        private final List<String> order;
+        private final Set<String> detached;
+        private final Set<String> collapsed;
+        private final Set<String> unlisted;
+
+        private Content(Context context) {
+            order = AppPrefs.getCalendarOrder(context);
+            detached = AppPrefs.getDetachedNotionSources(context);
+            collapsed = AppPrefs.getCollapsedNotionGroups(context);
+            unlisted = AppPrefs.getUnlistedCalendars(context);
+            all = loadOrderedCalendars(context);
+            for (CalendarRow r : all) {
+                if (!unlisted.contains(r.key)) listed.add(r);
+            }
+        }
+
+        boolean isEmpty() {
+            return listed.isEmpty();
+        }
+
+        int unlistedCount() {
+            return all.size() - listed.size();
+        }
+
+        private boolean isOutdated(Context context) {
+            return !order.equals(AppPrefs.getCalendarOrder(context))
+                    || !detached.equals(AppPrefs.getDetachedNotionSources(context))
+                    || !collapsed.equals(AppPrefs.getCollapsedNotionGroups(context))
+                    || !unlisted.equals(AppPrefs.getUnlistedCalendars(context));
+        }
+    }
+
+    static Content read(Context context) {
+        return new Content(context);
+    }
+
+    /** A list that stays on the screen while its content changes. */
+    interface Live {
+        /**
+         * Only what looks different by now is taken away; {@link #step()} then builds it again.
+         *
+         * @param takeNewTicks makes {@link Callbacks#isRowChecked} answer with the ticks as they are now
+         * @return false when the user sorted or folded something since the content was read: read it again
+         */
+        boolean show(Content content, Runnable takeNewTicks);
+
+        /** Builds one more row. False when there was nothing left to build. */
+        boolean step();
+    }
+
+    static Live live(Activity activity, LinearLayout container, ScrollView parentScroll,
+                     AppTheme.Palette palette, Callbacks callbacks) {
+        container.setClipChildren(false);
+        container.setClipToPadding(false);
+        return new DragController(activity, container, parentScroll, palette, new ArrayList<>(), callbacks);
+    }
+
     /** Calendars that still exist but were removed from the list (stale keys are not counted). */
     public static int countUnlisted(Context context) {
         return loadOrderedCalendars(context).size() - loadListedCalendars(context).size();
@@ -275,11 +345,12 @@ public final class ReorderableCalendarList {
      * Saves the order of the listed calendars while every unlisted one keeps its own slot,
      * so putting it back in the list restores its former position.
      */
-    private static void saveOrderKeepingUnlisted(Context context, List<String> listedOrder) {
+    private static void saveOrderKeepingUnlisted(
+            Context context, List<CalendarRow> all, List<String> listedOrder) {
         Set<String> listed = new HashSet<>(listedOrder);
         List<String> merged = new ArrayList<>();
         int next = 0;
-        for (CalendarRow r : loadOrderedCalendars(context)) {
+        for (CalendarRow r : all) {
             merged.add(listed.contains(r.key) && next < listedOrder.size() ? listedOrder.get(next++) : r.key);
         }
         while (next < listedOrder.size()) merged.add(listedOrder.get(next++));
@@ -300,28 +371,24 @@ public final class ReorderableCalendarList {
         container.setClipChildren(false);
         container.setClipToPadding(false);
 
-        List<CalendarRow> orderedLeaves = loadListedCalendars(activity);
-        if (orderedLeaves.isEmpty()) {
+        Content content = read(activity);
+        if (content.isEmpty()) {
             return 0;
         }
 
-        List<TopBlock> blocks = buildTopBlocksFromLeaves(activity, orderedLeaves);
-
-        // Normalize saved leaf order so grouped non-detached siblings stay contiguous in rankMap
-        saveOrderKeepingUnlisted(activity, flattenOrderKeys(blocks));
+        List<TopBlock> blocks = buildTopBlocks(activity, content);
 
         DragController controller = new DragController(
                 activity, container, optionalParentScroll, palette, blocks, callbacks);
         controller.renderAllBlocksIntoContainer();
-        return orderedLeaves.size();
+        return content.listed.size();
     }
 
-    private static List<TopBlock> buildTopBlocksFromLeaves(Context context, List<CalendarRow> leaves) {
-        Set<String> collapsedSet = AppPrefs.getCollapsedNotionGroups(context);
+    private static List<TopBlock> buildTopBlocks(Context context, Content content) {
         List<TopBlock> blocks = new ArrayList<>();
         Map<String, TopBlock> activeGroups = new HashMap<>();
 
-        for (CalendarRow row : leaves) {
+        for (CalendarRow row : content.listed) {
             if (!row.isNotion || row.totalSiblingsInDb < 2 || row.detached) {
                 blocks.add(TopBlock.single(row));
             } else {
@@ -331,13 +398,15 @@ public final class ReorderableCalendarList {
                             row.groupKey,
                             row.groupTitle,
                             row.rawColor,
-                            collapsedSet.contains(row.groupKey));
+                            content.collapsed.contains(row.groupKey));
                     activeGroups.put(row.groupKey, grp);
                     blocks.add(grp);
                 }
                 grp.members.add(new MemberEntry(row));
             }
         }
+        // Normalize saved leaf order so grouped non-detached siblings stay contiguous in rankMap
+        saveOrderKeepingUnlisted(context, content.all, flattenOrderKeys(blocks));
         return blocks;
     }
 
@@ -427,9 +496,28 @@ public final class ReorderableCalendarList {
             for (MemberEntry m : members) list.add(m.row);
             return list;
         }
+
+        String id() {
+            return isGroup ? groupKey : singleRow.key;
+        }
+
+        boolean isBuilt() {
+            return (isGroup ? headerView : singleView) != null;
+        }
+
+        int viewCount() {
+            if (!isBuilt()) return 0;
+            return isGroup && !collapsed ? 1 + members.size() : 1;
+        }
+
+        void forgetViews() {
+            singleView = null;
+            headerView = null;
+            for (MemberEntry m : members) m.view = null;
+        }
     }
 
-    private static final class DragController {
+    private static final class DragController implements Live {
         private static final int DRAG_NONE = 0;
         private static final int DRAG_SINGLE_BLOCK = 1;
         private static final int DRAG_GROUP_BLOCK = 2;
@@ -503,49 +591,128 @@ public final class ReorderableCalendarList {
         }
 
         void renderAllBlocksIntoContainer() {
+            startOver();
+            buildTheRest();
+        }
+
+        /** Builds one block again; the views of the others stay. */
+        private void renderAgain(TopBlock block) {
+            takeAway(block);
+            goToFirst();
+            buildTheRest();
+        }
+
+        /** Where {@link #step()} goes on: the block, its member (-1 before its header) and the place of the view. */
+        private int nextBlock;
+        private int nextMember = -1;
+        private int nextChild;
+
+        private void goToFirst() {
+            nextBlock = 0;
+            nextMember = -1;
+            nextChild = 0;
+        }
+
+        private void startOver() {
             container.removeAllViews();
-            int outerGap = dp(5);
+            for (TopBlock b : topBlocks) b.forgetViews();
+            goToFirst();
+        }
 
-            for (int i = 0; i < topBlocks.size(); i++) {
-                TopBlock block = topBlocks.get(i);
-                if (!block.isGroup) {
-                    View v = buildStandaloneRowView(block);
-                    block.singleView = v;
-                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                    lp.bottomMargin = outerGap;
-                    v.setLayoutParams(lp);
-                    container.addView(v);
-                } else {
-                    if (block.members.isEmpty()) continue;
-                    View hdr = buildGroupHeaderView(block);
-                    block.headerView = hdr;
-                    LinearLayout.LayoutParams hdrLp = new LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                    hdrLp.bottomMargin = block.collapsed ? outerGap : 0;
-                    hdr.setLayoutParams(hdrLp);
-                    container.addView(hdr);
+        private void buildTheRest() {
+            while (step()) {
+                // Everything is built in here.
+            }
+        }
 
-                    if (!block.collapsed) {
-                        int mCount = block.members.size();
-                        for (int j = 0; j < mCount; j++) {
-                            MemberEntry member = block.members.get(j);
-                            boolean isLast = (j == mCount - 1);
-                            View mv = buildGroupMemberRowView(block, member, isLast);
-                            member.view = mv;
-                            LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                            mLp.bottomMargin = isLast ? outerGap : 0;
-                            mv.setLayoutParams(mLp);
-                            container.addView(mv);
-                        }
-                    } else {
-                        for (MemberEntry member : block.members) {
-                            member.view = null;
-                        }
-                    }
+        private void takeAway(TopBlock block) {
+            if (block.isBuilt()) {
+                container.removeView(block.isGroup ? block.headerView : block.singleView);
+                for (MemberEntry m : block.members) {
+                    if (m.view != null) container.removeView(m.view);
                 }
             }
+            block.forgetViews();
+        }
+
+        private void put(View v, boolean lastOfBlock) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = lastOfBlock ? dp(5) : 0;
+            container.addView(v, nextChild++, lp);
+        }
+
+        @Override
+        public boolean step() {
+            while (nextBlock < topBlocks.size()) {
+                TopBlock block = topBlocks.get(nextBlock);
+                if (nextMember >= 0) {
+                    MemberEntry member = block.members.get(nextMember);
+                    boolean isLast = nextMember == block.members.size() - 1;
+                    member.view = buildGroupMemberRowView(block, member, isLast);
+                    put(member.view, isLast);
+                    nextMember = isLast ? -1 : nextMember + 1;
+                    if (isLast) nextBlock++;
+                    return true;
+                }
+                if (block.isBuilt() || (block.isGroup && block.members.isEmpty())) {
+                    nextChild += block.viewCount();
+                    nextBlock++;
+                    continue;
+                }
+                if (!block.isGroup) {
+                    block.singleView = buildStandaloneRowView(block);
+                    put(block.singleView, true);
+                    nextBlock++;
+                    return true;
+                }
+                block.headerView = buildGroupHeaderView(block);
+                put(block.headerView, block.collapsed);
+                if (block.collapsed) {
+                    nextBlock++;
+                } else {
+                    nextMember = 0;
+                }
+                return true;
+            }
+            return false;
+        }
+
+        @Override
+        public boolean show(Content content, Runnable takeNewTicks) {
+            flushPendingSettleIfNeeded();
+            if (content.isOutdated(activity)) return false; // showing it would undo what the user did
+            boolean finished = nextBlock >= topBlocks.size();
+            List<String> shown = new ArrayList<>();
+            for (TopBlock b : topBlocks) shown.add(look(b));
+            takeNewTicks.run();
+
+            List<TopBlock> now = buildTopBlocks(activity, content);
+            boolean sameBlocks = finished && now.size() == topBlocks.size();
+            for (int i = 0; sameBlocks && i < now.size(); i++) {
+                sameBlocks = now.get(i).id().equals(topBlocks.get(i).id());
+            }
+            if (!sameBlocks) {
+                topBlocks.clear();
+                topBlocks.addAll(now);
+                startOver();
+                return true;
+            }
+            for (int i = 0; i < now.size(); i++) {
+                if (look(now.get(i)).equals(shown.get(i))) continue;
+                takeAway(topBlocks.get(i));
+                topBlocks.set(i, now.get(i));
+            }
+            goToFirst();
+            return true;
+        }
+
+        private String look(TopBlock block) {
+            StringBuilder sb = new StringBuilder(block.id()).append('\n').append(block.collapsed);
+            for (CalendarRow row : block.isGroup ? block.memberRows() : Collections.singletonList(block.singleRow)) {
+                sb.append('\n').append(callbacks == null || callbacks.isRowChecked(row)).append('\n').append(row.look());
+            }
+            return sb.toString();
         }
 
         private void flushPendingSettleIfNeeded() {
@@ -695,7 +862,8 @@ public final class ReorderableCalendarList {
                 if (callbacks != null) {
                     callbacks.onGroupCheckedChanged(group.memberRows(), isChecked);
                 }
-                renderAllBlocksIntoContainer();
+                flushPendingSettleIfNeeded();
+                renderAgain(group);
             });
             hdr.addView(masterCb);
 
@@ -949,7 +1117,7 @@ public final class ReorderableCalendarList {
             flushPendingSettleIfNeeded();
             group.collapsed = !group.collapsed;
             AppPrefs.setNotionGroupCollapsed(activity, group.groupKey, group.collapsed);
-            renderAllBlocksIntoContainer();
+            renderAgain(group);
         }
 
         private void handleDetachClicked(TopBlock group, MemberEntry member) {
@@ -1012,7 +1180,7 @@ public final class ReorderableCalendarList {
         }
 
         private void persistModelAndNotify() {
-            saveOrderKeepingUnlisted(activity, flattenOrderKeys(topBlocks));
+            saveOrderKeepingUnlisted(activity, loadOrderedCalendars(activity), flattenOrderKeys(topBlocks));
             Set<String> detached = AppPrefs.getDetachedNotionSources(activity);
             detached.retainAll(AppPrefs.getUnlistedCalendars(activity));
             detached.addAll(collectDetachedKeys(topBlocks));

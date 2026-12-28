@@ -2,6 +2,7 @@ package io.github.kamaje122.calwidget;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.accounts.Account;
@@ -199,5 +200,24 @@ public class DirectLinkTest implements GoogleCloudCalendarManager.Server {
         ContentValues row = FakeCalendar.ROWS.values().iterator().next();
         assertEquals("晚班", row.getAsString(Events.TITLE));
         assertEquals(THEIRS, (long) row.getAsLong(Events.CALENDAR_ID));
+    }
+
+    @Test
+    public void whatIsThereAlreadyIsNotWrittenAgain() throws JSONException {
+        JSONObject shift = new JSONObject("{\"id\":\"new\",\"summary\":\"晚班\",\"colorId\":\"5\","
+                + "\"start\":{\"dateTime\":\"2030-01-05T18:00:00+08:00\",\"timeZone\":\"Asia/Taipei\"},"
+                + "\"end\":{\"dateTime\":\"2030-01-05T22:00:00+08:00\"}}");
+        changedInGoogle.put(shift);
+        assertEquals(1, GoogleCloudCalendarManager.pullRecentCloudChangesBlocking(app, false));
+        assertEquals("the same again", 0, GoogleCloudCalendarManager.pullRecentCloudChangesBlocking(app, false));
+        assertEquals(0, FakeCalendar.WRITES.get());
+
+        shift.remove("colorId");
+        shift.put("summary", "早班");
+        assertEquals(1, GoogleCloudCalendarManager.pullRecentCloudChangesBlocking(app, false));
+        ContentValues row = FakeCalendar.ROWS.values().iterator().next();
+        assertEquals("早班", row.getAsString(Events.TITLE));
+        assertNull(row.getAsString(Events.EVENT_COLOR_KEY));
+        assertEquals(1, FakeCalendar.WRITES.get());
     }
 }

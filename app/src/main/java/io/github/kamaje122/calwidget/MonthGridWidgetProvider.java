@@ -198,7 +198,7 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
             case Intent.ACTION_TIMEZONE_CHANGED:
             case Intent.ACTION_DATE_CHANGED:
             case Intent.ACTION_LOCALE_CHANGED:
-                updateAll(context);
+                CalendarWidgetProvider.updateAllSoon(context, goAsync());
                 break;
         }
     }
