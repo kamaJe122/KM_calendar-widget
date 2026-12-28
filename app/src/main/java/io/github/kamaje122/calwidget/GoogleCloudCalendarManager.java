@@ -1071,9 +1071,21 @@ public final class GoogleCloudCalendarManager {
                         JSONObject postBody = buildGoogleEventPayload(
                                 title, location, description, allDay, dtStart, dtEnd, duration,
                                 timezone, rrule, rdate, exdate, colorKey, rems, false);
+                        JSONObject copyOf = EventCopy.waiting(appCtx, localId);
+                        String options = copyOf == null ? "" : addWhatTheOriginalHas(
+                                appCtx, cr, bindings, tokenByEmail, localId, copyOf, postBody);
                         HttpResp createResp = executeApiWith401Retry(appCtx, activeBind.accountName, tokenByEmail,
-                                "POST", "/calendars/" + encCalId + "/events", postBody.toString());
+                                "POST", "/calendars/" + encCalId + "/events" + options, postBody.toString());
+                        if ((createResp.code == 400 || createResp.code == 403)
+                                && (postBody.has("conferenceData") || postBody.has("attachments"))) {
+                            // Not every video call and file may be used in another event; the event itself may.
+                            postBody.remove("conferenceData");
+                            postBody.remove("attachments");
+                            createResp = executeApiWith401Retry(appCtx, activeBind.accountName, tokenByEmail,
+                                    "POST", "/calendars/" + encCalId + "/events" + options, postBody.toString());
+                        }
                         if (createResp.code == 200 || createResp.code == 201) {
+                            EventCopy.uploaded(appCtx, localId);
                             String cloudId = new JSONObject(createResp.body).optString("id", "").trim();
                             if (!cloudId.isEmpty()) {
                                 markCleanAsSyncAdapter(cr, rowUri, activeBind, cloudId);
@@ -1671,6 +1683,64 @@ public final class GoogleCloudCalendarManager {
         }
 
         return obj;
+    }
+
+    /**
+     * Completes the upload of a copied event with what {@link #buildGoogleEventPayload} leaves out.
+     *
+     * @return the options for the request
+     */
+    private static String addWhatTheOriginalHas(
+            Context appCtx, ContentResolver cr, Map<Long, LocalCalendarBinding> bindings,
+            Map<String, String> tokenByEmail, long localId, JSONObject copyOf, JSONObject body) throws JSONException {
+        try (Cursor c = cr.query(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, localId), new String[]{
+                CalendarContract.Events.AVAILABILITY, CalendarContract.Events.ACCESS_LEVEL,
+                CalendarContract.Events.STATUS, CalendarContract.Events.GUESTS_CAN_MODIFY,
+                CalendarContract.Events.GUESTS_CAN_INVITE_OTHERS,
+                CalendarContract.Events.GUESTS_CAN_SEE_GUESTS}, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                if (c.getInt(0) == CalendarContract.Events.AVAILABILITY_FREE) body.put("transparency", "transparent");
+                int access = c.getInt(1);
+                if (access == CalendarContract.Events.ACCESS_PRIVATE) body.put("visibility", "private");
+                if (access == CalendarContract.Events.ACCESS_PUBLIC) body.put("visibility", "public");
+                if (access == CalendarContract.Events.ACCESS_CONFIDENTIAL) body.put("visibility", "confidential");
+                if (!c.isNull(2) && c.getInt(2) == CalendarContract.Events.STATUS_TENTATIVE) {
+                    body.put("status", "tentative");
+                }
+                if (!c.isNull(3)) body.put("guestsCanModify", c.getInt(3) != 0);
+                if (!c.isNull(4)) body.put("guestsCanInviteOthers", c.getInt(4) != 0);
+                if (!c.isNull(5)) body.put("guestsCanSeeOtherGuests", c.getInt(5) != 0);
+            }
+        }
+        JSONArray guests = new JSONArray();
+        try (Cursor c = cr.query(CalendarContract.Attendees.CONTENT_URI, new String[]{
+                        CalendarContract.Attendees.ATTENDEE_EMAIL, CalendarContract.Attendees.ATTENDEE_NAME,
+                        CalendarContract.Attendees.ATTENDEE_TYPE, CalendarContract.Attendees.ATTENDEE_STATUS},
+                CalendarContract.Attendees.EVENT_ID + " = ?", new String[]{String.valueOf(localId)}, null)) {
+            while (c != null && c.moveToNext()) {
+                JSONObject guest = new JSONObject().put("email", c.getString(0));
+                if (!nonNull(c.getString(1)).isEmpty()) guest.put("displayName", c.getString(1));
+                if (c.getInt(2) == CalendarContract.Attendees.TYPE_OPTIONAL) guest.put("optional", true);
+                if (c.getInt(2) == CalendarContract.Attendees.TYPE_RESOURCE) guest.put("resource", true);
+                if (c.getInt(3) == CalendarContract.Attendees.ATTENDEE_STATUS_ACCEPTED) {
+                    guest.put("responseStatus", "accepted");
+                }
+                guests.put(guest);
+            }
+        }
+        if (guests.length() > 0) body.put("attendees", guests);
+
+        LocalCalendarBinding from = bindings.get(copyOf.optLong("calendar"));
+        if (from != null) {
+            HttpResp r = executeApiWith401Retry(appCtx, from.accountName, tokenByEmail, "GET", "/calendars/"
+                    + urlEncPath(from.cloudCalendarId) + "/events/" + urlEncPath(copyOf.optString("event")), null);
+            JSONObject original = r.code == 200 ? new JSONObject(r.body) : new JSONObject();
+            for (String part : new String[]{"conferenceData", "attachments"}) {
+                if (original.has(part)) body.put(part, original.get(part));
+            }
+        }
+        return "?conferenceDataVersion=1&supportsAttachments=true&sendUpdates="
+                + (copyOf.optBoolean("invite") ? "all" : "none");
     }
 
     private static List<int[]> loadLocalReminders(ContentResolver cr, long eventId) {

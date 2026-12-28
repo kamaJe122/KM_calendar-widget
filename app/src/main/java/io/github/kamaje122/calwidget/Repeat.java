@@ -42,6 +42,14 @@ final class Repeat {
     /** Move a date that falls on a day off to the next work day. */
     boolean skipDaysOff;
 
+    /** The rule as it was read, with what cannot be picked here; "" for a rule that was picked here. */
+    String raw = "";
+    /** False when the fields above only come close to {@link #raw}. */
+    boolean exact = true;
+    private LocalDate rawStart;
+    private boolean rawAllDay;
+
+    /** For changing it: what is picked then replaces {@link #raw}. */
     Repeat copy() {
         Repeat r = new Repeat();
         r.freq = freq;
@@ -52,6 +60,50 @@ final class Repeat {
         r.count = count;
         r.skipDaysOff = skipDaysOff;
         return r;
+    }
+
+    /** Reads a rule, also one that was made in Google Calendar; null when it is not understood at all. */
+    static Repeat parse(String rrule, LocalDate start, boolean allDay, ZoneId zone) {
+        Map<String, String> p = parts(rrule);
+        Repeat r = new Repeat();
+        r.freq = java.util.Arrays.asList(FREQ).indexOf(p.getOrDefault("FREQ", "-"));
+        if (r.freq <= NONE) return null;
+        r.raw = rrule.trim().replaceFirst("(?i)^RRULE:", "");
+        r.rawStart = start;
+        r.rawAllDay = allDay;
+        r.interval = Math.max(1, number(p.get("INTERVAL"), 1));
+        r.count = Math.max(0, number(p.get("COUNT"), 0));
+        r.until = r.count > 0 ? null : untilOf(p.get("UNTIL"), zone);
+        String byDay = p.getOrDefault("BYDAY", "");
+        String monthDay = p.getOrDefault("BYMONTHDAY", String.valueOf(start.getDayOfMonth()));
+        r.exact = !p.containsKey("BYSETPOS") && monthDay.equals(String.valueOf(start.getDayOfMonth()));
+        if (r.freq == WEEKLY) {
+            for (String code : byDay.split(",")) if (dayOf(code) > 0) r.weekdays.add(dayOf(code));
+            if (!r.weekdays.isEmpty() && !r.weekdays.contains(start.getDayOfWeek().getValue())) {
+                r.weekdays.clear(); // made in another time zone, where it is another day
+                r.exact = false;
+            }
+        } else if (r.freq == MONTHLY && !byDay.isEmpty()) {
+            r.monthlyByWeekday = byDay.replace("+", "").equals(
+                    nthOf(start) + DAY_CODES[start.getDayOfWeek().getValue() - 1]);
+            r.exact &= r.monthlyByWeekday;
+        } else if (!byDay.isEmpty() || number(p.get("BYMONTH"), start.getMonthValue()) != start.getMonthValue()) {
+            r.exact = false;
+        }
+        return r;
+    }
+
+    /** How many times it takes place before this day. */
+    int countBefore(LocalDate day) {
+        int n = 0;
+        for (LocalDate d : dates(rawStart, count)) if (d.isBefore(day)) n++;
+        return n;
+    }
+
+    /** {@link #raw} for a series that begins this many times later; "" when not even two are left. */
+    String withoutFirst(int times) {
+        return count == 0 ? raw : count - times < 2 ? ""
+                : raw.replaceFirst("(?i)COUNT=\\s*\\d+", "COUNT=" + (count - times));
     }
 
     boolean hasEnd() {
@@ -140,6 +192,7 @@ final class Repeat {
 
     String toRRule(LocalDate startDate, boolean allDay, ZoneId zone) {
         if (freq == NONE) return "";
+        if (!raw.isEmpty() && allDay == rawAllDay && (!exact || startDate.equals(rawStart))) return raw;
         LocalDate start = firstDate(startDate);
         StringBuilder sb = new StringBuilder("FREQ=").append(FREQ[freq]);
         if (until != null) {

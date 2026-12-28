@@ -41,6 +41,10 @@ final class NotionLinksRow {
     private boolean expanded;
     private String state = "";
     private int round;
+    /** The page this event is a copy of, when it goes into the same database. */
+    private String template = "";
+    /** Columns that were changed here, for an event that is not in Notion yet. */
+    private final Set<String> touched = new HashSet<>();
     /** Links of the event this one is a copy of. */
     private final List<NotionLinks.Field> wanted = new ArrayList<>();
 
@@ -60,14 +64,21 @@ final class NotionLinksRow {
 
     /** @param page empty for an event that is still being written */
     void show(String source, String page) {
-        if (source.equals(sourceKey) && page.equals(pageId)) return;
+        show(source, page, "");
+    }
+
+    /** @param copyOf a page of the same database whose links the new event begins with, or "" */
+    void show(String source, String page, String copyOf) {
+        if (source.equals(sourceKey) && page.equals(pageId) && copyOf.equals(template)) return;
         sourceKey = source;
         pageId = page;
+        template = copyOf;
+        touched.clear();
         loaded = new NotionLinks.Loaded();
         final int mine = ++round;
         draw();
         if (source.isEmpty()) return;
-        NotionLinks.load(activity, source, page, result -> {
+        NotionLinks.load(activity, source, page.isEmpty() ? copyOf : page, result -> {
             if (mine != round || activity.isDestroyed()) return;
             // Names that arrive late must not undo a choice made meanwhile.
             boolean first = loaded.fields.isEmpty();
@@ -83,7 +94,7 @@ final class NotionLinksRow {
                 f.linked.addAll(old.linked);
             }
             loaded = result;
-            for (NotionLinks.Field w : pageId.isEmpty() && first ? wanted : new ArrayList<NotionLinks.Field>()) {
+            for (NotionLinks.Field w : pageId.isEmpty() && template.isEmpty() && first ? wanted : new ArrayList<NotionLinks.Field>()) {
                 NotionLinks.Field f = field(w.prop);
                 if (f != null && f.target.equals(w.target) && f.linked.isEmpty()) f.linked.addAll(w.linked);
             }
@@ -133,12 +144,12 @@ final class NotionLinksRow {
         return out;
     }
 
-    /** The links to write together with a new page; null when nothing was picked. */
+    /** The links to write together with a new page; null when nothing was picked. A copy has the others already. */
     JSONObject picked() {
         JSONObject out = new JSONObject();
         try {
             for (NotionLinks.Field f : loaded.fields) {
-                if (!f.linked.isEmpty()) out.put(f.prop, NotionLinks.value(ids(f)));
+                if (template.isEmpty() ? !f.linked.isEmpty() : touched.contains(f.prop)) out.put(f.prop, NotionLinks.value(ids(f)));
             }
         } catch (JSONException e) {
             return null;
@@ -226,6 +237,7 @@ final class NotionLinksRow {
             List<NotionLinks.Page> old = new ArrayList<>(f.linked);
             f.linked.clear();
             f.linked.addAll(chosen);
+            touched.add(f.prop);
             state = pageId.isEmpty() ? "" : "正在存到 Notion…";
             draw();
             host.onLinksChanged();

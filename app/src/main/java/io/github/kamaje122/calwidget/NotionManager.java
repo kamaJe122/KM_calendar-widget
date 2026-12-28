@@ -3766,9 +3766,19 @@ public final class NotionManager {
         return DS_SCHEMA_MEM_CACHE.get(src.dataSourceId);
     }
 
+    /** Notion answered, but did not do what was asked. */
+    static final class Refused extends Exception {
+        final int code;
+
+        Refused(int code, String message) {
+            super(message);
+            this.code = code;
+        }
+    }
+
     private static JSONObject answer(HttpResult res) throws Exception {
         if (res.code >= 200 && res.code < 300) return new JSONObject(res.body);
-        throw new Exception(res.code == 403 ? "Notion 權限不足 (HTTP 403)：請到 Notion 整合（Integration）設定頁，"
+        throw new Refused(res.code, res.code == 403 ? "Notion 權限不足 (HTTP 403)：請到 Notion 整合（Integration）設定頁，"
                 + "確認「讀取、更新、新增內容」都有勾選。"
                 : res.code == 404 ? "Notion 說找不到這個頁面 (HTTP 404)：請到那個資料庫的 ⋯ → 連線，加入你的整合（Integration）。"
                 : res.code < 0 ? "連不上 Notion：" + res.errorMsg
@@ -3783,6 +3793,14 @@ public final class NotionManager {
         return answer(requestNotion(token, "POST", path, body.toString(), null));
     }
 
+    static JSONObject patchObject(String token, String path, JSONObject body) throws Exception {
+        return answer(requestNotion(token, "PATCH", path, body.toString(), null));
+    }
+
+    static void deleteObject(String token, String path) throws Exception {
+        answer(requestNotion(token, "DELETE", path, null, null));
+    }
+
     /** Writes only the given columns of an event's page. */
     static void patchProps(Context appContext, String sourceKey, String pageId, JSONObject props) throws Exception {
         NotionSource src = exactSource(appContext, sourceKey);
@@ -3795,15 +3813,26 @@ public final class NotionManager {
     /** Puts a file at the end of a page's content. */
     static void addFileToPage(Context appContext, String pageId, File file, String name, String mime) throws Exception {
         String token = getToken(appContext);
-        String id = postObject(token, "/file_uploads", new JSONObject().put("mode", "single_part")
-                .put("filename", name).put("content_type", mime)).getString("id");
-        answer(sendFile(token, id, file, name, mime));
+        String id = uploadFile(token, file, name, mime);
         String type = mime.startsWith("image/") ? "image" : mime.startsWith("audio/") ? "audio"
                 : mime.startsWith("video/") ? "video" : "application/pdf".equals(mime) ? "pdf" : "file";
         JSONObject block = new JSONObject().put("object", "block").put("type", type).put(type, new JSONObject()
                 .put("type", "file_upload").put("file_upload", new JSONObject().put("id", id)));
         answer(requestNotion(token, "PATCH", "/blocks/" + formatUuid(pageId) + "/children",
                 new JSONObject().put("children", new JSONArray().put(block)).toString(), null));
+    }
+
+    /** @return the id under which the file can be put into a page */
+    static String uploadFile(String token, File file, String name, String mime) throws Exception {
+        String id = postObject(token, "/file_uploads", new JSONObject().put("mode", "single_part")
+                .put("filename", name).put("content_type", mime)).getString("id");
+        HttpResult sent = sendFile(token, id, file, name, mime);
+        for (int wait = 2; wait <= 6 && (sent.code == 429 || sent.code == 503 || sent.code == 529); wait += 2) {
+            SystemClock.sleep(wait * 1000L);
+            sent = sendFile(token, id, file, name, mime);
+        }
+        answer(sent);
+        return id;
     }
 
     private static HttpResult sendFile(String token, String uploadId, File file, String name, String mime)
@@ -4395,7 +4424,7 @@ public final class NotionManager {
     }
 
     /** Name of the text column that holds an event's note, or "" when the database has none. */
-    private static String findNoteProp(JSONObject props) {
+    static String findNoteProp(JSONObject props) {
         if (props == null) return "";
         for (String keyword : NOTE_PROP_KEYWORDS) {
             Iterator<String> it = props.keys();
@@ -4582,10 +4611,14 @@ public final class NotionManager {
             String location,
             MutationCallback callback) {
         createNotionEventAsync(context, sourceKey, schemaOrNull, title, allDay, startDate, endDate, beginZdt, endZdt,
-                statusOption, noteText, location, null, callback);
+                statusOption, noteText, location, null, null, callback);
     }
 
-    /** {@code moreProps}: further columns to fill in, such as linked customers; may be null. */
+    /**
+     * @param moreProps further columns to fill in, such as linked customers; may be null
+     * @param copyOf    the event this one is a copy of; may be null. Everything its page has is copied too, and
+     *                  a status, note or location that is null stays as it is there.
+     */
     static void createNotionEventAsync(
             Context context,
             String sourceKey,
@@ -4600,6 +4633,7 @@ public final class NotionManager {
             String noteText,
             String location,
             JSONObject moreProps,
+            EventCopy copyOf,
             MutationCallback callback) {
 
         final Context appContext = context.getApplicationContext();
@@ -4619,35 +4653,64 @@ public final class NotionManager {
                 NotionEditableSchema schema = schemaOrNull != null
                         ? schemaOrNull
                         : resolveSchemaBlocking(token, src, null);
+                final NotionPageCopy copy = copyOf == null || copyOf.pageId.isEmpty() ? null
+                        : NotionPageCopy.read(appContext, token, copyOf.pageId);
+                final boolean sameColumns = copy != null && copy.isIn(src);
+                String typedNote = noteText;
+                String place = location;
+                if (copy != null && !sameColumns) {
+                    if (typedNote == null) typedNote = copy.note();
+                    if (place == null) place = copy.place();
+                }
 
                 // A location that has no column, or is not one of its options, is still kept, in the note.
-                final boolean hasLocation = !TextUtils.isEmpty(location);
-                final boolean ownColumn = schema.address != null && schema.address.takes(location);
-                final String note = hasLocation && !ownColumn
-                        ? ("地點：" + location + "\n" + noteText).trim() : noteText;
-                JSONObject props = buildMutationPropertiesJson(
-                        schema, title, allDay, startDate, endDate, beginZdt, endZdt, statusOption, note,
-                        hasLocation && ownColumn ? schema.address.withText(location) : null);
-                putAll(props, moreProps);
+                final boolean hasLocation = !TextUtils.isEmpty(place);
+                final boolean ownColumn = schema.address != null && schema.address.takes(place == null ? "" : place);
+                if (hasLocation && !ownColumn) {
+                    if (typedNote == null) typedNote = sameColumns ? copy.note() : "";
+                    typedNote = ("地點：" + place + "\n" + typedNote).trim();
+                }
+                final String note = typedNote;
+                // A copied address that was changed or emptied must not stay in its column.
+                final NotionAddress address = hasLocation && ownColumn ? schema.address.withText(place)
+                        : sameColumns && place != null && schema.address != null && schema.address.isWritable()
+                        ? schema.address.withText("") : null;
+                // The editor shows an hour for a page that has no end.
+                final ZonedDateTime end = sameColumns && !allDay && copy.hasNoEnd(schema.datePropName,
+                        schema.endDatePropName) && beginZdt.plusHours(1).isEqual(endZdt) ? null : endZdt;
+                final JSONObject typed = buildMutationPropertiesJson(
+                        schema, title, allDay, startDate, endDate, beginZdt, end, statusOption, note, address);
+                putAll(typed, moreProps);
 
-                JSONObject body = new JSONObject();
-                body.put("parent", new JSONObject()
+                final JSONObject parent = new JSONObject()
                         .put("type", "data_source_id")
-                        .put("data_source_id", formatUuid(src.dataSourceId)));
-                body.put("properties", props);
+                        .put("data_source_id", formatUuid(src.dataSourceId));
+                final JSONObject body = new JSONObject().put("parent", parent).put("properties", typed);
 
                 // If database has no dedicated note column and user wrote notes, attach as page body blocks
                 if (TextUtils.isEmpty(schema.notePropName) && !TextUtils.isEmpty(note)) {
                     body.put("children", buildParagraphBlocksJson(note));
                 }
 
-                HttpResult res = requestNotion(token, "POST", "/pages", body.toString(), null);
-                if (res.code == 400 && !TextUtils.isEmpty(src.databaseId)) {
-                    // Fallback to database_id parent if workspace requires it
-                    body.put("parent", new JSONObject()
-                            .put("database_id", formatUuid(src.databaseId)));
-                    res = requestNotion(token, "POST", "/pages", body.toString(), null);
+                final JSONObject full = new JSONObject(body.toString());
+                if (copy != null) {
+                    copy.readContent();
+                    if (sameColumns) {
+                        JSONObject props = copy.merge(copy.properties(), typed);
+                        if (statusOption != null && statusOption.isEmpty()) props.remove(schema.statusPropName);
+                        if (typed.has(schema.datePropName) && !TextUtils.isEmpty(schema.endDatePropName)
+                                && !typed.has(schema.endDatePropName)
+                                && !copy.isOn(schema.endDatePropName, startDate)) {
+                            props.remove(schema.endDatePropName);
+                        }
+                        full.put("properties", props);
+                    }
+                    copy.putIconAndCover(full);
                 }
+
+                HttpResult res = createPage(token, src, full);
+                boolean bitByBit = copy != null && (res.code == 400 || res.code == 404);
+                if (bitByBit) res = createPage(token, src, body);
 
                 if (res.code == 403) {
                     postMutErr(callback, "Notion 權限不足 (HTTP 403)：\n請到 Notion Integration 設定頁勾選「Insert content（新增內容）」並按 Save！");
@@ -4660,14 +4723,30 @@ public final class NotionManager {
 
                 JSONObject createdPage = new JSONObject(res.body);
                 final String createdId = createdPage.optString("id", "");
-                if (ownColumn) forgetSchemaWithout(src, schema.address.withText(location));
+                if (bitByBit) createdPage = copy.addOneByOne(createdPage, body, full);
+                if (ownColumn && hasLocation) forgetSchemaWithout(src, schema.address.withText(place));
                 applyWrite(appContext, createdId, src.dataSourceId, createdPage);
+                if (copy != null) {
+                    copy.writeContent(createdId);
+                    copyOf.left.addAll(copy.left);
+                }
                 if (callback != null) MAIN_HANDLER.post(() -> callback.onCreatedPage(createdId));
                 refreshAfterWrite(appContext);
             } catch (Exception e) {
                 postMutErr(callback, "新增至 Notion 失敗：" + e.getMessage());
             }
         });
+    }
+
+    private static HttpResult createPage(String token, NotionSource src, JSONObject body) throws JSONException {
+        HttpResult res = requestNotion(token, "POST", "/pages", body.toString(), null);
+        if (res.code == 400 && !TextUtils.isEmpty(src.databaseId)) {
+            // Fallback to database_id parent if workspace requires it
+            JSONObject other = new JSONObject(body.toString())
+                    .put("parent", new JSONObject().put("database_id", formatUuid(src.databaseId)));
+            res = requestNotion(token, "POST", "/pages", other.toString(), null);
+        }
+        return res;
     }
 
     /** Changes only what is given: a null title, start date, note or address, or an empty status, stays as it is. */
@@ -4967,6 +5046,8 @@ public final class NotionManager {
             String token, String method, String path, String jsonBody, String version, String betaHeader) {
         final boolean patch = "PATCH".equals(method);
         final boolean write = patch || "/pages".equals(path); // someone is waiting for these
+        // Sent twice, these would add the same page or content twice.
+        final boolean adds = "/pages".equals(path) || patch && path.endsWith("/children");
         final long startedAt = SystemClock.elapsedRealtime();
         // Notion rate-limits bursts (~3 req/s). A workspace scan issues 50+ sequential view/schema
         // requests, so retry 429/503/529 generously instead of silently dropping a 瀏覽模式.
@@ -5037,7 +5118,7 @@ public final class NotionManager {
                 if (patch && e instanceof ProtocolException) {
                     return executeNotionTlsPatch(token, path, jsonBody, version, betaHeader);
                 }
-                final boolean couldCreateTwice = write && !patch && sent;
+                final boolean couldCreateTwice = adds && sent;
                 if (attempt >= 2 || couldCreateTwice
                         || write && SystemClock.elapsedRealtime() - startedAt > 20_000L) {
                     return new HttpResult(sent ? NO_ANSWER : -1, "", networkError(e));
