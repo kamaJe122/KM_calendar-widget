@@ -365,6 +365,17 @@ public final class AppPrefs {
         sp(context).edit().putBoolean(KEY_MONOCHROME_MODE, mono).apply();
     }
 
+    private static final String KEY_GLASS_LOOK = "glassLook";
+
+    /** Frosted panes with shadows. Black-and-white mode goes first. */
+    public static boolean isGlassLook(Context context) {
+        return sp(context).getBoolean(KEY_GLASS_LOOK, true);
+    }
+
+    public static void setGlassLook(Context context, boolean glass) {
+        sp(context).edit().putBoolean(KEY_GLASS_LOOK, glass).apply();
+    }
+
     // ===================== Custom Calendar List Drag-Sort Order =====================
 
     private static final String KEY_CALENDAR_ORDER = "calendarSortOrder";

@@ -1437,7 +1437,7 @@ public final class GoogleCloudCalendarManager {
         root.setOrientation(LinearLayout.VERTICAL);
         int p = dp(activity, 18);
         root.setPadding(p, dp(activity, 14), p, dp(activity, 10));
-        root.setBackgroundColor(palette.cardElevated);
+        root.setBackground(Glass.insideDialog(palette, 0));
         scroll.addView(root);
 
         TextView title = new TextView(activity);

@@ -11,6 +11,7 @@ import android.content.res.ColorStateList;
 import android.database.ContentObserver;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
@@ -28,6 +29,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.view.Window;
 import android.view.WindowInsetsController;
 import android.widget.Button;
@@ -725,6 +727,12 @@ public class MainActivity extends Activity {
         });
 
         timelineView = new MultiDayTimelineView(this);
+        timelineView.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(22));
+            }
+        });
         timelineView.setListener(new MultiDayTimelineView.Listener() {
             @Override
             public void onStatusClicked(CalendarEvent event) {
@@ -844,19 +852,26 @@ public class MainActivity extends Activity {
 
     private void applyThemeToShell() {
         palette = AppTheme.of(this);
-        drawerLayout.setBackgroundColor(palette.bgAppBar);
-        mainRoot.setBackgroundColor(palette.bgAppBar);
-        topBar.setBackgroundColor(palette.bgAppBar);
+        drawerLayout.setLook(palette);
+        mainRoot.setBackgroundColor(palette.isGlass ? Color.TRANSPARENT : palette.bgAppBar);
+        topBar.setBackgroundColor(palette.isGlass ? Color.TRANSPARENT : palette.bgAppBar);
         rebuildViewSwitcher();
         topMonthTitle.setTextColor(palette.textPrimary);
         topLunarSubtitle.setTextColor(palette.textSecondary);
-        drawerScroll.setBackgroundColor(palette.drawerBg);
+        float r = dp(26);
+        if (palette.isGlass) {
+            drawerScroll.setBackground(Glass.pane(palette, Glass.THICK, new float[]{0f, 0f, r, r, r, r, 0f, 0f}));
+        } else {
+            drawerScroll.setBackgroundColor(palette.drawerBg);
+        }
+        drawerScroll.setClipToOutline(palette.isGlass);
 
         for (int i = 0; i < topBar.getChildCount(); i++) {
             topBar.getChildAt(i).invalidate();
         }
         if (fabPlus != null) {
             fabPlus.invalidate();
+            fabPlus.invalidateOutline();
             fabMic.setBackground(CalendarDialogs.roundedBg(
                     AppTheme.blend(palette.fabBg, palette.cardElevated, 0.2f), dp(16)));
             if (fabMicIcon != null) fabMic.removeView(fabMicIcon);
@@ -868,8 +883,10 @@ public class MainActivity extends Activity {
 
         Window win = getWindow();
         if (win != null) {
-            win.setStatusBarColor(palette.bgAppBar);
-            win.setNavigationBarColor(palette.bgCanvas);
+            // The wash of color reaches behind the bars of the system.
+            win.setDecorFitsSystemWindows(!palette.isGlass);
+            win.setStatusBarColor(palette.isGlass ? Color.TRANSPARENT : palette.bgAppBar);
+            win.setNavigationBarColor(palette.isGlass ? Color.TRANSPARENT : palette.bgCanvas);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 WindowInsetsController wic = win.getInsetsController();
                 if (wic != null) {
@@ -1094,6 +1111,7 @@ public class MainActivity extends Activity {
             viewportFrame.addView(desiredView, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
+        layOnPane(desiredView == timelineView && palette.isGlass);
 
         final int gen = ++loadGeneration;
         final Set<String> hiddenKeys = getActiveHiddenCalendars();
@@ -1124,6 +1142,14 @@ public class MainActivity extends Activity {
                 }
             });
         });
+    }
+
+    /** The timeline lies on one big pane; the days of a month and the events of a list are panes themselves. */
+    private void layOnPane(boolean pane) {
+        int shadow = pane ? dp(6) : 0;
+        viewportFrame.setBackground(pane ? Glass.pane(palette, Glass.THIN, dp(22)).lifted(shadow) : null);
+        viewportFrame.setPadding(shadow, shadow / 2, shadow, shadow * 3 / 2);
+        timelineView.setClipToOutline(pane);
     }
 
     private void toggleMonochromeMode() {
@@ -1374,9 +1400,13 @@ public class MainActivity extends Activity {
         LinearLayout cell = new LinearLayout(this);
         cell.setOrientation(LinearLayout.VERTICAL);
         cell.setGravity(Gravity.CENTER);
-        GradientDrawable bg = CalendarDialogs.roundedBg(palette.bgCell, dp(8));
-        bg.setStroke(Math.max(1, dp(1)), palette.gridBorder);
-        cell.setBackground(bg);
+        if (palette.isGlass) {
+            cell.setBackground(Glass.pane(palette, Glass.REGULAR, dp(14)));
+        } else {
+            GradientDrawable bg = CalendarDialogs.roundedBg(palette.bgCell, dp(8));
+            bg.setStroke(Math.max(1, dp(1)), palette.gridBorder);
+            cell.setBackground(bg);
+        }
         cell.setClipToOutline(true);
         applyPressFeedback(cell, false);
         cell.addView(new LineIconView(this, icon, palette.textPrimary, 1.1f),
@@ -1438,7 +1468,7 @@ public class MainActivity extends Activity {
         if (viewSwitcher == null) return;
         viewSwitcher.removeAllViews();
         GradientDrawable track = new GradientDrawable();
-        track.setCornerRadius(dp(12));
+        track.setCornerRadius(dp(palette.isGlass ? 18 : 12));
         track.setColor(palette.chipBg);
         viewSwitcher.setBackground(track);
         addViewSwitcherTab(AppPrefs.VIEW_MONTH, "月");
@@ -1461,15 +1491,8 @@ public class MainActivity extends Activity {
         tab.setTextColor(active ? palette.textPrimary : palette.textSecondary);
         tab.setSelected(active);
         if (active) {
-            GradientDrawable thumb = new GradientDrawable();
-            thumb.setCornerRadius(dp(9));
-            thumb.setColor(palette.isDark ? 0xFF55544F : palette.bgCell);
-            thumb.setStroke(Math.max(1, dp(1)), palette.gridBorder);
-            if (palette.isMonochrome) {
-                thumb.setColor(palette.drawerActivePill);
-                tab.setTextColor(palette.drawerActiveText);
-            }
-            tab.setBackground(thumb);
+            if (palette.isMonochrome) tab.setTextColor(palette.drawerActiveText);
+            tab.setBackground(CalendarDialogs.switchThumb(this, palette));
         } else {
             tab.setOnClickListener(v -> switchViewMode(targetMode));
             applyPressFeedback(tab, false);
@@ -1963,6 +1986,12 @@ public class MainActivity extends Activity {
             super(ctx);
             plus.setStyle(Paint.Style.STROKE);
             plus.setStrokeCap(Paint.Cap.ROUND);
+            setOutlineProvider(new ViewOutlineProvider() {
+                @Override
+                public void getOutline(View view, Outline outline) {
+                    if (palette.isGlass) outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(18));
+                }
+            });
         }
 
         @Override
@@ -1970,7 +1999,8 @@ public class MainActivity extends Activity {
             float d = getResources().getDisplayMetrics().density;
             rect.set(0, 0, getWidth(), getHeight());
             bg.setColor(palette.fabBg);
-            canvas.drawRoundRect(rect, 18f * d, 18f * d, bg);
+            canvas.drawRoundRect(rect, 18f * d, 18f * d, bg); // no event may show through
+            if (palette.isGlass) Glass.block(canvas, rect, 18f * d, palette.fabBg, palette.fabBg, palette, false, d, bg);
 
             plus.setColor(palette.fabIcon);
             plus.setStrokeWidth(2.5f * d);

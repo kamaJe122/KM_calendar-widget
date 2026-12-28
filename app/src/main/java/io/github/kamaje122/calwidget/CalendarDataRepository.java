@@ -251,10 +251,27 @@ public final class CalendarDataRepository {
         for (int i = 0; i < DEFAULT_EVENT_COLORS.length; i++) {
             fallback.add(new EventColorOption("", DEFAULT_EVENT_COLORS[i], DEFAULT_EVENT_COLOR_NAMES[i]));
         }
+        fallback.addAll(goldChoices());
+        fallback.addAll(goldPartnerChoices());
         return fallback;
     }
 
-    /** Every built-in swatch: the event palette, then the Notion colors it does not contain. */
+    static List<EventColorOption> goldChoices() {
+        List<EventColorOption> out = new ArrayList<>();
+        for (int i = 0; i < Gold.COLORS.length; i++) out.add(new EventColorOption("", Gold.COLORS[i], Gold.NAMES[i]));
+        return out;
+    }
+
+    /** Colors that go well with gold. */
+    static List<EventColorOption> goldPartnerChoices() {
+        List<EventColorOption> out = new ArrayList<>();
+        for (int i = 0; i < Gold.PARTNERS.length; i++) {
+            out.add(new EventColorOption("", Gold.PARTNERS[i], Gold.PARTNER_NAMES[i]));
+        }
+        return out;
+    }
+
+    /** The other built-in swatches: the event palette, then the Notion colors it does not contain. */
     public static List<EventColorOption> calendarColorChoices() {
         List<EventColorOption> out = new ArrayList<>();
         Set<Integer> seen = new HashSet<>();
@@ -272,6 +289,12 @@ public final class CalendarDataRepository {
         return out;
     }
 
+    static String colorName(int argb) {
+        String gold = Gold.name(argb);
+        return gold != null ? gold : nearestColorName(argb);
+    }
+
+    /** The closest of the event colors that Google has. */
     public static String nearestColorName(int argb) {
         int r = (argb >> 16) & 0xFF;
         int g = (argb >> 8) & 0xFF;

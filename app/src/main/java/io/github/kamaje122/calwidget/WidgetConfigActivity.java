@@ -24,10 +24,7 @@ import android.os.Bundle;
 import android.provider.CalendarContract;
 import android.provider.Settings;
 import android.text.InputType;
-import android.text.SpannableString;
-import android.text.Spanned;
 import android.text.TextUtils;
-import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -408,17 +405,19 @@ public class WidgetConfigActivity extends Activity {
         ensureValidProfileSelections();
 
         // System Bars & Shell Background
-        rootShell.setBackgroundColor(palette.bgCanvas);
-        topHeader.setBackgroundColor(palette.bgAppBar);
-        sectionFrame.setBackgroundColor(palette.bgAppBar);
-        tabBar.setBackgroundColor(palette.bgAppBar);
+        if (palette.isGlass) rootShell.setBackground(new Glass.Backdrop(palette));
+        else rootShell.setBackgroundColor(palette.bgCanvas);
+        for (View bar : new View[]{topHeader, sectionFrame, tabBar}) {
+            bar.setBackgroundColor(palette.isGlass ? Color.TRANSPARENT : palette.bgAppBar);
+        }
         View div = rootShell.findViewWithTag("shell_divider");
         if (div != null) div.setBackgroundColor(palette.divider);
 
         Window win = getWindow();
         if (win != null) {
-            win.setStatusBarColor(palette.bgAppBar);
-            win.setNavigationBarColor(palette.bgCanvas);
+            win.setDecorFitsSystemWindows(!palette.isGlass);
+            win.setStatusBarColor(palette.isGlass ? Color.TRANSPARENT : palette.bgAppBar);
+            win.setNavigationBarColor(palette.isGlass ? Color.TRANSPARENT : palette.bgCanvas);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 WindowInsetsController wic = win.getInsetsController();
                 if (wic != null) {
@@ -498,7 +497,7 @@ public class WidgetConfigActivity extends Activity {
 
     private void rebuildTabBar() {
         sectionBar.removeAllViews();
-        sectionBar.setBackground(CalendarDialogs.roundedBg(palette.chipBg, dp(12)));
+        sectionBar.setBackground(CalendarDialogs.roundedBg(palette.chipBg, dp(palette.isGlass ? 18 : 12)));
         addSection("全體設定", activeTab != TAB_WIDGETS, () -> showTab(lastGeneralTab));
         addSection("桌面小工具", activeTab == TAB_WIDGETS, () -> showTab(TAB_WIDGETS));
 
@@ -521,10 +520,7 @@ public class WidgetConfigActivity extends Activity {
         tab.setTextColor(selected ? palette.textPrimary : palette.textSecondary);
         tab.setSelected(selected);
         if (selected) {
-            GradientDrawable thumb = CalendarDialogs.roundedBg(palette.isMonochrome ? palette.drawerActivePill
-                    : palette.isDark ? 0xFF55544F : palette.bgCell, dp(9));
-            thumb.setStroke(Math.max(1, dp(1)), palette.gridBorder);
-            tab.setBackground(thumb);
+            tab.setBackground(CalendarDialogs.switchThumb(this, palette));
             if (palette.isMonochrome) tab.setTextColor(palette.drawerActiveText);
         } else {
             tab.setOnClickListener(v -> show.run());
@@ -1463,6 +1459,15 @@ public class WidgetConfigActivity extends Activity {
                     rebuildAll();
                 }));
 
+        uiCard.addView(makeSwitchRow(
+                "毛玻璃外觀（黑白模式時不套用）",
+                AppPrefs.isGlassLook(this),
+                chk -> {
+                    AppPrefs.setGlassLook(this, chk);
+                    CalendarWidgetProvider.updateAll(this);
+                    rebuildAll();
+                }));
+
         int curTheme = AppPrefs.getThemeMode(this);
         uiCard.addView(makeCompactChipSection("底色深淺模式", new String[]{
                 "淺色白底", "深色黑底", "跟隨系統"
@@ -2011,11 +2016,13 @@ public class WidgetConfigActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(16), dp(14), dp(16), dp(14));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(16));
-        bg.setColor(palette.bgCell);
-        bg.setStroke(Math.max(1, dp(1)), palette.divider);
-        card.setBackground(bg);
+        if (palette.isGlass) {
+            card.setBackground(Glass.pane(palette, Glass.REGULAR, dp(18)).lifted(dp(4)));
+        } else {
+            GradientDrawable bg = CalendarDialogs.roundedBg(palette.bgCell, dp(16));
+            bg.setStroke(Math.max(1, dp(1)), palette.divider);
+            card.setBackground(bg);
+        }
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = dp(10);
@@ -2537,47 +2544,31 @@ public class WidgetConfigActivity extends Activity {
             NotionManager.NotionDatabaseMeta db,
             NotionManager.ViewOption viewOrNull,
             NotionManager.DatePropOption dateProp) {
-        CharSequence[] colorItems = buildColorMenuItems();
-        new AlertDialog.Builder(this, AppTheme.dialogTheme(palette))
-                .setTitle("選擇代表顏色")
-                .setItems(colorItems, (d4, colorIdx) -> {
-                    int color = NotionManager.NOTION_PALETTE[colorIdx];
-                    transientNotionMessage = "⏳ 正在新增自訂檢視並同步行程…";
-                    rebuildActiveTabBody();
-                    NotionManager.addCustomSourceAndSync(this, db, viewOrNull, dateProp, color,
-                            new NotionManager.SyncCallback() {
-                                @Override
-                                public void onSuccess(String workspaceName, int sourceCount, int eventCount) {
-                                    transientNotionMessage = null;
-                                    rebuildActiveTabBody();
-                                    Toast.makeText(WidgetConfigActivity.this,
-                                            "✅ 已新增自訂 Notion 日曆檢視", Toast.LENGTH_SHORT).show();
-                                }
+        ColorPicker.show(this, palette, "選擇代表顏色", 0, false, color -> {
+            transientNotionMessage = "⏳ 正在新增自訂檢視並同步行程…";
+            rebuildActiveTabBody();
+            NotionManager.addCustomSourceAndSync(this, db, viewOrNull, dateProp, color,
+                    new NotionManager.SyncCallback() {
+                        @Override
+                        public void onSuccess(String workspaceName, int sourceCount, int eventCount) {
+                            transientNotionMessage = null;
+                            rebuildActiveTabBody();
+                            Toast.makeText(WidgetConfigActivity.this,
+                                    "✅ 已新增自訂 Notion 日曆檢視", Toast.LENGTH_SHORT).show();
+                        }
 
-                                @Override
-                                public void onError(String errorMessage) {
-                                    transientNotionMessage = "❌ " + errorMessage;
-                                    rebuildActiveTabBody();
-                                }
-                            });
-                })
-                .show();
+                        @Override
+                        public void onError(String errorMessage) {
+                            transientNotionMessage = "❌ " + errorMessage;
+                            rebuildActiveTabBody();
+                        }
+                    });
+        });
     }
 
     private void onCalendarColorChanged() {
         CalendarWidgetProvider.updateAll(this);
         rebuildActiveTabBody();
-    }
-
-    private CharSequence[] buildColorMenuItems() {
-        CharSequence[] items = new CharSequence[NotionManager.NOTION_PALETTE.length];
-        for (int i = 0; i < NotionManager.NOTION_PALETTE.length; i++) {
-            SpannableString s = new SpannableString("●  " + NotionManager.NOTION_PALETTE_NAMES[i]);
-            int c = palette.isMonochrome ? palette.textPrimary : NotionManager.NOTION_PALETTE[i];
-            s.setSpan(new ForegroundColorSpan(c), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            items[i] = s;
-        }
-        return items;
     }
 
     private void checkForGithubUpdate(boolean userInitiated) {
