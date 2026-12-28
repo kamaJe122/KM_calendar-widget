@@ -940,7 +940,7 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
         bmp.setDensity(dm.densityDpi);
         Canvas canvas = new Canvas(bmp);
 
-        AppTheme.Palette refPalette = AppTheme.ofWidget(context, isDark, isMono);
+        AppTheme.Palette refPalette = AppTheme.of(isDark, isMono);
 
         int gridLineColor = isMono
                 ? (isDark ? 0xFF262626 : 0xFFE2E2E2)
@@ -1163,7 +1163,8 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
                     int pillBg = faded
                             ? AppTheme.pastPillColor(ev.color, refPalette)
                             : AppTheme.displayEventColor(ev.color, refPalette);
-                    Glass.block(canvas, rect, pillRadius, ev.color, pillBg, refPalette, faded, d * 0.5f, fillPaint);
+                    FrostedColor.block(canvas, rect, pillRadius, ev.color, pillBg, refPalette, faded, d * 0.5f,
+                            fillPaint);
                     if (!contLeft) {
                         pLeft += Math.round(AppTheme.drawCalendarStripe(
                                 canvas, rect, pillRadius, ev, refPalette, faded, d, fillPaint));

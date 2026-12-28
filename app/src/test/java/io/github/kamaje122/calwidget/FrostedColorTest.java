@@ -3,13 +3,13 @@ package io.github.kamaje122.calwidget;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.app.Activity;
 import android.app.Application;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.view.View;
@@ -30,11 +30,11 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/** Gold and the frosted-glass look. */
+/** Gold and its partners: colors for calendars and lists that look like frosted glass. */
 @RunWith(RobolectricTestRunner.class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = 35, qualifiers = "zh-rTW-w411dp-h891dp-420dpi")
-public class GlassLookTest {
+public class FrostedColorTest {
 
     private Application app;
 
@@ -44,33 +44,10 @@ public class GlassLookTest {
         AppPrefs.setThemeMode(app, AppPrefs.THEME_LIGHT);
     }
 
-    private static List<CalendarDataRepository.EventColorOption> everyColor() {
+    private static List<CalendarDataRepository.EventColorOption> frosted() {
         List<CalendarDataRepository.EventColorOption> all = new ArrayList<>(CalendarDataRepository.goldChoices());
         all.addAll(CalendarDataRepository.goldPartnerChoices());
-        all.addAll(CalendarDataRepository.calendarColorChoices());
         return all;
-    }
-
-    @Test
-    public void theLookCanBeSwitchedOffAndBlackAndWhiteGoesFirst() {
-        assertTrue(AppTheme.of(app).isGlass);
-        AppPrefs.setMonochromeMode(app, true);
-        assertFalse(AppTheme.of(app).isGlass);
-        assertTrue(AppTheme.of(app).isMonochrome);
-        AppPrefs.setMonochromeMode(app, false);
-        AppPrefs.setGlassLook(app, false);
-        assertEquals(AppTheme.of(false, false), AppTheme.of(app));
-        assertEquals(AppTheme.of(true, false), AppTheme.ofWidget(app, true, false));
-    }
-
-    @Test
-    public void everyColorIsOfferedOnce() {
-        Set<Integer> colors = new HashSet<>();
-        Set<String> names = new HashSet<>();
-        for (CalendarDataRepository.EventColorOption o : everyColor()) {
-            assertTrue(o.name, colors.add(o.color));
-            assertTrue(o.name, names.add(o.name));
-        }
     }
 
     @Test
@@ -81,7 +58,7 @@ public class GlassLookTest {
         View gold = find(ShadowDialog.getLatestDialog().getWindow().getDecorView(), "金色");
         assertNotNull(gold);
         gold.performClick();
-        assertEquals(Gold.GOLD, picked[0]);
+        assertEquals(FrostedColor.GOLD, picked[0]);
         assertFalse(ShadowDialog.getLatestDialog().isShowing());
     }
 
@@ -97,24 +74,17 @@ public class GlassLookTest {
     }
 
     @Test
-    public void goldKeepsItsColorAndName() {
-        for (boolean glass : new boolean[]{true, false}) {
-            AppPrefs.setGlassLook(app, glass);
-            assertEquals(Gold.GOLD, AppTheme.displayEventColor(Gold.GOLD, AppTheme.of(app)));
+    public void onlyTheseColorsAreFrosted() {
+        for (CalendarDataRepository.EventColorOption o : frosted()) {
+            assertEquals(o.name, o.color, AppTheme.displayEventColor(o.color, AppTheme.of(app)));
+            assertTrue(o.name, tones(o.color) > 10);
         }
-        assertEquals("玫瑰金", CalendarDataRepository.colorName(0xFFD9A08B));
-        assertNull(Gold.metal(0xFFF6BF26));
-        // Google has no gold: an event that goes there gets the closest color it does have.
-        assertEquals("香蕉黃", CalendarDataRepository.nearestColorName(Gold.GOLD));
-    }
-
-    @Test
-    public void goldShinesAlsoWithoutTheGlassLook() {
-        AppPrefs.setGlassLook(app, false);
-        assertTrue(tones(Gold.GOLD) > 10);
-        assertEquals(1, tones(0xFF039BE5));
+        for (CalendarDataRepository.EventColorOption o : CalendarDataRepository.calendarColorChoices()) {
+            assertFalse(o.name, FrostedColor.is(o.color));
+            assertEquals(o.name, 1, tones(o.color));
+        }
         AppPrefs.setMonochromeMode(app, true);
-        assertEquals(1, tones(Gold.GOLD));
+        assertEquals(1, tones(FrostedColor.GOLD));
     }
 
     private int tones(int color) {
@@ -128,29 +98,35 @@ public class GlassLookTest {
         Bitmap b = Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(b);
         canvas.drawColor(behind);
-        Glass.block(canvas, new RectF(20, 20, 280, 180), 12f, color, AppTheme.displayEventColor(color, p), p,
+        FrostedColor.block(canvas, new RectF(20, 20, 280, 180), 12f, color, AppTheme.displayEventColor(color, p), p,
                 false, 2.6f, new Paint(Paint.ANTI_ALIAS_FLAG));
         return b;
     }
 
-    /** The shine and what is behind the glass must not swallow the title at the top of a block. */
+    /** The light on the glass must not swallow the text of an event. */
     @Test
-    public void titlesCanBeReadOnEveryColor() {
+    public void textCanBeReadOnEveryFrostedColor() {
         StringBuilder bad = new StringBuilder();
         for (int mode : new int[]{AppPrefs.THEME_LIGHT, AppPrefs.THEME_DARK}) {
             AppPrefs.setThemeMode(app, mode);
             AppTheme.Palette p = AppTheme.of(app);
-            assertTrue(p.isGlass);
-            for (CalendarDataRepository.EventColorOption o : everyColor()) {
+            for (CalendarDataRepository.EventColorOption o : frosted()) {
                 int text = AppTheme.textColorOnPill(AppTheme.displayEventColor(o.color, p));
-                Bitmap b = block(o.color, p, p.isDark ? 0xFF14151A : 0xFFFFFFFF);
+                Bitmap b = block(o.color, p, p.bgCell);
                 double worst = 21;
                 for (int x = 30; x < 270; x += 12) {
-                    for (int y = 28; y < 172; y += 6) worst = Math.min(worst, Glass.contrast(text, b.getPixel(x, y)));
+                    for (int y = 28; y < 172; y += 6) worst = Math.min(worst, contrast(text, b.getPixel(x, y)));
                 }
-                if (worst < 3) bad.append(String.format("%s %s %.2f\n", p.isDark ? "深色" : "淺色", o.name, worst));
+                if (worst < 3.5) bad.append(String.format("%s %s %.2f\n", p.isDark ? "深色" : "淺色", o.name, worst));
             }
         }
         assertEquals("", bad.toString());
+    }
+
+    /** From 1 (cannot be told apart) to 21 (black on white). */
+    private static double contrast(int a, int b) {
+        double la = Color.luminance(a);
+        double lb = Color.luminance(b);
+        return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
     }
 }

@@ -920,7 +920,7 @@ public final class CalendarSyncEngine {
         root.setOrientation(LinearLayout.VERTICAL);
         int p18 = dp(activity, 18);
         root.setPadding(p18, dp(activity, 16), p18, dp(activity, 12));
-        root.setBackground(Glass.insideDialog(palette, 0));
+        root.setBackgroundColor(palette.cardElevated);
         scroll.addView(root);
 
         TextView title = new TextView(activity);

@@ -251,23 +251,21 @@ public final class CalendarDataRepository {
         for (int i = 0; i < DEFAULT_EVENT_COLORS.length; i++) {
             fallback.add(new EventColorOption("", DEFAULT_EVENT_COLORS[i], DEFAULT_EVENT_COLOR_NAMES[i]));
         }
-        fallback.addAll(goldChoices());
-        fallback.addAll(goldPartnerChoices());
         return fallback;
     }
 
     static List<EventColorOption> goldChoices() {
-        List<EventColorOption> out = new ArrayList<>();
-        for (int i = 0; i < Gold.COLORS.length; i++) out.add(new EventColorOption("", Gold.COLORS[i], Gold.NAMES[i]));
-        return out;
+        return named(FrostedColor.GOLDS, FrostedColor.GOLD_NAMES);
     }
 
     /** Colors that go well with gold. */
     static List<EventColorOption> goldPartnerChoices() {
+        return named(FrostedColor.PARTNERS, FrostedColor.PARTNER_NAMES);
+    }
+
+    private static List<EventColorOption> named(int[] colors, String[] names) {
         List<EventColorOption> out = new ArrayList<>();
-        for (int i = 0; i < Gold.PARTNERS.length; i++) {
-            out.add(new EventColorOption("", Gold.PARTNERS[i], Gold.PARTNER_NAMES[i]));
-        }
+        for (int i = 0; i < colors.length; i++) out.add(new EventColorOption("", colors[i], names[i]));
         return out;
     }
 
@@ -289,12 +287,6 @@ public final class CalendarDataRepository {
         return out;
     }
 
-    static String colorName(int argb) {
-        String gold = Gold.name(argb);
-        return gold != null ? gold : nearestColorName(argb);
-    }
-
-    /** The closest of the event colors that Google has. */
     public static String nearestColorName(int argb) {
         int r = (argb >> 16) & 0xFF;
         int g = (argb >> 8) & 0xFF;

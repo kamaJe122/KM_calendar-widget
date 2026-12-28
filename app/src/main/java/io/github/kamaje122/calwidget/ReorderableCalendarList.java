@@ -834,7 +834,10 @@ public final class ReorderableCalendarList {
 
         private View buildColorChip(int rawColor) {
             View colorChip = new View(activity);
-            GradientDrawable chipBg = Glass.swatch(rawColor, palette, dp(palette.isGlass ? 6 : 5));
+            GradientDrawable chipBg = new GradientDrawable();
+            chipBg.setCornerRadius(dp(5));
+            int dispColor = AppTheme.displayEventColor(rawColor, palette);
+            FrostedColor.fill(chipBg, dispColor);
             if (palette.isMonochrome) {
                 chipBg.setStroke(dp(1), palette.divider);
             }
@@ -1530,10 +1533,6 @@ public final class ReorderableCalendarList {
         // ======================== VISUAL CARD STYLING ========================
 
         private void applyStandaloneIdleBackground(View v) {
-            if (palette.isGlass) {
-                v.setBackground(Glass.pane(palette, Glass.REGULAR, dp(14)));
-                return;
-            }
             GradientDrawable bg = new GradientDrawable();
             bg.setCornerRadius(dp(10));
             bg.setColor(palette.bgCell);
@@ -1557,12 +1556,6 @@ public final class ReorderableCalendarList {
             } else {
                 bg.setCornerRadii(new float[]{r, r, r, r, 0f, 0f, 0f, 0f});
             }
-            if (palette.isGlass && !dragging) {
-                r = dp(14);
-                float low = collapsed ? r : 0f;
-                v.setBackground(Glass.pane(palette, Glass.THIN, new float[]{r, r, r, r, low, low, low, low}));
-                return;
-            }
             bg.setColor(dragging ? palette.cardElevated : palette.chipBg);
             bg.setStroke(dragging ? dp(2) : Math.max(1, dp(1)),
                     dragging ? palette.selectedStroke : palette.divider);
@@ -1570,11 +1563,6 @@ public final class ReorderableCalendarList {
         }
 
         private void applyGroupMemberIdleBackground(View v, boolean isLast) {
-            if (palette.isGlass) {
-                float low = isLast ? dp(14) : 0f;
-                v.setBackground(Glass.pane(palette, Glass.REGULAR, new float[]{0f, 0f, 0f, 0f, low, low, low, low}));
-                return;
-            }
             GradientDrawable bg = new GradientDrawable();
             float r = dp(11);
             if (isLast) {

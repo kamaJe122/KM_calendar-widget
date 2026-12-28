@@ -208,7 +208,7 @@ public final class CalendarDialogs {
 
         LinearLayout card = new LinearLayout(activity);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(Glass.sheet(palette, dp(activity, 24)));
+        card.setBackground(roundedBg(palette.cardElevated, dp(activity, 24)));
         card.setClipToOutline(true);
 
         // ---- Header: ‹ date › · − + · ✕
@@ -479,7 +479,8 @@ public final class CalendarDialogs {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             w.setLayout(Math.round(dm.widthPixels * 0.94f), Math.round(dm.heightPixels * 0.86f));
             w.setGravity(Gravity.CENTER);
-            Glass.behind(w, palette, 0.5f);
+            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            w.setDimAmount(0.5f);
         }
     }
 
@@ -801,7 +802,7 @@ public final class CalendarDialogs {
 
         final MaxHeightLinearLayout card = new MaxHeightLinearLayout(activity);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(Glass.sheet(palette, dp(activity, 26)));
+        card.setBackground(roundedBg(palette.cardElevated, dp(activity, 26)));
         card.setClipToOutline(true);
         card.maxHeightPx = Math.round(activity.getResources().getDisplayMetrics().heightPixels * 0.9f);
 
@@ -1617,7 +1618,7 @@ public final class CalendarDialogs {
             } else {
                 String cName = !TextUtils.isEmpty(chosenColorName[0])
                         ? chosenColorName[0]
-                        : CalendarDataRepository.colorName(chosenCustomColor[0]);
+                        : CalendarDataRepository.nearestColorName(chosenCustomColor[0]);
                 colorLabelTv.setText("活動顏色：" + cName + (readOnly ? "" : " ▾"));
             }
 
@@ -1637,7 +1638,7 @@ public final class CalendarDialogs {
             defCircle.setTextColor(AppTheme.textColorOnPill(baseCalColor[0]));
             GradientDrawable defBg = new GradientDrawable();
             defBg.setShape(GradientDrawable.OVAL);
-            Glass.fill(defBg, baseCalColor[0]);
+            FrostedColor.fill(defBg, baseCalColor[0]);
             defBg.setStroke(dp(activity, defSelected ? 3 : 1),
                     defSelected ? palette.textPrimary : subtleBorder);
             defCircle.setBackground(defBg);
@@ -1665,7 +1666,7 @@ public final class CalendarDialogs {
                 sw.setTextColor(AppTheme.textColorOnPill(opt.color));
                 GradientDrawable bg = new GradientDrawable();
                 bg.setShape(GradientDrawable.OVAL);
-                Glass.fill(bg, opt.color);
+                bg.setColor(opt.color);
                 bg.setStroke(dp(activity, selected ? 3 : 1),
                         selected ? palette.textPrimary : subtleBorder);
                 sw.setBackground(bg);
@@ -2002,15 +2003,13 @@ public final class CalendarDialogs {
                 }
                 if (matched == null) {
                     String targetName = !TextUtils.isEmpty(chosenColorName[0])
-                            && Gold.name(chosenCustomColor[0]) == null
                             ? chosenColorName[0]
                             : CalendarDataRepository.nearestColorName(chosenCustomColor[0]);
                     for (CalendarDataRepository.EventColorOption o : colorPalette) {
-                        if (o.color == chosenCustomColor[0]) {
+                        if (o.color == chosenCustomColor[0] || targetName.equals(o.name)) {
                             matched = o;
                             break;
                         }
-                        if (matched == null && targetName.equals(o.name)) matched = o;
                     }
                 }
                 if (matched != null) {
@@ -3115,7 +3114,8 @@ public final class CalendarDialogs {
             WindowManager.LayoutParams lp = w.getAttributes();
             lp.y = dp(activity, 10);
             w.setAttributes(lp);
-            Glass.behind(w, palette, 0.45f);
+            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            w.setDimAmount(0.45f);
             w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                     | ((isEdit || isCopyDraft) ? WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN
                     : WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE));
@@ -4085,21 +4085,9 @@ public final class CalendarDialogs {
 
     static GradientDrawable roundedBg(int color, int radiusPx) {
         GradientDrawable g = new GradientDrawable();
-        Glass.fill(g, color);
+        FrostedColor.fill(g, color);
         g.setCornerRadius(radiusPx);
         return g;
-    }
-
-    /** The raised part of a switch between views, under the one that is chosen. */
-    static Drawable switchThumb(Context context, AppTheme.Palette palette) {
-        if (palette.isGlass) {
-            return Glass.pane(palette, palette.isDark ? Glass.REGULAR : Glass.SOLID, dp(context, 15))
-                    .lifted(dp(context, 2));
-        }
-        GradientDrawable thumb = roundedBg(palette.isMonochrome ? palette.drawerActivePill
-                : palette.isDark ? 0xFF55544F : palette.bgCell, dp(context, 9));
-        thumb.setStroke(Math.max(1, dp(context, 1)), palette.gridBorder);
-        return thumb;
     }
 
     private static void configurePaletteSpinner(Activity activity, Spinner spinner, AppTheme.Palette palette) {
@@ -4397,7 +4385,7 @@ public final class CalendarDialogs {
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(activity, 18), dp(activity, 16), dp(activity, 18), dp(activity, 12));
-        root.setBackground(Glass.insideDialog(palette, dp(activity, 24)));
+        root.setBackground(roundedBg(palette.cardElevated, dp(activity, 24)));
 
         TextView title = new TextView(activity);
         title.setText("搜尋行程（Google ＋ Notion）");
@@ -4456,7 +4444,9 @@ public final class CalendarDialogs {
                 LinearLayout card = new LinearLayout(activity);
                 card.setOrientation(LinearLayout.VERTICAL);
                 card.setPadding(dp(activity, 12), dp(activity, 8), dp(activity, 12), dp(activity, 8));
-                GradientDrawable bg = Glass.swatch(ev.color, palette, dp(activity, 10));
+                GradientDrawable bg = new GradientDrawable();
+                bg.setCornerRadius(dp(activity, 10));
+                FrostedColor.fill(bg, dispColor);
                 if (ev.hasOwnColor() && !palette.isMonochrome) {
                     GradientDrawable cal = roundedBg(
                             AppTheme.displayEventColor(ev.calendarColor, palette), dp(activity, 10));
@@ -4615,7 +4605,7 @@ public final class CalendarDialogs {
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(activity, 18), dp(activity, 16), dp(activity, 18), dp(activity, 16));
-        root.setBackground(Glass.insideDialog(palette, dp(activity, 24)));
+        root.setBackground(roundedBg(palette.cardElevated, dp(activity, 24)));
 
         LinearLayout yearRow = new LinearLayout(activity);
         yearRow.setOrientation(LinearLayout.HORIZONTAL);

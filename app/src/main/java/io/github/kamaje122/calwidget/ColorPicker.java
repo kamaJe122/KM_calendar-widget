@@ -52,8 +52,8 @@ final class ColorPicker {
             lp.topMargin = dp(activity, 8);
             box.addView(original, lp);
         }
-        addGroup(activity, palette, box, "金色系", CalendarDataRepository.goldChoices(), currentColor, pick);
-        addGroup(activity, palette, box, "和金色很搭", CalendarDataRepository.goldPartnerChoices(), currentColor, pick);
+        addGroup(activity, palette, box, "金色毛玻璃", CalendarDataRepository.goldChoices(), currentColor, pick);
+        addGroup(activity, palette, box, "和金色很搭的毛玻璃", CalendarDataRepository.goldPartnerChoices(), currentColor, pick);
         addGroup(activity, palette, box, "其他顏色", CalendarDataRepository.calendarColorChoices(), currentColor, pick);
         dialog.show();
     }
@@ -95,9 +95,8 @@ final class ColorPicker {
         patch.setTypeface(Typeface.DEFAULT_BOLD);
         patch.setGravity(Gravity.CENTER);
         patch.setTextColor(AppTheme.textColorOnPill(option.color));
-        GradientDrawable look = palette.isMonochrome
-                ? CalendarDialogs.roundedBg(option.color, dp(activity, 12))
-                : Glass.swatch(option.color, palette, dp(activity, 12));
+        GradientDrawable look = CalendarDialogs.roundedBg(palette.isMonochrome ? option.color
+                : AppTheme.displayEventColor(option.color, palette), dp(activity, 12));
         if (chosen) look.setStroke(dp(activity, 3), palette.textPrimary);
         patch.setBackground(look);
         cell.addView(patch, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 44)));

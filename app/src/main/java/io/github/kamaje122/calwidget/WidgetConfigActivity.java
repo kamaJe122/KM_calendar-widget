@@ -405,19 +405,17 @@ public class WidgetConfigActivity extends Activity {
         ensureValidProfileSelections();
 
         // System Bars & Shell Background
-        if (palette.isGlass) rootShell.setBackground(new Glass.Backdrop(palette));
-        else rootShell.setBackgroundColor(palette.bgCanvas);
-        for (View bar : new View[]{topHeader, sectionFrame, tabBar}) {
-            bar.setBackgroundColor(palette.isGlass ? Color.TRANSPARENT : palette.bgAppBar);
-        }
+        rootShell.setBackgroundColor(palette.bgCanvas);
+        topHeader.setBackgroundColor(palette.bgAppBar);
+        sectionFrame.setBackgroundColor(palette.bgAppBar);
+        tabBar.setBackgroundColor(palette.bgAppBar);
         View div = rootShell.findViewWithTag("shell_divider");
         if (div != null) div.setBackgroundColor(palette.divider);
 
         Window win = getWindow();
         if (win != null) {
-            win.setDecorFitsSystemWindows(!palette.isGlass);
-            win.setStatusBarColor(palette.isGlass ? Color.TRANSPARENT : palette.bgAppBar);
-            win.setNavigationBarColor(palette.isGlass ? Color.TRANSPARENT : palette.bgCanvas);
+            win.setStatusBarColor(palette.bgAppBar);
+            win.setNavigationBarColor(palette.bgCanvas);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 WindowInsetsController wic = win.getInsetsController();
                 if (wic != null) {
@@ -497,7 +495,7 @@ public class WidgetConfigActivity extends Activity {
 
     private void rebuildTabBar() {
         sectionBar.removeAllViews();
-        sectionBar.setBackground(CalendarDialogs.roundedBg(palette.chipBg, dp(palette.isGlass ? 18 : 12)));
+        sectionBar.setBackground(CalendarDialogs.roundedBg(palette.chipBg, dp(12)));
         addSection("全體設定", activeTab != TAB_WIDGETS, () -> showTab(lastGeneralTab));
         addSection("桌面小工具", activeTab == TAB_WIDGETS, () -> showTab(TAB_WIDGETS));
 
@@ -520,7 +518,10 @@ public class WidgetConfigActivity extends Activity {
         tab.setTextColor(selected ? palette.textPrimary : palette.textSecondary);
         tab.setSelected(selected);
         if (selected) {
-            tab.setBackground(CalendarDialogs.switchThumb(this, palette));
+            GradientDrawable thumb = CalendarDialogs.roundedBg(palette.isMonochrome ? palette.drawerActivePill
+                    : palette.isDark ? 0xFF55544F : palette.bgCell, dp(9));
+            thumb.setStroke(Math.max(1, dp(1)), palette.gridBorder);
+            tab.setBackground(thumb);
             if (palette.isMonochrome) tab.setTextColor(palette.drawerActiveText);
         } else {
             tab.setOnClickListener(v -> show.run());
@@ -1459,15 +1460,6 @@ public class WidgetConfigActivity extends Activity {
                     rebuildAll();
                 }));
 
-        uiCard.addView(makeSwitchRow(
-                "毛玻璃外觀（黑白模式時不套用）",
-                AppPrefs.isGlassLook(this),
-                chk -> {
-                    AppPrefs.setGlassLook(this, chk);
-                    CalendarWidgetProvider.updateAll(this);
-                    rebuildAll();
-                }));
-
         int curTheme = AppPrefs.getThemeMode(this);
         uiCard.addView(makeCompactChipSection("底色深淺模式", new String[]{
                 "淺色白底", "深色黑底", "跟隨系統"
@@ -2016,13 +2008,11 @@ public class WidgetConfigActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(16), dp(14), dp(16), dp(14));
-        if (palette.isGlass) {
-            card.setBackground(Glass.pane(palette, Glass.REGULAR, dp(18)).lifted(dp(4)));
-        } else {
-            GradientDrawable bg = CalendarDialogs.roundedBg(palette.bgCell, dp(16));
-            bg.setStroke(Math.max(1, dp(1)), palette.divider);
-            card.setBackground(bg);
-        }
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(16));
+        bg.setColor(palette.bgCell);
+        bg.setStroke(Math.max(1, dp(1)), palette.divider);
+        card.setBackground(bg);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = dp(10);
