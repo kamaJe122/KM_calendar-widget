@@ -777,7 +777,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                     int barColor = mono
                             ? (sysDark ? 0xFFFFFFFF : 0xFF111111)
                             : (ev.color | 0xFF000000);
-                    row.setInt(R.id.item_bar, "setColorFilter", barColor);
+                    FrostedColor.bar(row, R.id.item_bar, barColor);
                     row.setTextViewText(R.id.item_title, TitleRules.shown(ev.badge, ev.title));
                     if (statusIcon && ev.statusStage != StatusStage.NONE) {
                         row.setImageViewResource(R.id.item_status, StatusStage.drawableRes(ev.statusStage));
@@ -803,7 +803,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                     ce.ruledColor = ev.ruledColor;
                     if (ce.hasOwnColor() && !mono) {
                         row.setViewVisibility(R.id.item_calendar_bar, View.VISIBLE);
-                        row.setInt(R.id.item_calendar_bar, "setColorFilter", ev.calendarColor | 0xFF000000);
+                        FrostedColor.bar(row, R.id.item_calendar_bar, ev.calendarColor | 0xFF000000);
                     }
                     ce.allDay = ev.allDay;
                     ce.startEpochDay = ev.startEpochDay != 0 ? ev.startEpochDay : day.toEpochDay();

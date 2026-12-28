@@ -276,9 +276,11 @@ public final class ScheduleAgendaView extends FrameLayout {
             float ri = dp(3);
             face.setCornerRadii(new float[]{ri, ri, r, r, r, r, ri, ri});
             face.setColor(AppTheme.blend(dispColor, palette.bgCell, palette.isDark ? 0.22f : 0.13f));
+            FrostedColor.outline(face, dispColor);
             GradientDrawable ownSpine = new GradientDrawable();
             ownSpine.setCornerRadii(new float[]{ri, ri, r, r, r, r, ri, ri});
             ownSpine.setColor(dispColor);
+            FrostedColor.outline(ownSpine, dispColor);
             LayerDrawable cardBg = new LayerDrawable(twoColors
                     ? new Drawable[]{spine, ownSpine, face} : new Drawable[]{spine, face});
             cardBg.setLayerInset(1, dp(5), 0, 0, 0);

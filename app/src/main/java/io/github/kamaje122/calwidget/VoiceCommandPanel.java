@@ -401,7 +401,7 @@ final class VoiceCommandPanel {
         row.setBackground(CalendarDialogs.roundedBg(cardColor(), panel.dp(14)));
         row.setClipToOutline(true);
         View stripe = new View(panel);
-        stripe.setBackgroundColor(AppTheme.displayEventColor(ev.color, palette));
+        stripe.setBackground(CalendarDialogs.roundedBg(AppTheme.displayEventColor(ev.color, palette), 0));
         row.addView(stripe, new LinearLayout.LayoutParams(panel.dp(5), ViewGroup.LayoutParams.MATCH_PARENT));
         LinearLayout col = new LinearLayout(panel);
         col.setOrientation(LinearLayout.VERTICAL);

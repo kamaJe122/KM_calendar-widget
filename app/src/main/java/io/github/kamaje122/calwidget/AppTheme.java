@@ -291,6 +291,8 @@ public final class AppTheme {
         canvas.clipRect(pill.left, pill.top, pill.left + stripe, pill.bottom);
         paint.setColor(past ? pastPillColor(ev.calendarColor, palette) : displayEventColor(ev.calendarColor, palette));
         canvas.drawRoundRect(pill, radius, radius, paint);
+        FrostedColor.outline(canvas, new android.graphics.RectF(pill.left, pill.top, pill.left + stripe, pill.bottom),
+                Math.min(radius, stripe * 0.5f), ev.calendarColor, density * 0.75f);
         canvas.restore();
         paint.setColor(saved);
         return stripe + gap;

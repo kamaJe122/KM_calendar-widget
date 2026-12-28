@@ -1612,8 +1612,8 @@ public final class CalendarDialogs {
             }
             swatchStrip.removeAllViews();
             frostedStrip.removeAllViews();
-            int size = dp(activity, 34);
-            int gap = dp(activity, 8);
+            int size = dp(activity, 32); // all nine frosted ones fit next to each other
+            int gap = dp(activity, 4);
             int subtleBorder = palette.isDark ? 0x33FFFFFF : 0x26000000;
 
             // Swatch 0: Default (follow calendar / Notion database color)

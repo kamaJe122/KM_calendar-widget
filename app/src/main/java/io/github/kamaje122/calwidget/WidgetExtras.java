@@ -193,7 +193,7 @@ final class WidgetExtras {
         for (String name : names) {
             CalendarWidgetProvider.Event ev = nextOf(day, name, selected.equals(today) ? System.currentTimeMillis() : 0L);
             RemoteViews row = new RemoteViews(context.getPackageName(), R.layout.widget_event_item);
-            row.setInt(R.id.item_bar, "setColorFilter", mono ? (dark ? 0xFFFFFFFF : 0xFF111111)
+            FrostedColor.bar(row, R.id.item_bar, mono ? (dark ? 0xFFFFFFFF : 0xFF111111)
                     : ev == null ? 0xFF9E9B93 : ev.color | 0xFF000000);
             String icon = ev == null || ev.badge.isEmpty() ? TitleRules.iconFor(context, name) : ev.badge;
             row.setTextViewText(R.id.item_title, TitleRules.shown(icon, name));
