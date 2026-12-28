@@ -1,9 +1,14 @@
 package io.github.kamaje122.calwidget;
 
+import android.Manifest;
+import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageInstaller;
+import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
@@ -13,9 +18,12 @@ import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -269,12 +277,65 @@ public final class AppUpdater {
             context.startActivity(permIntent);
             return false;
         }
+        final Context app = context.getApplicationContext();
+        EXECUTOR.execute(() -> {
+            if (!installInSession(app, apkFile)) MAIN_HANDLER.post(() -> openWithInstaller(app, apkFile));
+        });
+        return true;
+    }
+
+    /**
+     * The phone's own installer switches 「全螢幕通知」 off for every file it is given, also for an update. An app
+     * that installs its update itself can say that the switch stays as the user has set it.
+     *
+     * @return false when the phone does not take the file this way
+     */
+    private static boolean installInSession(Context app, File apkFile) {
+        PackageInstaller installer = app.getPackageManager().getPackageInstaller();
+        int id = -1;
+        try {
+            for (PackageInstaller.SessionInfo old : installer.getMySessions()) {
+                installer.abandonSession(old.getSessionId());
+            }
+            PackageInstaller.SessionParams params =
+                    new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+            params.setAppPackageName(app.getPackageName());
+            params.setSize(apkFile.length());
+            params.setInstallReason(PackageManager.INSTALL_REASON_USER);
+            if (Build.VERSION.SDK_INT >= 34 && EventAlarmManager.canShowFullScreen(app)) {
+                params.setPermissionState(Manifest.permission.USE_FULL_SCREEN_INTENT,
+                        PackageInstaller.SessionParams.PERMISSION_STATE_GRANTED);
+            }
+            id = installer.createSession(params);
+            try (PackageInstaller.Session session = installer.openSession(id)) {
+                try (InputStream in = new FileInputStream(apkFile);
+                     OutputStream out = session.openWrite("update.apk", 0, apkFile.length())) {
+                    byte[] buf = new byte[64 * 1024];
+                    for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+                    session.fsync(out);
+                }
+                Intent result = new Intent(app, UpdateInstallReceiver.class)
+                        .putExtra(UpdateInstallReceiver.EXTRA_APK, apkFile.getPath());
+                session.commit(PendingIntent.getBroadcast(app, id, result, // the phone adds how it went
+                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE).getIntentSender());
+            }
+            return true;
+        } catch (IOException | RuntimeException e) {
+            try {
+                if (id >= 0) installer.abandonSession(id);
+            } catch (RuntimeException ignored) {
+            }
+            return false;
+        }
+    }
+
+    /** Hands the file to the phone's own installer. */
+    static void openWithInstaller(Context context, File apkFile) {
         Uri apkUri = ApkFileProvider.getUriForFile(context, apkFile);
         Intent installIntent = new Intent(Intent.ACTION_VIEW);
         installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
         installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
         context.startActivity(installIntent);
-        return true;
     }
 
     private static void postError(CheckCallback cb, String msg) {

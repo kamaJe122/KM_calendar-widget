@@ -76,8 +76,10 @@ public final class EventReminderReceiver extends BroadcastReceiver {
                 return;
             }
 
-            case Intent.ACTION_BOOT_COMPLETED:
             case Intent.ACTION_MY_PACKAGE_REPLACED:
+                Permissions.notifyUpdated(appCtx);
+                // fall through
+            case Intent.ACTION_BOOT_COMPLETED:
                 CalendarWidgetProvider.updateAll(appCtx);
                 CountdownTimers.rearm(appCtx);
                 runAsyncCheck(appCtx);
