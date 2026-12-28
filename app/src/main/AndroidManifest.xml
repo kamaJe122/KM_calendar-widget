@@ -235,6 +235,13 @@
         </service>
 
         <activity
+            android:name=".PermissionsActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:theme="@style/Theme.KMCalendar.Overlay" />
+
+        <activity
             android:name=".StatusPickActivity"
             android:excludeFromRecents="true"
             android:exported="false"
@@ -271,6 +278,10 @@
             android:authorities="${applicationId}.attach"
             android:exported="false"
             android:grantUriPermissions="true" />
+
+        <receiver
+            android:name=".UpdateInstallReceiver"
+            android:exported="false" />
 
         <receiver
             android:name=".EventReminderReceiver"

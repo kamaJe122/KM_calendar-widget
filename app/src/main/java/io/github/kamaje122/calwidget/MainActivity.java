@@ -287,6 +287,8 @@ public class MainActivity extends Activity {
         }
         if (!initialPerms.isEmpty()) {
             requestPermissions(initialPerms.toArray(new String[0]), REQ_PERMISSIONS);
+        } else {
+            showMissingPermissions();
         }
 
         // Silent check for GitHub update badge on ⚙️ icon
@@ -438,6 +440,14 @@ public class MainActivity extends Activity {
         }
         rebuildDrawerContent();
         reloadCalendarData();
+        if (requestCode == REQ_PERMISSIONS) showMissingPermissions();
+    }
+
+    /** Once after every update, because the phone may have taken something back. */
+    private void showMissingPermissions() {
+        if (EventAlarmService.current() == null && Permissions.isDue(this)) {
+            startActivity(new Intent(this, PermissionsActivity.class));
+        }
     }
 
     private void handleIncomingDeepLink(Intent intent) {

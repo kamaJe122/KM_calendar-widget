@@ -1728,6 +1728,20 @@ public class WidgetConfigActivity extends Activity {
         addEqualButton(updBtns, "GitHub ↗", false, () -> openUrl(GITHUB_REPO_URL));
         updCard.addView(updBtns);
         bodyContent.addView(updCard);
+
+        // 4. What the phone has to allow
+        LinearLayout permCard = makeCard();
+        permCard.addView(makeCardTitle("🔐 手機權限"));
+        List<Permissions.Item> missing = Permissions.missing(this);
+        permCard.addView(makeSubtleNote((missing.isEmpty() ? "✅ 需要的權限都開好了。"
+                : "⚠️ 還有 " + missing.size() + " 個沒開：" + Permissions.names(missing) + "。")
+                + "\n每次更新後會自動檢查一次，有缺的會跳出來提醒你。"));
+        LinearLayout permBtns = makeEqualRow();
+        permBtns.setPadding(0, dp(8), 0, 0);
+        addEqualButton(permBtns, missing.isEmpty() ? "查看權限" : "開啟權限", !missing.isEmpty(),
+                () -> startActivity(new Intent(this, PermissionsActivity.class)));
+        permCard.addView(permBtns);
+        bodyContent.addView(permCard);
     }
 
     private String buildGoogleDirectStatusText(boolean connected) {
@@ -2508,7 +2522,7 @@ public class WidgetConfigActivity extends Activity {
                 downloadProgressPct = -1;
                 boolean started = AppUpdater.promptInstallApk(WidgetConfigActivity.this, apkFile);
                 if (started) {
-                    updateStatusMessage = "✅ 下載完成，已開啟系統安裝程式！";
+                    updateStatusMessage = "✅ 下載完成。按「更新」後 App 會自己關閉，裝好會跳出通知。";
                 } else {
                     pendingInstallApk = apkFile;
                     updateStatusMessage = "⚠️ 請允許「安裝未知應用程式」，返回後將自動啟動安裝！";

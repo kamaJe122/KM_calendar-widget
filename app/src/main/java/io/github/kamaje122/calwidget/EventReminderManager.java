@@ -465,19 +465,24 @@ public final class EventReminderManager {
 
     /** A message that belongs to no event; a tap opens the app. */
     static void postPlain(Context context, int id, String title, String text) {
+        postPlain(context, id, title, text, new Intent(context, MainActivity.class), false);
+    }
+
+    /** @param quiet no sound and no banner */
+    static void postPlain(Context context, int id, String title, String text, Intent open, boolean quiet) {
         NotificationManager nm = context.getSystemService(NotificationManager.class);
         if (nm == null) return;
         ensureChannel(context);
-        nm.notify("plain", id, new Notification.Builder(context, CHANNEL_ID)
+        Notification.Builder builder = new Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_calendar_31)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setStyle(new Notification.BigTextStyle().bigText(text))
                 .setAutoCancel(true)
-                .setContentIntent(PendingIntent.getActivity(context, id, new Intent(context, MainActivity.class)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE))
-                .build());
+                .setContentIntent(PendingIntent.getActivity(context, id, open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+        if (quiet) builder.setGroup("km_quiet").setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY);
+        nm.notify("plain", id, builder.build());
     }
 
     private static void postSingleChildNotification(
