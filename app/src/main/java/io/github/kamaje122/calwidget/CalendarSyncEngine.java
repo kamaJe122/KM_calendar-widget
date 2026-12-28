@@ -138,6 +138,8 @@ public final class CalendarSyncEngine {
     private static volatile Runnable sPendingDirectMutationFlush = null;
     /** Why Google refused the last direct upload; empty once everything went through. */
     private static volatile String sLastUploadError = "";
+    /** The watch in which the linked accounts were asked to send what the phone did not. */
+    private static volatile int sAskedLinkedIn = 0;
 
     private CalendarSyncEngine() {
     }
@@ -632,6 +634,41 @@ public final class CalendarSyncEngine {
                 + " · 點此查看";
     }
 
+    /** Google accounts with waiting changes and no direct link, in lower case. */
+    private static Set<String> notLinked(Context context, DirtyReport report) {
+        Set<String> out = new LinkedHashSet<>();
+        for (Account acc : report.dirtyAccounts) {
+            if ("com.google".equals(acc.type) && !GoogleCloudCalendarManager.isAccountConnected(context, acc.name)) {
+                out.add(acc.name.toLowerCase(Locale.ROOT));
+            }
+        }
+        return out;
+    }
+
+    /** Says whose changes wait: with a direct link, the phone's switch only matters for the accounts without one. */
+    static String syncOffMessage(Context context, DirtyReport report) {
+        boolean linked = GoogleCloudCalendarManager.hasConnectedAccount(context);
+        Set<String> accounts = notLinked(context, report);
+        for (DirtyItem item : report.items) {
+            if (!accounts.contains(item.accountName.toLowerCase(Locale.ROOT))) continue;
+            return "⚠️ " + (linked ? "「" + item.calendarName + "」還沒直連" : "Google 直連沒有開啟")
+                    + (phoneSyncs(new Account(item.accountName, item.accountType))
+                    ? "，手機也還沒傳上去" : "，手機的自動同步也關著")
+                    + "（" + report.totalDirty + " 筆待上傳 · 點此處理）";
+        }
+        return "⚠️ 系統日曆自動同步已關閉（" + report.totalDirty + " 筆待上傳 · 點此一鍵開啟）";
+    }
+
+    /** Whether the phone itself keeps the calendars of an account up to date. */
+    static boolean phoneSyncs(Account account) {
+        try {
+            return ContentResolver.getMasterSyncAutomatically()
+                    && ContentResolver.getSyncAutomatically(account, CalendarContract.AUTHORITY);
+        } catch (RuntimeException e) {
+            return true;
+        }
+    }
+
     private static void startVerificationLoop(Context appCtx, Set<Account> accounts) {
         final int gen = ++sWatchGeneration;
         DirtyReport initial = inspectDirtyQueue(appCtx);
@@ -658,6 +695,12 @@ public final class CalendarSyncEngine {
         MAIN_HANDLER.postDelayed(() -> SYNC_EXEC.execute(() -> {
             if (gen != sWatchGeneration) return;
             DirtyReport report = inspectDirtyQueue(appCtx);
+            if (step >= 9 && report.totalDirty > 0 && sAskedLinkedIn != gen && !report.syncCurrentlyActive
+                    && sLastUploadError.isEmpty() && GoogleCloudCalendarManager.hasConnectedAccount(appCtx)) {
+                sAskedLinkedIn = gen;
+                sLastUploadError = GoogleCloudCalendarManager.flushDirtyEventsBlocking(appCtx, true).lastError;
+                report = inspectDirtyQueue(appCtx);
+            }
             long elapsedMs = Math.max(100L, System.currentTimeMillis() - sMutationStartMs);
 
             if (report.totalDirty == 0) {
@@ -687,7 +730,7 @@ public final class CalendarSyncEngine {
                 } else if (report.batterySaverOn) {
                     warn = "⚡ 省電模式正在延遲 Google 背景同步（" + report.totalDirty + " 筆待上傳 · 點此一鍵設定無限制）";
                 } else {
-                    warn = "⚠️ 系統日曆自動同步已關閉（" + report.totalDirty + " 筆待上傳 · 點此一鍵開啟）";
+                    warn = syncOffMessage(appCtx, report);
                 }
                 emitState(STATE_BLOCKED, warn, report);
                 if (step < 32) {
@@ -949,6 +992,14 @@ public final class CalendarSyncEngine {
                     AppTheme.warningText(palette));
         }
 
+        Set<String> notLinked = hasDirectApi ? notLinked(activity, report) : Collections.emptySet();
+        if (!notLinked.isEmpty()) {
+            addStatusCard(activity, root, palette, "⚠️ 有修改的帳號還沒直連",
+                    TextUtils.join("、", notLinked) + "\n它的修改沒辦法用現有的直連上傳，只能等手機的自動同步。"
+                            + "按下面的「也直連」，之後就會直接上傳。",
+                    AppTheme.warningText(palette));
+        }
+
         // 1. Notion Pipeline Card
         addStatusCard(activity, root, palette,
                 "📓 Notion 資料庫同步通道",
@@ -1019,6 +1070,12 @@ public final class CalendarSyncEngine {
         }
 
         // Action Buttons
+        for (String email : notLinked) {
+            addActionButton(activity, root, "☁️ 也直連 " + email, palette.todayText, palette.todayFill, () -> {
+                dialog.dismiss();
+                link(activity, email);
+            });
+        }
         if (report.masterSyncOff || !report.disabledSyncAccounts.isEmpty() || report.totalDirty > 0) {
             addActionButton(activity, root, "🚀 立即強制上傳所有變更（直連 ＋ 開啟自動同步）",
                     hasDirectApi ? palette.todayText : palette.textPrimary,
@@ -1049,6 +1106,24 @@ public final class CalendarSyncEngine {
                 palette.textPrimary, palette.chipBg, () -> openAppBatterySettings(activity, PKG_CALENDAR_STORAGE));
 
         dialog.show();
+    }
+
+    private static void link(Activity activity, String email) {
+        GoogleCloudCalendarManager.startNativeGoogleAuthorize(activity, email,
+                new GoogleCloudCalendarManager.AuthCallback() {
+                    @Override
+                    public void onAuthorized(String linked, int calendarCount) {
+                        Toast.makeText(activity, "✅ 已直連 " + linked, Toast.LENGTH_LONG).show();
+                        syncNowBidirectional(activity, true);
+                    }
+
+                    @Override
+                    public void onError(String message, boolean needsGcpSetup) {
+                        if (activity.isFinishing()) return;
+                        new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
+                                .setTitle("沒有直連成功").setMessage(message).setPositiveButton("知道了", null).show();
+                    }
+                });
     }
 
     private static void addStatusCard(

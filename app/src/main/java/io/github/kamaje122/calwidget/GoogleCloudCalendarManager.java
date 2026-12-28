@@ -78,6 +78,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -162,7 +163,14 @@ public final class GoogleCloudCalendarManager {
         }
     }
 
-    private static final class HttpResp {
+    /** Answers in place of Google in tests. */
+    interface Server {
+        HttpResp answer(String token, String method, String path, String body) throws Exception;
+    }
+
+    static Server testServer;
+
+    static final class HttpResp {
         final int code;
         final String body;
         final String errorMsg;
@@ -791,6 +799,10 @@ public final class GoogleCloudCalendarManager {
         final String cloudCalendarId;
         final String displayName;
         final boolean isPrimary;
+        /** The linked account that reaches this calendar, "" for none, null before {@link #reach} looked. */
+        String via;
+        /** Why it is not known whether a linked account may edit it. */
+        String problem = "";
 
         LocalCalendarBinding(long localCalendarId, String accountName, String accountType,
                              String cloudCalendarId, String displayName, boolean isPrimary) {
@@ -842,6 +854,57 @@ public final class GoogleCloudCalendarManager {
         return map;
     }
 
+    /**
+     * Whether a direct link reaches a calendar, which is then {@code bind.via}. The calendars of an account that is not
+     * linked are left to the phone's own sync, because that also sends the reminders, which Google keeps per account.
+     * Where it is off or did not manage, another linked account does it, if it may edit the calendar.
+     */
+    private static boolean reach(
+            Context appCtx, LocalCalendarBinding bind, Map<String, String> tokenByEmail, boolean phoneDidNot) {
+        if (bind.via != null) return !bind.via.isEmpty();
+        bind.via = "";
+        if (isAccountConnected(appCtx, bind.accountName)) {
+            bind.via = bind.accountName;
+        } else if (phoneDidNot || !CalendarSyncEngine.phoneSyncs(new Account(bind.accountName, bind.accountType))) {
+            for (String email : getConnectedEmails(appCtx)) {
+                if (!mayEdit(appCtx, email, bind, tokenByEmail)) continue;
+                bind.via = email;
+                break;
+            }
+        }
+        return !bind.via.isEmpty();
+    }
+
+    /** When a linked account was asked about a calendar that is not its own; negative if it may not edit it. */
+    static final Map<String, Long> MAY_EDIT = new ConcurrentHashMap<>();
+
+    private static boolean mayEdit(
+            Context appCtx, String email, LocalCalendarBinding bind, Map<String, String> tokenByEmail) {
+        String key = normEmailKey(email) + " " + bind.cloudCalendarId;
+        long now = System.currentTimeMillis();
+        Long asked = MAY_EDIT.get(key);
+        if (asked != null && now - Math.abs(asked) < 3600_000L) return asked > 0L;
+        HttpResp r = executeApiWith401Retry(appCtx, email, tokenByEmail, "GET",
+                "/users/me/calendarList/" + urlEncPath(bind.cloudCalendarId), null);
+        boolean may = false;
+        try {
+            String role = r.code == 200 ? new JSONObject(r.body).optString("accessRole") : "";
+            may = role.equals("owner") || role.equals("writer");
+        } catch (JSONException ignored) {
+        }
+        if (r.code == 200 || r.code == 403 || r.code == 404) {
+            MAY_EDIT.put(key, may ? now : -now);
+        } else {
+            bind.problem = "HTTP " + r.code + ": " + (sTokenError.isEmpty() ? r.errorMsg : sTokenError);
+        }
+        return may;
+    }
+
+    /** The reminders to upload; null when they are not the ones of the account that uploads. */
+    private static List<int[]> remindersFor(ContentResolver cr, long eventId, LocalCalendarBinding bind) {
+        return bind.via.equals(bind.accountName) ? loadLocalReminders(cr, eventId) : null;
+    }
+
     private static String resolveCloudCalendarId(
             String accName, String owner, String syncId, String name, boolean isPrimary) {
         if (!syncId.isEmpty() && syncId.contains("@") && !syncId.startsWith("http")) {
@@ -865,6 +928,11 @@ public final class GoogleCloudCalendarManager {
      * stamps `_SYNC_ID` via `CALLER_IS_SYNCADAPTER=true` so zero duplicates are ever uploaded.
      */
     public static FlushResult flushDirtyEventsBlocking(Context context) {
+        return flushDirtyEventsBlocking(context, false);
+    }
+
+    /** @param phoneDidNot the phone's own sync had its chance with the accounts that are not linked */
+    static FlushResult flushDirtyEventsBlocking(Context context, boolean phoneDidNot) {
         Context appCtx = context.getApplicationContext();
         if (!hasConnectedAccount(appCtx)
                 || !CalendarDataRepository.hasReadPermission(appCtx)
@@ -927,14 +995,16 @@ public final class GoogleCloudCalendarManager {
             for (long[] pair : dirtyIds) {
                 long localId = pair[0];
                 LocalCalendarBinding bind = bindings.get(pair[1]);
-                if (bind == null || !isAccountConnected(appCtx, bind.accountName)) {
+                if (bind == null) continue;
+                if (!reach(appCtx, bind, tokenByEmail, phoneDidNot)) {
+                    if (!bind.problem.isEmpty()) lastErr = bind.problem;
                     continue;
                 }
 
-                String token = tokenByEmail.get(bind.accountName);
+                String token = tokenByEmail.get(bind.via);
                 if (token == null) {
-                    token = obtainValidAccessTokenBlocking(appCtx, bind.accountName, false);
-                    tokenByEmail.put(bind.accountName, token);
+                    token = obtainValidAccessTokenBlocking(appCtx, bind.via, false);
+                    tokenByEmail.put(bind.via, token);
                 }
                 if (token.isEmpty()) {
                     lastErr = "HTTP 401: " + (sTokenError.isEmpty()
@@ -950,7 +1020,7 @@ public final class GoogleCloudCalendarManager {
                     // Re-resolve binding in case CALENDAR_ID changed
                     long currentCalId = rc.getLong(1);
                     LocalCalendarBinding activeBind = bindings.getOrDefault(currentCalId, bind);
-                    if (activeBind == null) continue;
+                    if (activeBind == null || !reach(appCtx, activeBind, tokenByEmail, phoneDidNot)) continue;
 
                     anyAttempted = true;
                     String syncId = nonNull(rc.getString(2)).trim();
@@ -984,7 +1054,7 @@ public final class GoogleCloudCalendarManager {
                             delCount++;
                             continue;
                         }
-                        HttpResp delResp = executeApiWith401Retry(appCtx, activeBind.accountName, tokenByEmail,
+                        HttpResp delResp = executeApiWith401Retry(appCtx, activeBind.via, tokenByEmail,
                                 "DELETE", "/calendars/" + encCalId + "/events/" + urlEncPath(syncId), null);
                         if (delResp.code == 200 || delResp.code == 204
                                 || delResp.code == 404 || delResp.code == 410) {
@@ -1012,7 +1082,7 @@ public final class GoogleCloudCalendarManager {
 
                         if (deleted || canceled) {
                             String cancelJson = new JSONObject().put("status", "cancelled").toString();
-                            HttpResp exDel = executeApiWith401Retry(appCtx, activeBind.accountName, tokenByEmail,
+                            HttpResp exDel = executeApiWith401Retry(appCtx, activeBind.via, tokenByEmail,
                                     "PATCH", "/calendars/" + encCalId + "/events/" + urlEncPath(instanceCloudId),
                                     cancelJson);
                             if (exDel.code == 404 && !masterSyncId.isEmpty() && origInstTime > 0L) {
@@ -1020,7 +1090,7 @@ public final class GoogleCloudCalendarManager {
                                         appCtx, activeBind, tokenByEmail, masterSyncId, origInstTime);
                                 if (!resolvedInst.isEmpty()) {
                                     instanceCloudId = resolvedInst;
-                                    exDel = executeApiWith401Retry(appCtx, activeBind.accountName, tokenByEmail,
+                                    exDel = executeApiWith401Retry(appCtx, activeBind.via, tokenByEmail,
                                             "PATCH", "/calendars/" + encCalId + "/events/" + urlEncPath(instanceCloudId),
                                             cancelJson);
                                 }
@@ -1036,12 +1106,12 @@ public final class GoogleCloudCalendarManager {
                                 lastErr = "HTTP " + exDel.code + ": " + exDel.errorMsg;
                             }
                         } else {
-                            List<int[]> rems = loadLocalReminders(cr, localId);
+                            List<int[]> rems = remindersFor(cr, localId, activeBind);
                             JSONObject patchBody = buildGoogleEventPayload(
                                     title, location, description, allDay, dtStart, dtEnd, duration,
                                     timezone, "", "", "", colorKey, rems, true);
                             patchBody.put("status", "confirmed");
-                            HttpResp exUp = executeApiWith401Retry(appCtx, activeBind.accountName, tokenByEmail,
+                            HttpResp exUp = executeApiWith401Retry(appCtx, activeBind.via, tokenByEmail,
                                     "PATCH", "/calendars/" + encCalId + "/events/" + urlEncPath(instanceCloudId),
                                     patchBody.toString());
                             if (exUp.code == 404 && !masterSyncId.isEmpty() && origInstTime > 0L) {
@@ -1049,7 +1119,7 @@ public final class GoogleCloudCalendarManager {
                                         appCtx, activeBind, tokenByEmail, masterSyncId, origInstTime);
                                 if (!resolvedInst.isEmpty()) {
                                     instanceCloudId = resolvedInst;
-                                    exUp = executeApiWith401Retry(appCtx, activeBind.accountName, tokenByEmail,
+                                    exUp = executeApiWith401Retry(appCtx, activeBind.via, tokenByEmail,
                                             "PATCH", "/calendars/" + encCalId + "/events/" + urlEncPath(instanceCloudId),
                                             patchBody.toString());
                                 }
@@ -1066,7 +1136,7 @@ public final class GoogleCloudCalendarManager {
                     }
 
                     // Case C: Brand-new single event or newly split recurring series (`syncId` is empty)
-                    List<int[]> rems = loadLocalReminders(cr, localId);
+                    List<int[]> rems = remindersFor(cr, localId, activeBind);
                     if (syncId.isEmpty()) {
                         JSONObject postBody = buildGoogleEventPayload(
                                 title, location, description, allDay, dtStart, dtEnd, duration,
@@ -1074,14 +1144,14 @@ public final class GoogleCloudCalendarManager {
                         JSONObject copyOf = EventCopy.waiting(appCtx, localId);
                         String options = copyOf == null ? "" : addWhatTheOriginalHas(
                                 appCtx, cr, bindings, tokenByEmail, localId, copyOf, postBody);
-                        HttpResp createResp = executeApiWith401Retry(appCtx, activeBind.accountName, tokenByEmail,
+                        HttpResp createResp = executeApiWith401Retry(appCtx, activeBind.via, tokenByEmail,
                                 "POST", "/calendars/" + encCalId + "/events" + options, postBody.toString());
                         if ((createResp.code == 400 || createResp.code == 403)
                                 && (postBody.has("conferenceData") || postBody.has("attachments"))) {
                             // Not every video call and file may be used in another event; the event itself may.
                             postBody.remove("conferenceData");
                             postBody.remove("attachments");
-                            createResp = executeApiWith401Retry(appCtx, activeBind.accountName, tokenByEmail,
+                            createResp = executeApiWith401Retry(appCtx, activeBind.via, tokenByEmail,
                                     "POST", "/calendars/" + encCalId + "/events" + options, postBody.toString());
                         }
                         if (createResp.code == 200 || createResp.code == 201) {
@@ -1101,7 +1171,7 @@ public final class GoogleCloudCalendarManager {
                     JSONObject patchBody = buildGoogleEventPayload(
                             title, location, description, allDay, dtStart, dtEnd, duration,
                             timezone, rrule, rdate, exdate, colorKey, rems, true);
-                    HttpResp updResp = executeApiWith401Retry(appCtx, activeBind.accountName, tokenByEmail,
+                    HttpResp updResp = executeApiWith401Retry(appCtx, activeBind.via, tokenByEmail,
                             "PATCH", "/calendars/" + encCalId + "/events/" + urlEncPath(syncId),
                             patchBody.toString());
 
@@ -1110,7 +1180,7 @@ public final class GoogleCloudCalendarManager {
                         JSONObject postBody = buildGoogleEventPayload(
                                 title, location, description, allDay, dtStart, dtEnd, duration,
                                 timezone, rrule, rdate, exdate, colorKey, rems, false);
-                        HttpResp createResp = executeApiWith401Retry(appCtx, activeBind.accountName, tokenByEmail,
+                        HttpResp createResp = executeApiWith401Retry(appCtx, activeBind.via, tokenByEmail,
                                 "POST", "/calendars/" + encCalId + "/events", postBody.toString());
                         if (createResp.code == 200 || createResp.code == 201) {
                             String newCloudId = new JSONObject(createResp.body).optString("id", "").trim();
@@ -1118,7 +1188,7 @@ public final class GoogleCloudCalendarManager {
                             for (LocalCalendarBinding sib : bindings.values()) {
                                 if (sib.localCalendarId != activeBind.localCalendarId
                                         && sib.accountName.equalsIgnoreCase(activeBind.accountName)) {
-                                    executeApiWith401Retry(appCtx, activeBind.accountName, tokenByEmail,
+                                    executeApiWith401Retry(appCtx, activeBind.via, tokenByEmail,
                                             "DELETE", "/calendars/" + urlEncPath(sib.cloudCalendarId)
                                                     + "/events/" + urlEncPath(syncId), null);
                                 }
@@ -1195,8 +1265,8 @@ public final class GoogleCloudCalendarManager {
         int applied = 0;
 
         for (LocalCalendarBinding bind : bindings.values()) {
-            if (!isAccountConnected(appCtx, bind.accountName)) continue;
             if (!forceNow && hidden.contains("sys:" + bind.localCalendarId)) continue;
+            if (!reach(appCtx, bind, tokenByEmail, false)) continue;
 
             String pullKey = KEY_LAST_PULL_PREFIX + bind.localCalendarId;
             long prevPullMs = sp.getLong(pullKey, 0L);
@@ -1210,7 +1280,7 @@ public final class GoogleCloudCalendarManager {
                     + "/events?updatedMin=" + urlEnc(updatedMin)
                     + "&showDeleted=true&singleEvents=false&maxResults=150";
             long pullStartedMs = System.currentTimeMillis();
-            HttpResp resp = executeApiWith401Retry(appCtx, bind.accountName, tokenByEmail, "GET", path, null);
+            HttpResp resp = executeApiWith401Retry(appCtx, bind.via, tokenByEmail, "GET", path, null);
             if (resp.code != 200) continue;
 
             try {
@@ -1819,7 +1889,7 @@ public final class GoogleCloudCalendarManager {
                 + "/instances?timeMin=" + urlEnc(minIso)
                 + "&timeMax=" + urlEnc(maxIso)
                 + "&showDeleted=true";
-        HttpResp r = executeApiWith401Retry(appCtx, bind.accountName, tokenByEmail, "GET", path, null);
+        HttpResp r = executeApiWith401Retry(appCtx, bind.via, tokenByEmail, "GET", path, null);
         if (r.code == 200) {
             try {
                 JSONArray items = new JSONObject(r.body).optJSONArray("items");
@@ -1884,6 +1954,7 @@ public final class GoogleCloudCalendarManager {
     private static HttpResp executeApiHttp(String bearerToken, String method, String path, String jsonBody) {
         HttpURLConnection conn = null;
         try {
+            if (testServer != null) return testServer.answer(bearerToken, method, path, jsonBody);
             conn = (HttpURLConnection) new URL(CALENDAR_API_BASE + path).openConnection();
             boolean isPatch = "PATCH".equalsIgnoreCase(method);
             conn.setRequestMethod(isPatch ? "POST" : method);
