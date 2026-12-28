@@ -32,9 +32,12 @@ public final class FakeCalendar extends ContentProvider {
     static final Map<Long, ContentValues> ROWS = new TreeMap<>();
     /** Whether there is a Google calendar that events can be written to. */
     private static boolean google;
+    /** Name and account of the calendars after the first one, by id. */
+    private static final Map<Long, String[]> OTHERS = new TreeMap<>();
 
     static void install(Application app) {
         ROWS.clear();
+        OTHERS.clear();
         google = false;
         Shadows.shadowOf(app).grantPermissions(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR,
                 Manifest.permission.POST_NOTIFICATIONS);
@@ -44,6 +47,11 @@ public final class FakeCalendar extends ContentProvider {
     static void installWithGoogle(Application app) {
         install(app);
         google = true;
+    }
+
+    /** The calendar of another Google account on this phone. */
+    static void addCalendar(long id, String name, String account) {
+        OTHERS.put(id, new String[]{name, account});
     }
 
     static CalendarEvent add(long id, String title, String place, long begin, long end) {
@@ -71,9 +79,12 @@ public final class FakeCalendar extends ContentProvider {
                 for (Long id : ROWS.keySet()) addRow(c, columns, event(id));
             }
         } else if (table.equals("events")) {
-            for (Long id : ROWS.keySet()) if (asksFor(id, uri, where)) addRow(c, columns, event(id));
+            for (Long id : ROWS.keySet()) if (asksFor(id, uri, where, args)) addRow(c, columns, event(id));
         } else if (table.equals("calendars") && google) {
-            addRow(c, columns, calendar());
+            // None is read-only or left out of the sync.
+            if (where != null && where.startsWith(Calendars.SYNC_EVENTS + " = 0")) return c;
+            addRow(c, columns, calendar(1));
+            for (Long id : OTHERS.keySet()) addRow(c, columns, calendar(id));
         } else if (table.equals("colors") && google && args != null && args[0].equals(ACCOUNT)) {
             for (int key = 1; key < COLORS.length; key++) {
                 ContentValues v = new ContentValues();
@@ -85,8 +96,16 @@ public final class FakeCalendar extends ContentProvider {
         return c;
     }
 
-    /** One event by its address, or several with "column IN (1,2)". */
-    private static boolean asksFor(long id, Uri uri, String where) {
+    /** One event by its address, several with "column IN (1,2)", what is not uploaded yet, or one by Google's id. */
+    private static boolean asksFor(long id, Uri uri, String where, String[] args) {
+        if (where != null && where.startsWith(Events.DIRTY + " = 1")) {
+            if (!Integer.valueOf(1).equals(ROWS.get(id).getAsInteger(Events.DIRTY))) return false;
+            if (uri.getPathSegments().size() == 1) return true;
+        }
+        if (where != null && where.equals(Events.CALENDAR_ID + " = ? AND " + Events._SYNC_ID + " = ?")) {
+            return args[0].equals(event(id).getAsString(Events.CALENDAR_ID))
+                    && args[1].equals(ROWS.get(id).getAsString(Events._SYNC_ID));
+        }
         if (uri.getPathSegments().size() > 1) return uri.getLastPathSegment().equals(String.valueOf(id));
         if (where == null || !where.contains(" IN (")) return false;
         String value = where.startsWith(Events._ID + " ") ? String.valueOf(id)
@@ -94,12 +113,14 @@ public final class FakeCalendar extends ContentProvider {
         return Arrays.asList(where.substring(where.indexOf('(') + 1, where.indexOf(')')).split(",")).contains(value);
     }
 
-    private static ContentValues calendar() {
+    private static ContentValues calendar(long id) {
+        String[] other = OTHERS.get(id);
         ContentValues v = new ContentValues();
-        v.put(Calendars._ID, 1);
-        v.put(Calendars.CALENDAR_DISPLAY_NAME, "工作");
+        v.put(Calendars._ID, id);
+        v.put(Calendars.CALENDAR_DISPLAY_NAME, other == null ? "工作" : other[0]);
         if (google) {
-            v.put(Calendars.ACCOUNT_NAME, ACCOUNT);
+            v.put(Calendars.ACCOUNT_NAME, other == null ? ACCOUNT : other[1]);
+            v.put(Calendars.OWNER_ACCOUNT, other == null ? ACCOUNT : other[1]);
             v.put(Calendars.ACCOUNT_TYPE, "com.google");
             v.put(Calendars.CALENDAR_COLOR, 0xFF616161);
             v.put(Calendars.CALENDAR_ACCESS_LEVEL, Calendars.CAL_ACCESS_OWNER);
@@ -110,10 +131,11 @@ public final class FakeCalendar extends ContentProvider {
     }
 
     private static ContentValues event(long id) {
-        ContentValues v = calendar();
+        Long calendar = ROWS.get(id).getAsLong(Events.CALENDAR_ID);
+        ContentValues v = calendar(calendar == null ? 1 : calendar);
+        v.put(Events.CALENDAR_ID, 1);
         v.putAll(ROWS.get(id));
         v.put(Events._ID, id);
-        v.put(Events.CALENDAR_ID, 1);
         v.put(Instances.EVENT_ID, id);
         v.put(Instances.BEGIN, v.getAsLong(Events.DTSTART));
         v.put(Instances.END, v.getAsLong(Events.DTEND));
@@ -148,7 +170,7 @@ public final class FakeCalendar extends ContentProvider {
     @Override
     public Uri insert(Uri uri, ContentValues values) {
         boolean exception = uri.getPathSegments().get(0).equals("exception");
-        if (!google || !exception && !uri.equals(Events.CONTENT_URI)) return null;
+        if (!google || !exception && !uri.getPath().equals("/events")) return null;
         long id = ROWS.keySet().stream().mapToLong(Long::longValue).max().orElse(0L) + 1;
         ContentValues row = new ContentValues();
         if (exception) {
@@ -158,6 +180,7 @@ public final class FakeCalendar extends ContentProvider {
             row.put(Events.ORIGINAL_ID, uri.getLastPathSegment());
         }
         row.putAll(values);
+        row.put(Events.DIRTY, isSync(uri) ? 0 : 1);
         ROWS.put(id, row);
         return Uri.withAppendedPath(Events.CONTENT_URI, String.valueOf(id));
     }
@@ -172,7 +195,19 @@ public final class FakeCalendar extends ContentProvider {
         if (!google || !uri.getPathSegments().get(0).equals("events") || uri.getPathSegments().size() < 2) return 0;
         ContentValues row = ROWS.get(Long.parseLong(uri.getLastPathSegment()));
         if (row == null) return 0;
+        if (isSync(uri)) {
+            // The real one finds nothing for the wrong account.
+            Object account = event(Long.parseLong(uri.getLastPathSegment())).get(Calendars.ACCOUNT_NAME);
+            if (!uri.getQueryParameter(Calendars.ACCOUNT_NAME).equals(account)) return 0;
+        } else {
+            row.put(Events.DIRTY, 1);
+        }
         row.putAll(values);
         return 1;
+    }
+
+    /** Whether the change comes from Google, so that it does not have to go there. */
+    private static boolean isSync(Uri uri) {
+        return uri.getBooleanQueryParameter(CalendarContract.CALLER_IS_SYNCADAPTER, false);
     }
 }
