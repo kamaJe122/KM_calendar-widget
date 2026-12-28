@@ -1339,6 +1339,25 @@ public final class GoogleCloudCalendarManager {
         });
     }
 
+    /**
+     * Google sends an event again for minutes after it changed. Writing what is there already would make every
+     * screen and widget load again for nothing.
+     */
+    private static boolean alreadyHas(ContentResolver cr, Uri event, ContentValues values) {
+        String[] columns = values.keySet().toArray(new String[0]);
+        try (Cursor c = cr.query(event, columns, null, null, null)) {
+            if (c == null || !c.moveToFirst()) return false;
+            for (int i = 0; i < columns.length; i++) {
+                String now = c.isNull(i) ? "" : c.getString(i);
+                String wanted = values.get(columns[i]) == null ? "" : values.getAsString(columns[i]);
+                if (!now.equals(wanted)) return false;
+            }
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
     private static boolean applyCloudEventToLocal(
             Context context, ContentResolver cr, LocalCalendarBinding bind, JSONObject item) {
         String cloudId = item.optString("id", "").trim();
@@ -1375,6 +1394,7 @@ public final class GoogleCloudCalendarManager {
                     cv.put(CalendarContract.Events.STATUS, CalendarContract.Events.STATUS_CANCELED);
                     cv.put(CalendarContract.Events.DIRTY, 0);
                     Uri u = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, existingId);
+                    if (alreadyHas(cr, u, cv)) return false;
                     return cr.update(asSyncAdapter(u, bind.accountName, bind.accountType), cv, null, null) > 0;
                 }
             }
@@ -1482,6 +1502,7 @@ public final class GoogleCloudCalendarManager {
             if (existingId > 0L) {
                 MeetingLinks.remember(context, existingId, meetingLinkOf(item));
                 Uri u = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, existingId);
+                if (alreadyHas(cr, u, cv)) return false;
                 return cr.update(asSyncAdapter(u, bind.accountName, bind.accountType), cv, null, null) > 0;
             } else {
                 Uri res = cr.insert(asSyncAdapter(

@@ -20,6 +20,7 @@ public final class SlideDrawerLayout extends FrameLayout {
     private float openFraction = 0f;
     private boolean drawerOpen = false;
     private Runnable onOpenChanged = () -> { };
+    private Runnable beforeShown = () -> { };
 
     private float downX;
     private float downY;
@@ -47,6 +48,16 @@ public final class SlideDrawerLayout extends FrameLayout {
         applyFraction(0f);
     }
 
+    /** Runs just before the drawer comes into view. */
+    public void setBeforeShown(Runnable listener) {
+        beforeShown = listener;
+    }
+
+    /** True from the first to the last bit of it that can be seen. */
+    public boolean isDrawerInView() {
+        return openFraction > 0.002f;
+    }
+
     /** Runs whenever the drawer starts to open or to close. */
     public void setOnOpenChanged(Runnable listener) {
         onOpenChanged = listener;
@@ -57,6 +68,7 @@ public final class SlideDrawerLayout extends FrameLayout {
     }
 
     public void openDrawer() {
+        if (!isDrawerInView()) beforeShown.run();
         drawerOpen = true;
         onOpenChanged.run();
         animateTo(1f);
@@ -105,6 +117,7 @@ public final class SlideDrawerLayout extends FrameLayout {
             startFraction = openFraction;
             // Edge peek gesture from far left 22dp when closed
             if (!drawerOpen && downX <= 22f * d) {
+                if (!isDrawerInView()) beforeShown.run();
                 draggingDrawer = true;
                 return true;
             }

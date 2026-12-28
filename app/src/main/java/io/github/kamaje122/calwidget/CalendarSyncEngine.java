@@ -192,9 +192,8 @@ public final class CalendarSyncEngine {
     public static void addListener(StatusListener listener) {
         if (listener == null) return;
         LISTENERS.addIfAbsent(listener);
-        if (sCurrentState != STATE_IDLE && !TextUtils.isEmpty(sCurrentMessage)) {
-            listener.onSyncStateChanged(sCurrentState, sCurrentMessage, sLastReport);
-        }
+        // Also when there is nothing to say: what it still shows may be from before it went away.
+        listener.onSyncStateChanged(sCurrentState, sCurrentMessage, sLastReport);
     }
 
     public static void removeListener(StatusListener listener) {
@@ -759,6 +758,10 @@ public final class CalendarSyncEngine {
     }
 
     private static void emitState(int state, String message, DirtyReport report) {
+        if (state == sCurrentState && message.equals(sCurrentMessage)) {
+            sLastReport = report; // the screen already says so; while changes wait, this comes four times a second
+            return;
+        }
         sCurrentState = state;
         sCurrentMessage = message;
         sLastReport = report;

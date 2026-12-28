@@ -23,6 +23,10 @@ final class WhenUntouched {
         if (!touched && waiting != null) handler.postDelayed(go, AFTER_MS);
     }
 
+    boolean isTouched() {
+        return touched;
+    }
+
     /** Only the last one that is still waiting runs. */
     void run(Runnable work) {
         handler.removeCallbacks(go);

@@ -21,6 +21,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.CalendarContract;
 import android.text.TextUtils;
+import android.util.Log;
 import android.util.SizeF;
 import android.util.TypedValue;
 import android.view.View;
@@ -43,6 +44,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class CalendarWidgetProvider extends AppWidgetProvider {
@@ -140,7 +144,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                             .remove(KEY_MONTH)
                             .apply();
                     markTouched(context, PROFILE_DEFAULT);
-                    updateAll(context);
+                    updateAllNow(context);
                 }
             } catch (NumberFormatException ignored) {
             }
@@ -191,7 +195,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                 updateWidget(context, widgetId);
             } else {
                 clearBrowsing(context, PROFILE_DEFAULT);
-                updateAll(context);
+                updateAllNow(context);
             }
             syncWithAsyncGuard(this, context, SYNC_ON_TOUCH_MS);
             return;
@@ -207,25 +211,25 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                 && !AppWidgetManager.ACTION_APPWIDGET_DELETED.equals(action)
                 && !AppWidgetManager.ACTION_APPWIDGET_DISABLED.equals(action)
                 && !AppWidgetManager.ACTION_APPWIDGET_ENABLED.equals(action)) {
-            if (ACTION_TICK.equals(action)) {
-                updateAll(context);
-                syncWithAsyncGuard(this, context, SYNC_BACKGROUND_MS);
-                return;
+            if (ACTION_TICK.equals(action) && syncWithAsyncGuard(this, context, SYNC_BACKGROUND_MS)) {
+                updateAllSoon(context, null); // that sync keeps the app awake
+            } else {
+                updateAllSoon(context, goAsync());
             }
-            updateAll(context);
             return;
         }
 
         super.onReceive(context, intent);
     }
 
-    private static void syncWithAsyncGuard(BroadcastReceiver receiver, Context context, long minIntervalMs) {
+    /** @return whether it took the {@link BroadcastReceiver#goAsync()} of the receiver */
+    private static boolean syncWithAsyncGuard(BroadcastReceiver receiver, Context context, long minIntervalMs) {
         requestSystemSync(context, minIntervalMs);
-        if (!NotionManager.hasToken(context)) return;
+        if (!NotionManager.hasToken(context)) return false;
 
         long now = System.currentTimeMillis();
         long notionInterval = Math.max(minIntervalMs, 30_000L);
-        if (now - NotionManager.getLastSyncMillis(context) < notionInterval) return;
+        if (now - NotionManager.getLastSyncMillis(context) < notionInterval) return false;
 
         final BroadcastReceiver.PendingResult pendingResult = receiver.goAsync();
         final AtomicBoolean finished = new AtomicBoolean(false);
@@ -249,6 +253,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                 finishOnce.run();
             }
         });
+        return true;
     }
 
     @Override
@@ -445,7 +450,53 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         scheduleNextTick(context);
     }
 
+    /** Reading the events and painting the pictures of the month takes too long for the thread of the screen. */
+    private static final ScheduledExecutorService WIDGET_IO = Executors.newSingleThreadScheduledExecutor();
+    /** Several requests often come together, such as the one of the app and the two broadcasts for one change. */
+    private static final long TOGETHER_MS = 60L;
+    /** Broadcasts that end once the widgets are up to date, so that Android does not stop the app before. */
+    private static final List<BroadcastReceiver.PendingResult> BROADCASTS = new ArrayList<>();
+    private static boolean updateAsked;
+
+    /** Brings every widget up to date; on the main thread it only asks for it and returns at once. */
     static void updateAll(Context context) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            updateAllSoon(context, null);
+        } else {
+            synchronized (WIDGET_IO) { // or an update that read earlier could be the last to arrive
+                updateAllNow(context);
+            }
+        }
+    }
+
+    /** @param broadcast from {@link BroadcastReceiver#goAsync()}, or null */
+    static void updateAllSoon(Context context, BroadcastReceiver.PendingResult broadcast) {
+        final Context app = context.getApplicationContext();
+        synchronized (BROADCASTS) {
+            if (broadcast != null) BROADCASTS.add(broadcast);
+            if (updateAsked) return;
+            updateAsked = true;
+        }
+        WIDGET_IO.schedule(() -> {
+            List<BroadcastReceiver.PendingResult> waiting;
+            synchronized (BROADCASTS) {
+                updateAsked = false; // what is asked for from here on may not be in this update any more
+                waiting = new ArrayList<>(BROADCASTS);
+                BROADCASTS.clear();
+            }
+            try {
+                synchronized (WIDGET_IO) {
+                    updateAllNow(app);
+                }
+            } catch (RuntimeException e) {
+                Log.w("KMWidget", "Widgets not updated", e);
+            } finally {
+                for (BroadcastReceiver.PendingResult b : waiting) b.finish();
+            }
+        }, TOGETHER_MS, TimeUnit.MILLISECONDS);
+    }
+
+    private static void updateAllNow(Context context) {
         EventReminderManager.scheduleAsync(context);
         AppWidgetManager mgr = AppWidgetManager.getInstance(context);
         int[] ids = getActiveWidgetIds(context);

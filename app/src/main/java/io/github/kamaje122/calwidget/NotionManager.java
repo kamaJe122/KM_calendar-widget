@@ -278,6 +278,14 @@ public final class NotionManager {
             this.customAdded = customAdded;
         }
 
+        /** Everything that the list of calendars and its details can show about it. */
+        String look() {
+            return TextUtils.join("\n", new Object[]{
+                    sourceKey, viewId, viewType, viewEmoji, displayName, shortLabel, iconEmoji,
+                    datePropName, datePropType, endDatePropName, filterJson, filterSummary, filterDetail,
+                    layoutHint, defaultColorIndex, customAdded});
+        }
+
         private NotionSource withFilter(String filterJson, String filterSummary, String filterDetail) {
             return changed(displayName, shortLabel, datePropName, endDatePropName,
                     filterJson, filterSummary, filterDetail, customAdded);
@@ -2133,7 +2141,15 @@ public final class NotionManager {
         return ce;
     }
 
-    public static synchronized CachedWorkspace loadCache(Context context) {
+    public static CachedWorkspace loadCache(Context context) {
+        // First without the lock: a sync holds it while it writes the file, and the screen would have to wait.
+        long mtime = cachedFileMtime;
+        CachedWorkspace ws = cachedWorkspace;
+        if (ws != null && mtime == new File(context.getFilesDir(), CACHE_FILE_NAME).lastModified()) return ws;
+        return readCache(context);
+    }
+
+    private static synchronized CachedWorkspace readCache(Context context) {
         File f = new File(context.getFilesDir(), CACHE_FILE_NAME);
         if (!f.exists()) {
             cachedFileMtime = -1L;
