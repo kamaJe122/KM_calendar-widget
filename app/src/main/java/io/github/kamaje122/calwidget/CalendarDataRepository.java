@@ -680,6 +680,7 @@ public final class CalendarDataRepository {
 
         UndoDelete.removeHidden(all);
         TitleRules.apply(context, all);
+        EndsOnly.apply(context, all);
         sortEvents(all);
         return all;
     }

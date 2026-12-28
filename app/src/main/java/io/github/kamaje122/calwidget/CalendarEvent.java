@@ -71,6 +71,8 @@ public final class CalendarEvent {
     String badge = "";
     /** {@link #color} comes from a title rule; the event itself has the color of its calendar. */
     boolean ruledColor;
+    /** Only the first and the last hour concern the user; see {@link EndsOnly}. */
+    boolean endsOnly;
     /** Linked page ids by relation column; null for Google events. */
     org.json.JSONObject links;
     /** From the amount column of a Notion page; NaN when there is none. */
@@ -138,6 +140,12 @@ public final class CalendarEvent {
         return startHm + " – " + formatHm(endMillis, zone);
     }
 
+    /** The time as lists show it. */
+    private String listTime(ZoneId zone) {
+        return EndsOnly.isSplit(this) && (!isMultiDay() || crossesMidnight())
+                ? EndsOnly.timeText(this, zone) : formatTimeRange(zone);
+    }
+
     private static String shortDate(long epochDay) {
         LocalDate d = LocalDate.ofEpochDay(epochDay);
         return d.getMonthValue() + "/" + d.getDayOfMonth();
@@ -150,7 +158,7 @@ public final class CalendarEvent {
     String timeOnDay(long epochDay, ZoneId zone) {
         if (!isMultiDay()) return "";
         if (crossesMidnight()) {
-            return epochDay <= startEpochDay ? formatTimeRange(zone)
+            return epochDay <= startEpochDay ? listTime(zone)
                     : "到 " + formatHm(endMillis, zone) + "（前一天 " + formatHm(beginMillis, zone) + " 開始）";
         }
         String count = "第 " + (epochDay - startEpochDay + 1L) + " 天，共 " + (endEpochDay - startEpochDay + 1L) + " 天";
@@ -163,7 +171,7 @@ public final class CalendarEvent {
     }
 
     public String formatAgendaSubtitle(ZoneId zone) {
-        return agendaSubtitle(allDay ? "" : formatTimeRange(zone));
+        return agendaSubtitle(allDay ? "" : listTime(zone));
     }
 
     /** The subtitle in the list of one particular day. */

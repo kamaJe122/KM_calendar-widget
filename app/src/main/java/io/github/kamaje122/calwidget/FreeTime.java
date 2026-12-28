@@ -104,8 +104,10 @@ final class FreeTime {
                 if (ev.allDay) {
                     off |= w.allDayBusy && ev.occursOn(day.toEpochDay());
                 } else {
-                    busy.add(new Span(ev.beginMillis - w.gap * 60_000L,
-                            Math.max(ev.beginMillis, ev.endMillis) + w.gap * 60_000L));
+                    for (long[] part : EndsOnly.parts(ev)) {
+                        busy.add(new Span(part[0] - w.gap * 60_000L,
+                                Math.max(part[0], part[1]) + w.gap * 60_000L));
+                    }
                 }
             }
             if (off) continue;

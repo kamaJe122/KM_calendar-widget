@@ -69,6 +69,8 @@ public final class ReorderableCalendarList {
         public final int eventCount;
         public final int rawColor;
         public final boolean synced;
+        /** What tells this list apart from others of the same name; "" when its name is the only one. */
+        String difference = "";
 
         CalendarRow(CalendarDataRepository.SystemCalendarItem sysCal) {
             this.key = String.valueOf(sysCal.id);
@@ -200,6 +202,7 @@ public final class ReorderableCalendarList {
                 }
 
                 Set<String> detachedSet = AppPrefs.getDetachedNotionSources(context);
+                Map<String, String> differences = SameNameLists.differences(ws.sources);
                 for (NotionManager.NotionSource src : ws.sources) {
                     String gk = src.databaseGroupKey();
                     int totalSibs = siblingCounts.getOrDefault(gk, 1);
@@ -224,9 +227,11 @@ public final class ReorderableCalendarList {
 
                     boolean isDetached = totalSibs >= 2 && detachedSet.contains(src.sourceKey);
                     int evCount = ws.countEventsForSource(src.sourceKey);
-                    all.add(new CalendarRow(
+                    CalendarRow row = new CalendarRow(
                             context, src, groupTitleWithIcon, pureTitle,
-                            totalSibs, isDetached, ws.workspaceName, evCount));
+                            totalSibs, isDetached, ws.workspaceName, evCount);
+                    row.difference = differences.getOrDefault(src.sourceKey, "");
+                    all.add(row);
                 }
             }
         }
@@ -560,7 +565,8 @@ public final class ReorderableCalendarList {
             item.setGravity(Gravity.CENTER_VERTICAL);
             item.setPadding(dp(6), dp(5), dp(6), dp(5));
             item.setMinimumHeight(dp(44));
-            applyStandaloneIdleBackground(item);
+            final View whole = withDifference(item, row, dp(40));
+            applyStandaloneIdleBackground(whole);
 
             GripIconView grip = new GripIconView(activity, palette);
             grip.setContentDescription("長按拖曳更改日曆排序");
@@ -621,11 +627,11 @@ public final class ReorderableCalendarList {
             item.addView(cb);
 
             attachTouchHandler(
-                    item,
+                    whole,
                     grip,
                     () -> cb.setChecked(!cb.isChecked()),
                     startRawY -> beginSingleBlockDrag(block, startRawY));
-            return item;
+            return whole;
         }
 
         private View buildGroupHeaderView(final TopBlock group) {
@@ -712,7 +718,8 @@ public final class ReorderableCalendarList {
             item.setGravity(Gravity.CENTER_VERTICAL);
             item.setPadding(dp(14), dp(4), dp(6), dp(4));
             item.setMinimumHeight(dp(42));
-            applyGroupMemberIdleBackground(item, isLastMember);
+            final View whole = withDifference(item, row, dp(52));
+            applyGroupMemberIdleBackground(whole, isLastMember);
 
             // Subtle vertical tree connector bar showing group membership
             View branchBar = new View(activity);
@@ -786,17 +793,38 @@ public final class ReorderableCalendarList {
             item.addView(cb);
 
             attachTouchHandler(
-                    item,
+                    whole,
                     grip,
                     () -> cb.setChecked(!cb.isChecked()),
                     startRawY -> beginGroupMemberDrag(group, member, startRawY));
-            return item;
+            return whole;
+        }
+
+        /** The row, with a line below that says what is different about a list whose name is there twice. */
+        private View withDifference(LinearLayout item, CalendarRow row, int indent) {
+            if (row.difference.isEmpty()) return item;
+            LinearLayout whole = new LinearLayout(activity);
+            whole.setOrientation(LinearLayout.VERTICAL);
+            whole.addView(item, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            TextView tv = new TextView(activity);
+            tv.setText("↳ " + row.difference);
+            tv.setTextSize(12.5f);
+            tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            tv.setTextColor(palette.isMonochrome ? palette.textPrimary : palette.selectedStroke);
+            tv.setMaxLines(2);
+            tv.setEllipsize(TextUtils.TruncateAt.END);
+            tv.setPadding(indent, 0, dp(10), dp(8));
+            whole.addView(tv, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            return whole;
         }
 
         private void showNotionSourceDetailDialog(CalendarRow row) {
             if (row == null || row.notionSrc == null) return;
             String detailText = NotionManager.buildFullSourceDetailText(
                     row.notionSrc, row.groupTitle, row.eventCount);
+            if (!row.difference.isEmpty()) detailText = "👥 和同名清單的差別：" + row.difference + "\n\n" + detailText;
             new AlertDialog.Builder(activity, AppTheme.dialogTheme(palette))
                     .setTitle(row.inGroupTitle)
                     .setMessage(detailText)

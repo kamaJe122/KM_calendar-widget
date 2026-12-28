@@ -125,6 +125,7 @@ public final class CalendarDialogs {
         boolean alarmOn;
         int alarmLead;
         boolean important;
+        boolean endsOnly;
         TravelTime travel;
         List<NotionLinks.Field> links = new ArrayList<>();
         /** The event this is a copy of; null for a draft that comes from elsewhere. */
@@ -781,6 +782,9 @@ public final class CalendarDialogs {
         final boolean[] important = {isCopyDraft ? draft.important
                 : isEdit && ImportantEvents.isOn(activity, existingEvent, sysMeta)};
         final boolean baseImportant = important[0];
+        final boolean[] endsOnly = {isCopyDraft ? draft.endsOnly
+                : isEdit && EndsOnly.isOn(activity, existingEvent, sysMeta)};
+        final boolean baseEndsOnly = endsOnly[0];
         final TravelTime[] travel = {isCopyDraft ? draft.travel
                 : isEdit ? TravelTime.of(activity, existingEvent, sysMeta) : null};
         final TravelTime baseTravel = travel[0];
@@ -1828,6 +1832,37 @@ public final class CalendarDialogs {
                 }
             });
         }
+        final TextView endsOnlyHint = new TextView(activity);
+        final View[] endsOnlyRow = {null};
+        if (Features.on(activity, Features.ENDS_ONLY) && (!isEdit || EventAlarmManager.canHaveAlarm(existingEvent))) {
+            Switch endsOnlySwitch = new Switch(activity);
+            endsOnlySwitch.setText("只看頭尾");
+            endsOnlySwitch.setTextSize(15f);
+            endsOnlySwitch.setTextColor(palette.textPrimary);
+            endsOnlySwitch.setChecked(endsOnly[0]);
+            endsOnlySwitch.setThumbTintList(ColorStateList.valueOf(
+                    endsOnly[0] ? palette.selectedStroke : palette.textDim));
+            endsOnlySwitch.setTrackTintList(ColorStateList.valueOf(
+                    AppTheme.blend(palette.textDim, palette.bgCell, 0.45f)));
+            endsOnlyHint.setTextSize(12f);
+            endsOnlyHint.setTextColor(palette.textSecondary);
+            LinearLayout endsOnlyCol = new LinearLayout(activity);
+            endsOnlyCol.setOrientation(LinearLayout.VERTICAL);
+            endsOnlyCol.addView(endsOnlySwitch, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            endsOnlyCol.addView(endsOnlyHint);
+            endsOnlyRow[0] = makeSheetRow(activity, palette, LineIconView.NONE, endsOnlyCol);
+            body.addView(endsOnlyRow[0]);
+            endsOnlySwitch.setOnCheckedChangeListener((b, on) -> {
+                endsOnly[0] = on;
+                endsOnlySwitch.setThumbTintList(ColorStateList.valueOf(on ? palette.selectedStroke : palette.textDim));
+                if (readOnly) {
+                    EndsOnly.set(activity, RecentEdits.keyOf(existingEvent), on, isRecurring);
+                    CalendarWidgetProvider.updateAll(activity);
+                    callbacks.onEventsMutated();
+                }
+            });
+        }
         final Runnable refreshAlarm = () -> {
             boolean timed = !allDay[0];
             alarmSwitch.setEnabled(timed);
@@ -1879,6 +1914,10 @@ public final class CalendarDialogs {
                 long mins = java.time.Duration.between(
                         startDate[0].atTime(startTime[0]), endDate[0].atTime(endTime[0])).toMinutes();
                 durationTv.setText(formatDuration(mins));
+            }
+            if (endsOnlyRow[0] != null) {
+                endsOnlyRow[0].setVisibility(ad ? View.GONE : View.VISIBLE);
+                endsOnlyHint.setText(endsOnlyHint(startDate[0].atTime(startTime[0]), endDate[0].atTime(endTime[0])));
             }
             allDayChip.setText(ad ? "✓ 全天" : "全天");
             allDayChip.setTextColor(ad ? palette.todayText : palette.textPrimary);
@@ -2366,6 +2405,7 @@ public final class CalendarDialogs {
                 copied.alarmOn = alarmOn[0];
                 copied.alarmLead = alarmLead[0];
                 copied.important = important[0];
+                copied.endsOnly = endsOnly[0];
                 copied.travel = travel[0];
                 copied.links.addAll(links.fields());
                 copied.titleEdited = !curTitle.isEmpty() && !curTitle.equals(baseTitle[0]);
@@ -2554,6 +2594,7 @@ public final class CalendarDialogs {
                     d.reminders.addAll(reminders);
                     d.alarmLead = alarmOn[0] && i == 0 ? alarmLead[0] : -1;
                     d.important = important[0];
+                    d.endsOnly = endsOnly[0];
                     d.travel = i == 0 ? travel[0] : null;
                     d.moreProps = targetNotion[0] ? moreProps(activity, links, linksOn, travel[0], amountProp) : null;
                     d.rrule = rrule;
@@ -2688,6 +2729,7 @@ public final class CalendarDialogs {
                             }
                             saveEventAlarm(activity, existingEvent, null, alarmOn[0], alarmLead[0]);
                             ImportantEvents.set(activity, RecentEdits.keyOf(existingEvent), important[0], false);
+                            EndsOnly.set(activity, RecentEdits.keyOf(existingEvent), endsOnly[0], false);
                             if (travel[0] != baseTravel) {
                                 TravelTime.set(activity, RecentEdits.keyOf(existingEvent), travel[0], locText);
                                 if (travel[0].travel > 0 && !links.travelProp().isEmpty()
@@ -2742,6 +2784,7 @@ public final class CalendarDialogs {
                             EventAlarmManager.set(activity, key, alarmOn[0], false);
                             EventAlarmManager.setLead(activity, key, alarmOn[0] ? alarmLead[0] : 0);
                             ImportantEvents.set(activity, key, important[0], false);
+                            EndsOnly.set(activity, key, endsOnly[0], false);
                             TravelTime.set(activity, key, travel[0], locText);
                             if (movingToNotion) {
                                 Attachments.move(activity, Attachments.keyOf(existingEvent, sysMeta), key);
@@ -2841,6 +2884,7 @@ public final class CalendarDialogs {
                     EventAlarmManager.set(activity, key, alarmOn[0], false);
                     EventAlarmManager.setLead(activity, key, alarmOn[0] ? alarmLead[0] : 0);
                     ImportantEvents.set(activity, key, important[0], false);
+                    EndsOnly.set(activity, key, endsOnly[0], false);
                     TravelTime.set(activity, key, travel[0], locVal);
                     RecentEdits.add(activity, "新增", title, startDate[0], key);
                     EventReminderManager.scheduleAsync(activity);
@@ -2872,6 +2916,7 @@ public final class CalendarDialogs {
                     EventAlarmManager.set(activity, key, alarmOn[0], isRecurring);
                     EventAlarmManager.setLead(activity, key, alarmOn[0] ? alarmLead[0] : 0);
                     ImportantEvents.set(activity, key, important[0], isRecurring);
+                    EndsOnly.set(activity, key, endsOnly[0], isRecurring);
                     if (newRow || travel[0] != baseTravel) TravelTime.set(activity, key, travel[0], locVal);
                     Attachments.follow(activity, existingEvent, sysMeta, scope, resultId,
                             startDate[0].plusDays(later).toEpochDay() - existingEvent.startEpochDay);
@@ -2880,6 +2925,7 @@ public final class CalendarDialogs {
                         // Opened from a changed occurrence: "all events" covers that one as well.
                         saveEventAlarm(activity, existingEvent, sysMeta, alarmOn[0], alarmLead[0]);
                         ImportantEvents.set(activity, RecentEdits.keyOf(existingEvent), important[0], true);
+                        EndsOnly.set(activity, RecentEdits.keyOf(existingEvent), endsOnly[0], true);
                         TravelTime.set(activity, RecentEdits.keyOf(existingEvent), travel[0], locVal);
                     }
                     if (repeats) {
@@ -2937,8 +2983,11 @@ public final class CalendarDialogs {
             for (LocalDate day : days) {
                 long shift = day.toEpochDay() - startDate[0].toEpochDay();
                 if (shift > 370) break;
-                slots.add(new Conflicts.Slot(from.plusDays(shift).atZone(zone).toInstant().toEpochMilli(),
-                        to.plusDays(shift).atZone(zone).toInstant().toEpochMilli()));
+                CalendarEvent planned = new CalendarEvent();
+                planned.beginMillis = from.plusDays(shift).atZone(zone).toInstant().toEpochMilli();
+                planned.endMillis = to.plusDays(shift).atZone(zone).toInstant().toEpochMilli();
+                planned.endsOnly = endsOnly[0] && Features.on(activity, Features.ENDS_ONLY);
+                for (long[] part : EndsOnly.parts(planned)) slots.add(new Conflicts.Slot(part[0], part[1]));
             }
             Conflicts.askThen(activity, Conflicts.find(activity, slots,
                     locInput.getText().toString(), isEdit ? existingEvent : null), saveNow);
@@ -2995,6 +3044,7 @@ public final class CalendarDialogs {
             }
             if (alarmOn[0] != baseAlarmOn[0]) return true;
             if (alarmOn[0] && alarmLead[0] != baseAlarmLead) return true;
+            if (endsOnly[0] != baseEndsOnly) return true;
             if (important[0] != baseImportant || repeat[0].freq != Repeat.NONE) return true;
             if (travel[0] != baseTravel || !editingNotion && links.changed()) return true;
             return !new HashSet<>(reminders).equals(baseReminders);
@@ -3339,6 +3389,13 @@ public final class CalendarDialogs {
         }
     }
 
+    private static String endsOnlyHint(java.time.LocalDateTime from, java.time.LocalDateTime to) {
+        if (!to.isAfter(from.plusHours(2))) return "超過 2 小時的行程才有差別：只顯示開頭和結尾各 1 小時";
+        java.time.format.DateTimeFormatter hm = java.time.format.DateTimeFormatter.ofPattern("HH:mm");
+        return "只顯示 " + hm.format(from) + "–" + hm.format(from.plusHours(1)) + " 和 "
+                + hm.format(to.minusHours(1)) + "–" + hm.format(to) + "，中間不顯示，也當成空檔";
+    }
+
     /** Changes only the time of a Google event; returns the id of the row that now holds it, or -1. */
     static long moveSystemEvent(Activity activity, CalendarEvent ev,
             CalendarDataRepository.SystemEventMeta sysMeta, int scope, boolean allDay,
@@ -3358,6 +3415,7 @@ public final class CalendarDialogs {
         boolean alarmWasOn = EventAlarmManager.isOn(activity, ev, sysMeta);
         int alarmLead = EventAlarmManager.lead(activity, ev, sysMeta);
         boolean wasImportant = ImportantEvents.isOn(activity, ev, sysMeta);
+        boolean wasEndsOnly = EndsOnly.isOn(activity, ev, sysMeta);
         TravelTime travel = TravelTime.of(activity, ev, sysMeta);
         List<Integer> existingRems = CalendarDataRepository.loadEventReminders(activity, ev.eventId);
         long resId = CalendarDataRepository.updateSystemEvent(
@@ -3373,6 +3431,7 @@ public final class CalendarDialogs {
             EventAlarmManager.set(activity, key, alarmWasOn, true);
             EventAlarmManager.setLead(activity, key, alarmWasOn ? alarmLead : 0);
             ImportantEvents.set(activity, key, wasImportant, true);
+            EndsOnly.set(activity, key, wasEndsOnly, true);
             TravelTime.set(activity, key, travel, location);
         }
         if (resId >= 0) {

@@ -103,6 +103,8 @@ public final class MultiDayTimelineView extends View {
         float roomEndMin = 1440f;
         final RectF hitRect = new RectF();
         final RectF statusRect = new RectF();
+        /** Of an event that shows only its first and its last hour: this is the last one. */
+        boolean lastHour;
 
         TimedBlock(CalendarEvent event, int col, float startMin, float endMin) {
             this.event = event;
@@ -1150,23 +1152,25 @@ public final class MultiDayTimelineView extends View {
             List<TimedBlock> dayList = new ArrayList<>();
             for (CalendarEvent ev : events) {
                 if (inStrip(ev)) continue;
-                if (ev.endMillis <= dayStartMs && ev.beginMillis < dayStartMs) continue;
-                if (ev.beginMillis >= dayEndMs) continue;
+                for (long[] part : EndsOnly.parts(ev)) {
+                    if (part[1] <= dayStartMs && part[0] < dayStartMs) continue;
+                    if (part[0] >= dayEndMs) continue;
 
-                long clampedStart = Math.max(dayStartMs, ev.beginMillis);
-                long rawEnd = ev.hasExplicitEnd && ev.endMillis > ev.beginMillis
-                        ? ev.endMillis
-                        : (ev.beginMillis + 3_600_000L);
-                // Real lengths, so that short events one after another do not count as overlapping.
-                long minLength = clearBlocks ? 60_000L : 1_500_000L;
-                long clampedEnd = Math.min(dayEndMs, Math.max(clampedStart + minLength, rawEnd));
+                    long clampedStart = Math.max(dayStartMs, part[0]);
+                    long rawEnd = ev.hasExplicitEnd && part[1] > part[0] ? part[1] : part[0] + 3_600_000L;
+                    // Real lengths, so that short events one after another do not count as overlapping.
+                    long minLength = clearBlocks ? 60_000L : 1_500_000L;
+                    long clampedEnd = Math.min(dayEndMs, Math.max(clampedStart + minLength, rawEnd));
 
-                LocalTime st = Instant.ofEpochMilli(clampedStart).atZone(zone).toLocalTime();
-                float startMin = st.getHour() * 60f + st.getMinute();
-                float durationMin = Math.max(clearBlocks ? 1f : 24f, (clampedEnd - clampedStart) / 60_000f);
-                float endMin = Math.min(1440f, startMin + durationMin);
+                    LocalTime st = Instant.ofEpochMilli(clampedStart).atZone(zone).toLocalTime();
+                    float startMin = st.getHour() * 60f + st.getMinute();
+                    float durationMin = Math.max(clearBlocks ? 1f : 24f, (clampedEnd - clampedStart) / 60_000f);
+                    float endMin = Math.min(1440f, startMin + durationMin);
 
-                dayList.add(new TimedBlock(ev, col, startMin, endMin));
+                    TimedBlock block = new TimedBlock(ev, col, startMin, endMin);
+                    block.lastHour = part[0] > ev.beginMillis;
+                    dayList.add(block);
+                }
             }
 
             dayList.sort((a, b) -> {
@@ -1183,6 +1187,14 @@ public final class MultiDayTimelineView extends View {
             if (clearBlocks) measureRoomBelow(dayList);
             timedBlocks.addAll(dayList);
         }
+    }
+
+    /** Also tells about the other end, as the time between is not drawn. */
+    private String endsOnlyTime(TimedBlock b) {
+        String begin = CalendarEvent.formatHm(b.event.beginMillis, zoneForDraw);
+        String end = CalendarEvent.formatHm(b.event.endMillis, zoneForDraw);
+        if (columnCount > 1) return b.lastHour ? "到 " + end : begin + " 起";
+        return b.lastHour ? "到 " + end + " 結束（" + begin + " 開始）" : begin + " 開始（到 " + end + "）";
     }
 
     private static boolean overlapsAny(List<AllDaySpan> lane, AllDaySpan span) {
@@ -1535,7 +1547,12 @@ public final class MultiDayTimelineView extends View {
                 } else {
                     int boxH = (int) (visibleH - dp(4.5f));
                     String body = b.event.shownTitle();
-                    if (columnCount == 1 && boxH > dp(28f)) {
+                    if (EndsOnly.isSplit(b.event) && boxH > dp(28f)) {
+                        body = body + "\n" + endsOnlyTime(b);
+                        if (!b.lastHour && !TextUtils.isEmpty(b.event.location) && boxH > dp(46f)) {
+                            body = body + "\n📍 " + b.event.location.trim();
+                        }
+                    } else if (columnCount == 1 && boxH > dp(28f)) {
                         body = b.event.shownTitle() + "\n" + b.event.formatTimeRange(zoneForDraw);
                         if (!TextUtils.isEmpty(b.event.location) && boxH > dp(46f)) {
                             body = body + "\n📍 " + b.event.location.trim();
