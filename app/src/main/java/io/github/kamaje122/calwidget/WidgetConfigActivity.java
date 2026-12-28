@@ -173,6 +173,8 @@ public class WidgetConfigActivity extends Activity {
             pendingInstallApk = null;
             AppUpdater.promptInstallApk(this, apk);
         }
+        AppUpdater.setInstallProblemListener(this::showInstallProblem);
+        showInstallProblem();
         CalendarWidgetProvider.requestSync(this, CalendarWidgetProvider.SYNC_ON_TOUCH_MS);
         CalendarWidgetProvider.updateAll(this);
         rebuildAll();
@@ -194,6 +196,12 @@ public class WidgetConfigActivity extends Activity {
                 }
             });
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        AppUpdater.setInstallProblemListener(null);
+        super.onDestroy();
     }
 
     @Override
@@ -2499,6 +2507,13 @@ public class WidgetConfigActivity extends Activity {
                 }
             }
         });
+    }
+
+    private void showInstallProblem() {
+        String problem = AppUpdater.takeInstallProblem();
+        if (problem == null) return;
+        updateStatusMessage = problem;
+        if (activeTab == TAB_SYNC_UPDATE) rebuildActiveTabBody();
     }
 
     private void startDownloadAndInstall() {

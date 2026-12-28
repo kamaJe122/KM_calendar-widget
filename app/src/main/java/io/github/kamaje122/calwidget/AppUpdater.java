@@ -329,6 +329,25 @@ public final class AppUpdater {
         }
     }
 
+    /** Why the last update did not go in, until the settings screen has shown it. */
+    private static String installProblem;
+    private static Runnable installProblemListener;
+
+    static void reportInstallProblem(String text) {
+        installProblem = text;
+        if (installProblemListener != null) installProblemListener.run();
+    }
+
+    static String takeInstallProblem() {
+        String text = installProblem;
+        installProblem = null;
+        return text;
+    }
+
+    static void setInstallProblemListener(Runnable listener) {
+        installProblemListener = listener;
+    }
+
     /** Hands the file to the phone's own installer. */
     static void openWithInstaller(Context context, File apkFile) {
         Uri apkUri = ApkFileProvider.getUriForFile(context, apkFile);
