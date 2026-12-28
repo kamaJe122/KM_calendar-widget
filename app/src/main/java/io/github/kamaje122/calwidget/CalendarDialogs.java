@@ -1753,6 +1753,8 @@ public final class CalendarDialogs {
             String place = locInput.getText().toString().trim();
             boolean exact = address[0] != null && !address[0].map.isEmpty() && place.equals(address[0].text);
             TravelTime.pick(activity, palette, travel[0], place, exact ? address[0].map : place,
+                    startDate[0].atTime(startTime[0]).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(),
+                    isEdit ? existingEvent : null,
                     targetNotion[0] && Features.on(activity, Features.TRAVEL_NOTION) ? links.travelProp() : "",
                     picked -> {
                         travel[0] = picked;

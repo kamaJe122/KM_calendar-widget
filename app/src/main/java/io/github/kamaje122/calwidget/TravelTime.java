@@ -29,10 +29,20 @@ final class TravelTime {
 
     final int travel;
     final int prep;
+    /** Where the way was looked up from; empty when the user filled in the minutes. */
+    final String from;
+    /** How it was looked up, an index in {@link Routes#MODES}. */
+    final int mode;
 
     TravelTime(int travel, int prep) {
+        this(travel, prep, "", 0);
+    }
+
+    TravelTime(int travel, int prep, String from, int mode) {
         this.travel = Math.max(0, Math.min(MAX, travel));
         this.prep = Math.max(0, Math.min(MAX, prep));
+        this.from = from;
+        this.mode = Math.max(0, Math.min(Routes.MODES.length - 1, mode));
     }
 
     int total() {
@@ -53,8 +63,9 @@ final class TravelTime {
     }
 
     private static TravelTime parse(String s) {
-        String[] p = s.split(",");
-        return new TravelTime(Integer.parseInt(p[0]), Integer.parseInt(p[1]));
+        String[] p = s.split(",", 4);
+        return p.length < 4 ? new TravelTime(Integer.parseInt(p[0]), Integer.parseInt(p[1]))
+                : new TravelTime(Integer.parseInt(p[0]), Integer.parseInt(p[1]), p[3], Integer.parseInt(p[2]));
     }
 
     static TravelTime of(Context context, CalendarEvent ev, CalendarDataRepository.SystemEventMeta meta) {
@@ -73,7 +84,7 @@ final class TravelTime {
         if (saved != null) {
             TravelTime t = parse(saved);
             // Changed in Notion since: the newer way there counts, the preparation stays.
-            return notion > 0 && notion != t.travel && t.total() > 0 ? new TravelTime(notion, t.prep) : t;
+            return notion > 0 && notion != t.travel && t.total() > 0 ? new TravelTime(notion, t.prep, t.from, t.mode) : t;
         }
         return notion > 0 ? new TravelTime(notion, 0) : null;
     }
@@ -90,7 +101,7 @@ final class TravelTime {
     static void set(Context context, String key, TravelTime t, String place) {
         SharedPreferences.Editor e = sp(context).edit();
         if (t == null) e.remove(KEY_EVENT + key);
-        else e.putString(KEY_EVENT + key, t.travel + "," + t.prep);
+        else e.putString(KEY_EVENT + key, t.travel + "," + t.prep + (t.from.isEmpty() ? "" : "," + t.mode + "," + t.from));
         String where = Conflicts.normal(place);
         if (t != null && t.travel > 0 && !where.isEmpty()) {
             e.putInt(KEY_PLACE + where, t.travel).putInt(KEY_PREP, t.prep);
@@ -104,8 +115,12 @@ final class TravelTime {
         return where.isEmpty() ? 0 : sp(context).getInt(KEY_PLACE + where, 0);
     }
 
+    /**
+     * @param startMillis when the event begins
+     * @param except      the event that is edited, or null for a new one
+     */
     static void pick(Activity activity, AppTheme.Palette palette, TravelTime current, String place, String mapTarget,
-                     String notionColumn, Consumer<TravelTime> onPicked) {
+                     long startMillis, CalendarEvent except, String notionColumn, Consumer<TravelTime> onPicked) {
         int last = lastTimeTo(activity, place);
         final int[] value = {current != null ? current.travel : last > 0 ? last : 30,
                 current != null ? current.prep : sp(activity).getInt(KEY_PREP, 0)};
@@ -116,6 +131,13 @@ final class TravelTime {
         TextView total = RepeatDialog.text(activity, palette, 15f, true);
         String[] names = {"路程", "停車、搬東西、準備"};
         final Runnable[] draw = new Runnable[1];
+        final boolean onMap = !place.trim().isEmpty() && MapLinks.opensMap(place);
+        final TravelLookup lookup = onMap && GoogleMaps.isReady(activity)
+                ? new TravelLookup(activity, palette, current, mapTarget.isEmpty() ? place : mapTarget, startMillis,
+                except, () -> value[0] + value[1], minutes -> {
+            value[0] = minutes;
+            draw[0].run();
+        }) : null;
         TextView[] shown = new TextView[2];
         FlowRow[] rows = new FlowRow[2];
         List<String> labels = Arrays.asList("0", "10 分", "15 分", "20 分", "30 分", "45 分", "1 小時", "1.5 小時");
@@ -140,6 +162,7 @@ final class TravelTime {
                 draw[0].run();
             });
             box.addView(rows[i], RepeatDialog.margins(activity, 8));
+            if (i == 0 && lookup != null) box.addView(lookup.view, RepeatDialog.margins(activity, 12));
         }
         draw[0] = () -> {
             for (int i = 0; i < 2; i++) {
@@ -151,7 +174,7 @@ final class TravelTime {
         };
         draw[0].run();
         box.addView(total, RepeatDialog.margins(activity, 16));
-        if (!place.trim().isEmpty() && MapLinks.opensMap(place)) {
+        if (onMap) {
             TextView check = CalendarDialogs.makeChipButton(activity, "用 Google 地圖看要多久",
                     palette.textPrimary, palette.chipBg, 14f);
             check.setPadding(CalendarDialogs.dp(activity, 14), 0, CalendarDialogs.dp(activity, 14), 0);
@@ -160,10 +183,28 @@ final class TravelTime {
                     java.util.Collections.singletonList(mapTarget.isEmpty() ? place : mapTarget), false));
             FlowRow one = new FlowRow(activity);
             one.addView(check);
+            if (lookup == null) {
+                TextView auto = CalendarDialogs.makeChipButton(activity, "自動查路程…",
+                        palette.textPrimary, palette.chipBg, 14f);
+                auto.setPadding(CalendarDialogs.dp(activity, 14), 0, CalendarDialogs.dp(activity, 14), 0);
+                auto.setMinHeight(CalendarDialogs.dp(activity, 42));
+                auto.setOnClickListener(v -> new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
+                        .setTitle("自動查路程")
+                        .setMessage("在設定貼上 Google 地圖金鑰（免費、不用信用卡），之後打開出門提醒就會自動填好路程，"
+                                + "出門前還會再看一次路況。\n\n正在編輯的行程會留著，設定好再回來就可以。")
+                        .setPositiveButton("去設定", (d, w) -> activity.startActivity(
+                                new android.content.Intent(activity, WidgetConfigActivity.class).putExtra(
+                                        WidgetConfigActivity.EXTRA_INITIAL_TAB, WidgetConfigActivity.TAB_SYNC_UPDATE)))
+                        .setNegativeButton("先不用", null)
+                        .show());
+                one.addView(auto);
+            }
             box.addView(one, RepeatDialog.margins(activity, 10));
         }
         TextView hint = RepeatDialog.text(activity, palette, 12.5f, false);
-        hint.setText("App 讀不到 Google 地圖的路況，請看完再填；同一個地址下次會自動帶入。"
+        hint.setText((lookup == null ? "請看完 Google 地圖再填；同一個地址下次會自動帶入。"
+                : Features.on(activity, Features.TRAVEL_LIVE)
+                ? "查到的路程可以再改。出門前會再看一次路況，塞車就提早通知。" : "查到的路程可以再改。")
                 + (notionColumn.isEmpty() ? "" : "\n路程也會寫進 Notion 的「" + notionColumn + "」欄位（分鐘）。"));
         box.addView(hint, RepeatDialog.margins(activity, 10));
 
@@ -172,11 +213,14 @@ final class TravelTime {
         AlertDialog.Builder b = new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
                 .setTitle("出門提醒")
                 .setView(scroll)
-                .setPositiveButton("完成", (d, w) -> onPicked.accept(new TravelTime(value[0], value[1])))
+                .setPositiveButton("完成", (d, w) -> onPicked.accept(
+                        lookup == null ? new TravelTime(value[0], value[1])
+                                : new TravelTime(value[0], value[1], lookup.usedFrom(), lookup.usedMode())))
                 .setNegativeButton("取消", null);
         if (current != null && current.total() > 0) {
             b.setNeutralButton("不提醒", (d, w) -> onPicked.accept(new TravelTime(0, 0)));
         }
-        b.show();
+        AlertDialog dialog = b.show();
+        if (lookup != null) lookup.start(dialog, current == null || current.travel == 0);
     }
 }

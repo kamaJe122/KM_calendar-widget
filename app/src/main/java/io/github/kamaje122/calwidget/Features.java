@@ -101,6 +101,8 @@ final class Features {
 
     static final Item TRAVEL = add("travel", GROUP_REMIND, "出門提醒",
             "行程裡填路程和準備時間，時間到通知「該出門了」。", true);
+    static final Item TRAVEL_LIVE = add("travelLive", GROUP_REMIND, "出門前再看一次路況",
+            "路程是自動查的行程，出門前 45 分和 20 分各查一次，塞車就提早通知。要先在「同步更新」貼上 Google 地圖金鑰。", true);
     static final Item FIRST_EVENT = add("firstEvent", GROUP_REMIND, "每天第一個行程前固定提醒",
             "不用一筆一筆設定。提前多久可以在上面選。", false);
     static final Item IMPORTANT = add("important", GROUP_REMIND, "「重要行程」選項",
