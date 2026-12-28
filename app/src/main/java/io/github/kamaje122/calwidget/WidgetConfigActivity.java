@@ -104,6 +104,8 @@ public class WidgetConfigActivity extends Activity {
     // Collapsible Notion token section when already connected (eliminates visual clutter!)
     private boolean notionTokenSectionExpanded = false;
     private String draftNotionToken = null;
+    private String mapsStatus = "";
+    private boolean testingMaps;
     private String transientNotionMessage = null;
 
     // OTA Updater state
@@ -1701,6 +1703,8 @@ public class WidgetConfigActivity extends Activity {
         }
         bodyContent.addView(notionCard);
 
+        addGoogleMapsCard();
+
         // 3. GitHub In-App Updater Card
         LinearLayout updCard = makeCard();
         updCard.addView(makeCardTitle("🚀 App 內版本更新（GitHub Releases）"));
@@ -1750,6 +1754,90 @@ public class WidgetConfigActivity extends Activity {
                 () -> startActivity(new Intent(this, PermissionsActivity.class)));
         permCard.addView(permBtns);
         bodyContent.addView(permCard);
+    }
+
+    private void addGoogleMapsCard() {
+        boolean ready = GoogleMaps.isReady(this);
+        LinearLayout card = makeCard();
+        card.addView(makeCardTitle("🗺️ Google 地圖：自動查路程"));
+        TextView status = makeSubtleNote(!mapsStatus.isEmpty() ? mapsStatus
+                : ready ? "✅ 已經設定好。今天查了 " + GoogleMaps.askedToday(this) + " 次（免費金鑰每天 "
+                + GoogleMaps.FREE_PER_DAY + " 次）。"
+                : "⚪ 還沒設定。貼上金鑰後，行程的「出門提醒」會自動填好路程，出門前還會再看一次路況，塞車就提早通知。");
+        status.setTextColor(palette.textPrimary);
+        card.addView(status);
+        if (!ready) {
+            card.addView(makeSubtleNote("1. 按「取得免費金鑰」，用你的 Gmail 登入，建立 Maps Demo Key（不用信用卡）\n"
+                    + "2. 複製金鑰，貼到下面\n3. 按「儲存並測試」"));
+        }
+
+        EditText keyInput = mapsInput("貼上金鑰（AIza…）", GoogleMaps.key(this),
+                InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        card.addView(keyInput);
+        card.addView(makeSubtleNote("平常從哪裡出發（家裡或公司的地址，可以晚點再填）"));
+        EditText homeInput = mapsInput("例如：台中市西屯區台灣大道三段 99 號", GoogleMaps.home(this),
+                InputType.TYPE_TEXT_VARIATION_POSTAL_ADDRESS);
+        card.addView(homeInput);
+
+        LinearLayout buttons = makeEqualRow();
+        buttons.setPadding(0, dp(8), 0, 0);
+        addEqualButton(buttons, "取得免費金鑰", false, () -> openUrl(GoogleMaps.KEY_PAGE));
+        addEqualButton(buttons, testingMaps ? "測試中…" : "儲存並測試", true, () -> {
+            if (testingMaps) return;
+            GoogleMaps.setKey(this, keyInput.getText().toString());
+            GoogleMaps.setHome(this, homeInput.getText().toString());
+            if (GoogleMaps.isReady(this)) {
+                testMaps();
+            } else {
+                Toast.makeText(this, "請先貼上金鑰", Toast.LENGTH_SHORT).show();
+            }
+        });
+        if (ready) {
+            addEqualButton(buttons, "移除金鑰", false, () -> {
+                GoogleMaps.setKey(this, "");
+                mapsStatus = "";
+                rebuildActiveTabBody();
+            });
+        }
+        card.addView(buttons);
+        card.addView(makeSubtleNote("金鑰只存在手機裡，只會傳給 Google 地圖。路程和路況來自 Google Maps。"
+                + "查不到或次數用完時，還是可以自己填分鐘。"));
+        bodyContent.addView(card);
+    }
+
+    private EditText mapsInput(String hint, String text, int type) {
+        EditText input = new EditText(this);
+        input.setHint(hint);
+        input.setText(text);
+        input.setTextSize(13.5f);
+        input.setTextColor(palette.textPrimary);
+        input.setHintTextColor(palette.textDim);
+        input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | type);
+        return input;
+    }
+
+    private void testMaps() {
+        testingMaps = true;
+        mapsStatus = "正在問 Google 地圖…";
+        rebuildActiveTabBody();
+        new Thread(() -> {
+            String result;
+            try {
+                MapsMcp.Way way = GoogleMaps.tryKey(this);
+                result = "✅ 可以用了。測試：台北車站走到台北 101 約 " + TravelTime.minutes(way.minutes())
+                        + "，" + TravelLookup.kilometers(way.meters) + "。";
+                EventReminderManager.scheduleAsync(this);
+            } catch (MapsMcp.Failure e) {
+                result = "⚠️ " + e.getMessage();
+            }
+            final String shown = result;
+            runOnUiThread(() -> {
+                testingMaps = false;
+                mapsStatus = shown;
+                if (!isDestroyed() && activeTab == TAB_SYNC_UPDATE) rebuildActiveTabBody();
+            });
+        }).start();
     }
 
     private String buildGoogleDirectStatusText(boolean connected) {

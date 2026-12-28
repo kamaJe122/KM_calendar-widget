@@ -2,12 +2,15 @@
 <!-- Event ids differ between phones, so restored alarms could ring for the wrong event. -->
 <data-extraction-rules>
     <cloud-backup>
+        <!-- Holds the user's own Google Maps key, which stays on the phone. -->
+        <exclude domain="sharedpref" path="km_maps.xml" />
         <exclude domain="sharedpref" path="km_event_alarms.xml" />
         <exclude domain="sharedpref" path="km_important.xml" />
         <exclude domain="sharedpref" path="km_recent_edits.xml" />
         <exclude domain="sharedpref" path="km_timers.xml" />
         <exclude domain="sharedpref" path="km_meeting_links.xml" />
         <exclude domain="sharedpref" path="km_travel.xml" />
+        <exclude domain="sharedpref" path="km_leave_traffic.xml" />
         <exclude domain="sharedpref" path="km_route.xml" />
         <exclude domain="sharedpref" path="km_notion_links.xml" />
         <exclude domain="sharedpref" path="km_attachments.xml" />
@@ -20,6 +23,7 @@
         <exclude domain="sharedpref" path="km_timers.xml" />
         <exclude domain="sharedpref" path="km_meeting_links.xml" />
         <exclude domain="sharedpref" path="km_travel.xml" />
+        <exclude domain="sharedpref" path="km_leave_traffic.xml" />
         <exclude domain="sharedpref" path="km_route.xml" />
         <exclude domain="sharedpref" path="km_notion_links.xml" />
         <exclude domain="sharedpref" path="km_attachments.xml" />

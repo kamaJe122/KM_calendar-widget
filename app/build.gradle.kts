@@ -26,8 +26,8 @@ android {
         applicationId = "io.github.kamaje122.calwidget"
         minSdk = 31
         targetSdk = 36
-        versionCode = 65
-        versionName = "3.33.1"
+        versionCode = 66
+        versionName = "3.34.0"
     }
 
     signingConfigs {
@@ -66,6 +66,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+
     lint {
         checkReleaseBuilds = false
         abortOnError = false
@@ -75,4 +79,8 @@ android {
 dependencies {
     // Google Identity Services AuthorizationClient for 1-tap direct Google Calendar REST API v3 OAuth
     implementation("com.google.android.gms:play-services-auth:21.5.1")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    testImplementation("org.robolectric:robolectric:4.14.1")
 }

@@ -110,6 +110,16 @@ public final class EventReminderManager {
 
     /** Runs synchronously (for BroadcastReceiver goAsync() workers). */
     public static void evaluateAndScheduleSync(Context context) {
+        // What is due now does not wait for the network.
+        List<LeaveTraffic.Check> traffic = new ArrayList<>();
+        evaluate(context, traffic);
+        if (traffic.isEmpty()) return;
+        LeaveTraffic.look(context, traffic);
+        evaluate(context, new ArrayList<>());
+    }
+
+    /** @param traffic takes the events whose traffic has to be looked at now */
+    private static synchronized void evaluate(Context context, List<LeaveTraffic.Check> traffic) {
         // Event alarms are independent of the reminder-notification setting below.
         EventAlarmManager.scheduleSync(context);
         ensureChannel(context);
@@ -213,9 +223,25 @@ public final class EventReminderManager {
             }
             if (effectiveEnd < now) continue;
 
+            LeaveTraffic.Seen seen = null;
+            if (travel != null && LeaveTraffic.isOn(context, ev, travel)
+                    && !firedMap.containsKey(buildDedupKey(ev, anchorMillis, LEAVE_OFFSET + travel.total()))) {
+                seen = LeaveTraffic.seen(context, ev, travel);
+                long leaveAt = anchorMillis - travel.total() * 60_000L;
+                long look = LeaveTraffic.nextCheck(leaveAt, seen == null ? 0L : seen.checkedAt, now);
+                if (look == 0L) {
+                    traffic.add(new LeaveTraffic.Check(ev, travel));
+                    look = LeaveTraffic.nextCheck(leaveAt, now, now);
+                }
+                nextWakeupMillis = Math.min(nextWakeupMillis, look);
+            }
+
             for (Integer minBefore : offsets) {
                 if (minBefore == null) continue;
                 long triggerAt = anchorMillis - minutesOf(minBefore) * 60_000L;
+                if (minBefore >= LEAVE_OFFSET && travel != null) {
+                    triggerAt = LeaveTraffic.leaveAt(triggerAt, travel.travel, seen);
+                }
                 String key = buildDedupKey(ev, anchorMillis, minBefore);
                 if (firedMap.containsKey(key)) continue;
 
@@ -500,8 +526,12 @@ public final class EventReminderManager {
         String timeLine = formatCompactTimeRange(ev, zone);
         if (leave != null) {
             title = "該出門了：" + title;
-            timeLine += "（路程 " + TravelTime.minutes(leave.travel)
-                    + (leave.prep > 0 ? "＋準備 " + TravelTime.minutes(leave.prep) : "") + "）";
+            LeaveTraffic.Seen seen = LeaveTraffic.isOn(context, ev, leave) ? LeaveTraffic.seen(context, ev, leave) : null;
+            boolean jam = seen != null && seen.minutes > leave.travel;
+            timeLine += "（" + (jam ? "現在路況要 " + TravelTime.minutes(seen.minutes) + "，平常 " : "路程 ")
+                    + TravelTime.minutes(leave.travel)
+                    + (leave.prep > 0 ? "＋準備 " + TravelTime.minutes(leave.prep) : "") + "）"
+                    + (seen != null && seen.minutes > 0 ? " Google Maps" : "");
         }
         String detail = resolveDetailLine(ev);
         boolean stays = isWaiting(context, ev, whenMillis);
