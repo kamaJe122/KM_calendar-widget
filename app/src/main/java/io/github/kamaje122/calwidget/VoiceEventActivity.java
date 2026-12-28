@@ -318,8 +318,8 @@ public class VoiceEventActivity extends Activity {
         row.setBackground(CalendarDialogs.roundedBg(palette.isDark ? palette.bgCanvas : palette.bgCellOutsideMonth, dp(14)));
         row.setClipToOutline(true);
         View stripe = new View(this);
-        stripe.setBackgroundColor(AppTheme.displayEventColor(
-                dest < 0 ? palette.todayFill : destinations.get(dest).color, palette));
+        stripe.setBackground(CalendarDialogs.roundedBg(AppTheme.displayEventColor(
+                dest < 0 ? palette.todayFill : destinations.get(dest).color, palette), 0));
         row.addView(stripe, new LinearLayout.LayoutParams(dp(5), ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout col = new LinearLayout(this);

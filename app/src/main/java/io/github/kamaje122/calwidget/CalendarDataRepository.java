@@ -266,11 +266,10 @@ public final class CalendarDataRepository {
         return out;
     }
 
-    /** Gold, and colors that go well with it. */
+    /** Gold, colors that go well with it, white and black. */
     static List<EventColorOption> frostedChoices() {
         List<EventColorOption> out = new ArrayList<>();
-        for (int c : FrostedColor.GOLDS) out.add(new EventColorOption("", c, FrostedColor.name(c)));
-        for (int c : FrostedColor.PARTNERS) out.add(new EventColorOption("", c, FrostedColor.name(c)));
+        for (int c : FrostedColor.ALL) out.add(new EventColorOption("", c, FrostedColor.name(c)));
         return out;
     }
 

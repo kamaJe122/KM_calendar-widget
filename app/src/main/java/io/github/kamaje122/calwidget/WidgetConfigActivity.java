@@ -1331,6 +1331,7 @@ public class WidgetConfigActivity extends Activity {
         GradientDrawable dotBg = new GradientDrawable();
         dotBg.setShape(GradientDrawable.OVAL);
         dotBg.setColor(AppTheme.displayEventColor(color, palette));
+        FrostedColor.outline(dotBg, AppTheme.displayEventColor(color, palette));
         dot.setBackground(dotBg);
         row.addView(dot, new LinearLayout.LayoutParams(dp(12), dp(12)));
 

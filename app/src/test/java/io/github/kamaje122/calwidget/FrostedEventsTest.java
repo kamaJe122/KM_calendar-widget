@@ -168,7 +168,7 @@ public class FrostedEventsTest {
             assertFalse(o.name, FrostedColor.is(o.color));
         }
         List<CalendarDataRepository.EventColorOption> google = choices();
-        assertEquals(18, google.size());
+        assertEquals(20, google.size());
         assertEquals("5", google.get(3).colorKey);
         assertEquals("a color of Google keeps its own option", google.get(3),
                 CalendarDataRepository.findColor(google, "5", FakeCalendar.COLORS[5], ""));

@@ -66,12 +66,15 @@ final class ColorPicker {
         }
         List<CalendarDataRepository.EventColorOption> golds = new ArrayList<>();
         List<CalendarDataRepository.EventColorOption> partners = new ArrayList<>();
+        List<CalendarDataRepository.EventColorOption> neutrals = new ArrayList<>();
         List<CalendarDataRepository.EventColorOption> others = new ArrayList<>();
         for (CalendarDataRepository.EventColorOption o : colors) {
-            (FrostedColor.isGold(o.color) ? golds : FrostedColor.is(o.color) ? partners : others).add(o);
+            int group = FrostedColor.group(o.color);
+            (group == 0 ? golds : group == 1 ? partners : group == 2 ? neutrals : others).add(o);
         }
         addGroup(activity, palette, box, "金色毛玻璃", golds, currentColor, pick);
         addGroup(activity, palette, box, "和金色很搭的毛玻璃", partners, currentColor, pick);
+        addGroup(activity, palette, box, "白色和黑色", neutrals, currentColor, pick);
         addGroup(activity, palette, box, "其他顏色", others, currentColor, pick);
         dialog.show();
     }

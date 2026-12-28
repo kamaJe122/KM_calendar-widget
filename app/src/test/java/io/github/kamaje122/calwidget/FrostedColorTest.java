@@ -12,6 +12,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.graphics.drawable.GradientDrawable;
 import android.view.View;
 import android.view.ViewGroup;
 
@@ -29,7 +30,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/** Gold and its partners: colors for lists and events that look like frosted glass. */
+/** Gold and its partners, white and black: colors for lists and events that look like frosted glass. */
 @RunWith(RobolectricTestRunner.class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = 35, qualifiers = "zh-rTW-w411dp-h891dp-420dpi")
@@ -98,6 +99,52 @@ public class FrostedColorTest {
         FrostedColor.block(canvas, new RectF(20, 20, 280, 180), 12f, color, AppTheme.displayEventColor(color, p), p,
                 false, 2.6f, new Paint(Paint.ANTI_ALIAS_FLAG));
         return b;
+    }
+
+    /** White on a white day, black on a black one: also when it is in the past, and as a small patch. */
+    @Test
+    public void whiteAndBlackStandOut() {
+        for (int mode : new int[]{AppPrefs.THEME_LIGHT, AppPrefs.THEME_DARK}) {
+            AppPrefs.setThemeMode(app, mode);
+            AppTheme.Palette p = AppTheme.of(app);
+            for (int color : new int[]{FrostedColor.WHITE, FrostedColor.BLACK}) {
+                for (int behind : new int[]{p.bgCell, p.bgCanvas, p.bgCellOutsideMonth}) {
+                    String what = CalendarDataRepository.colorName(color) + (p.isDark ? " 深色 " : " 淺色 ");
+                    assertTrue(what, edge(block(color, p, behind), behind) > 1.5);
+
+                    Bitmap past = paper(behind);
+                    FrostedColor.block(new Canvas(past), new RectF(20, 20, 280, 180), 12f, color,
+                            AppTheme.pastPillColor(color, p), p, true, 2.6f, new Paint(Paint.ANTI_ALIAS_FLAG));
+                    assertTrue(what + "過去", edge(past, behind) > 1.5);
+
+                    Bitmap patch = paper(behind);
+                    GradientDrawable shape = CalendarDialogs.roundedBg(color, 12);
+                    shape.setBounds(20, 20, 280, 180);
+                    shape.draw(new Canvas(patch));
+                    assertTrue(what + "色塊", edge(patch, behind) > 1.5);
+                }
+            }
+        }
+    }
+
+    private static Bitmap paper(int color) {
+        Bitmap b = Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888);
+        b.eraseColor(color);
+        return b;
+    }
+
+    /** How clearly the left edge can be seen. */
+    private static double edge(Bitmap b, int behind) {
+        double best = 1;
+        for (int x = 18; x < 26; x++) best = Math.max(best, contrast(behind, b.getPixel(x, 100)));
+        return best;
+    }
+
+    @Test
+    public void googleGetsGraphiteForWhiteAndBlack() {
+        for (int color : new int[]{FrostedColor.WHITE, FrostedColor.BLACK}) {
+            assertEquals("石墨灰", CalendarDataRepository.googleColorName(FrostedColor.googleKey(color)));
+        }
     }
 
     /** The light on the glass must not swallow the text of an event. */
