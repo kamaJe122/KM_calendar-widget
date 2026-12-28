@@ -50,6 +50,10 @@ final class Features {
     static final Item PLAIN_NOTES = add("plainNotes", GROUP_DISPLAY, "網頁格式的說明排成一般文字",
             "關閉後會看到 <b> 這類原始符號。", true);
 
+    static final Item ENDS_ONLY = add("endsOnly", GROUP_DISPLAY, "「只看頭尾」選項",
+            "行程裡多一個開關：時間表只畫開頭和結尾各一小時，中間不顯示，也當成空檔。"
+                    + "關閉後，所有行程都畫完整的時間。", true);
+
     static final Item TITLE_RULES = add("titleRules", GROUP_DISPLAY, "標題規則",
             "標題裡有「大夜」「小明」這類字時，自動換顏色或加圖示。側邊欄 → 標題規則 可以修改。", true);
 

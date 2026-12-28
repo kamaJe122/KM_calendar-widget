@@ -199,6 +199,14 @@ public class MainActivity extends Activity {
         }
     };
 
+    private final WhenUntouched whenUntouched = new WhenUntouched();
+
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
+        whenUntouched.onTouch(ev);
+        return super.dispatchTouchEvent(ev);
+    }
+
     private final CalendarSyncEngine.StatusListener syncStatusListener =
             new CalendarSyncEngine.StatusListener() {
                 @Override
@@ -209,7 +217,9 @@ public class MainActivity extends Activity {
                 @Override
                 public void onSyncCompleted() {
                     reloadCalendarData();
-                    rebuildDrawerContent();
+                    whenUntouched.run(() -> {
+                        if (!isFinishing() && !isDestroyed()) rebuildDrawerContent();
+                    });
                 }
             };
 
@@ -1244,6 +1254,8 @@ public class MainActivity extends Activity {
                         }
                         refreshShortcutModeStrip();
                         reloadCalendarData();
+                        // The drawer is built again by onSyncCompleted.
+                        if (checked) ListSync.afterTicked(MainActivity.this, Collections.singletonList(row), null);
                     }
 
                     @Override
@@ -1265,6 +1277,7 @@ public class MainActivity extends Activity {
                         setActiveCalendarKeysHidden(keys, !checked);
                         refreshShortcutModeStrip();
                         reloadCalendarData();
+                        if (checked) ListSync.afterTicked(MainActivity.this, groupRows, null);
                     }
 
                     @Override

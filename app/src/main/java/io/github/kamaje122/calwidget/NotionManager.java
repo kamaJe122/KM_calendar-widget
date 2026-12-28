@@ -36,7 +36,9 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -89,6 +91,13 @@ public final class NotionManager {
 
     private static final String CACHE_FILE_NAME = "notion_cache_v2.json";
     private static final String API_BASE = "https://api.notion.com/v1";
+
+    /** Answers in place of Notion. Only tests set it. */
+    interface Server {
+        HttpResult answer(String method, String path, String body) throws Exception;
+    }
+
+    static Server testServer;
     private static final String NOTION_VERSION_PRIMARY = "2026-03-11";
     private static final String NOTION_VERSION_FALLBACK = "2025-09-03";
     private static final String NOTION_VERSION_LEGACY = "2022-06-28";
@@ -229,6 +238,8 @@ public final class NotionManager {
         public final String layoutHint;
         public final int defaultColorIndex;
         public final boolean customAdded;
+        /** Stays the same when the column is renamed; empty when it is not known. */
+        String endDatePropId = "";
 
         NotionSource(String sourceKey, String dataSourceId, String databaseId, String viewId,
                      String viewType, String displayName, String shortLabel, String iconEmoji,
@@ -265,6 +276,26 @@ public final class NotionManager {
             this.layoutHint = layoutHint == null ? "" : layoutHint;
             this.defaultColorIndex = defaultColorIndex;
             this.customAdded = customAdded;
+        }
+
+        private NotionSource withFilter(String filterJson, String filterSummary, String filterDetail) {
+            return changed(displayName, shortLabel, datePropName, endDatePropName,
+                    filterJson, filterSummary, filterDetail, customAdded);
+        }
+
+        private NotionSource asCustomAdded() {
+            return changed(displayName, shortLabel, datePropName, endDatePropName,
+                    filterJson, filterSummary, filterDetail, true);
+        }
+
+        private NotionSource changed(String displayName, String shortLabel, String datePropName,
+                                     String endDatePropName, String filterJson, String filterSummary,
+                                     String filterDetail, boolean customAdded) {
+            NotionSource s = new NotionSource(sourceKey, dataSourceId, databaseId, viewId, viewType, viewEmoji,
+                    displayName, shortLabel, iconEmoji, datePropId, datePropName, datePropType, endDatePropName,
+                    filterJson, filterSummary, filterDetail, layoutHint, defaultColorIndex, customAdded);
+            s.endDatePropId = endDatePropId;
+            return s;
         }
 
         public boolean isDateColumnSource() {
@@ -441,8 +472,12 @@ public final class NotionManager {
         prefs(context).edit().putString(KEY_TOKEN, clean).apply();
     }
 
-    public static void clearAccount(Context context) {
+    public static synchronized void clearAccount(Context context) {
         prefs(context).edit().clear().apply();
+        RECENT_PAGES.clear();
+        RECENT_LISTS.clear();
+        DS_SCHEMA_MEM_CACHE.clear();
+        COLUMN_IDS.clear();
         File f = new File(context.getFilesDir(), CACHE_FILE_NAME);
         if (f.exists()) f.delete();
         cachedFileMtime = -1L;
@@ -971,12 +1006,7 @@ public final class NotionManager {
                         boolean wasUrlAdded = urlAddedDsIds.contains(dsId);
                         if (wasUrlAdded) {
                             for (NotionSource s : built.sources) {
-                                discoveredSources.add(new NotionSource(
-                                        s.sourceKey, s.dataSourceId, s.databaseId, s.viewId,
-                                        s.viewType, s.viewEmoji, s.displayName, s.shortLabel,
-                                        s.iconEmoji, s.datePropId, s.datePropName, s.datePropType,
-                                        s.endDatePropName, s.filterJson, s.filterSummary,
-                                        s.filterDetail, s.layoutHint, s.defaultColorIndex, true));
+                                discoveredSources.add(s.asCustomAdded());
                             }
                         } else {
                             discoveredSources.addAll(built.sources);
@@ -1010,6 +1040,7 @@ public final class NotionManager {
                 }
 
                 // 3. Query events for all NotionSources visible on at least one widget
+                refreshStatusStages(appContext, token, discoveredSources, false, true);
                 QueryBatchResult qRes = queryEventsForSources(
                         appContext, token, ownerUserId, discoveredSources,
                         oldCache != null ? oldCache.events : Collections.emptyList());
@@ -1162,12 +1193,7 @@ public final class NotionManager {
                         existingDsIds.add(normalizeUuid(built.meta.dataSourceId));
                     }
                     for (NotionSource s : built.sources) {
-                        NotionSource asCustom = new NotionSource(
-                                s.sourceKey, s.dataSourceId, s.databaseId, s.viewId,
-                                s.viewType, s.viewEmoji, s.displayName, s.shortLabel,
-                                s.iconEmoji, s.datePropId, s.datePropName, s.datePropType,
-                                s.endDatePropName, s.filterJson, s.filterSummary,
-                                s.filterDetail, s.layoutHint, s.defaultColorIndex, true);
+                        NotionSource asCustom = s.asCustomAdded();
                         if (existingKeys.add(asCustom.sourceKey)) {
                             sources.add(asCustom);
                             addedCount++;
@@ -1181,6 +1207,7 @@ public final class NotionManager {
                 }
 
                 String ownerUserId = prefs(appContext).getString(KEY_OWNER_USER_ID, "");
+                refreshStatusStages(appContext, token, sources, false, true);
                 QueryBatchResult qRes = queryEventsForSources(
                         appContext, token, ownerUserId, sources,
                         ws != null ? ws.events : Collections.emptyList());
@@ -1299,6 +1326,9 @@ public final class NotionManager {
                     ctx.dsJsonCache.put(norm, dsJson);
                 }
             }
+            if (dsJson != null && dsJson.optJSONObject("properties") != null) {
+                rememberSchema(dsId, dsJson.getJSONObject("properties"));
+            }
             if (dsJson != null) {
                 info = SchemaInfo.fromProperties(dsJson.optJSONObject("properties"));
             }
@@ -1372,6 +1402,7 @@ public final class NotionManager {
         }
         if (dsTitle.isEmpty()) dsTitle = "未命名資料庫";
 
+        rememberSchema(dsId, propsObj);
         SchemaInfo local = SchemaInfo.fromProperties(propsObj);
         ctx.schemaCache.put(normalizeUuid(dsId), local);
         if (local.all.isEmpty()) return null;
@@ -1468,7 +1499,7 @@ public final class NotionManager {
             String displayName = dsTitle + " · " + viewLabel;
             String shortLabel = dsTitle + " (" + viewLabel + ")";
 
-            sources.add(new NotionSource(
+            NotionSource view = new NotionSource(
                     "notion:view:" + v.id,
                     targetDs,
                     dbId,
@@ -1488,7 +1519,9 @@ public final class NotionManager {
                     v.layoutHint,
                     colorCounter++,
                     false
-            ));
+            );
+            if (resolvedEnd != null) view.endDatePropId = resolvedEnd.id;
+            sources.add(view);
         }
 
         return new BuildDbResult(meta, sources, colorCounter);
@@ -1768,8 +1801,10 @@ public final class NotionManager {
                 long sinceFilters = System.currentTimeMillis()
                         - prefs(appContext).getLong(KEY_LAST_VIEW_FILTER_SYNC_MS, 0L);
                 if (minIntervalMs <= 0L || sinceFilters < 0L || sinceFilters >= VIEW_FILTER_SYNC_INTERVAL_MS) {
-                    sources = refreshViewFilters(appContext, token, ws.sources);
+                    sources = refreshViewFilters(appContext, token, ws.sources, true);
                 }
+                refreshStatusStages(appContext, token, sources, minIntervalMs <= 0L, true);
+                sources = withCurrentColumns(sources);
                 QueryBatchResult qRes = queryEventsForSources(
                         appContext, token, ownerUserId, sources, ws.events);
                 CachedWorkspace updated = new CachedWorkspace(
@@ -1794,9 +1829,11 @@ public final class NotionManager {
     /**
      * Re-reads the current filter of every visible 瀏覽模式, so a filter edited in Notion after the last
      * full scan takes effect on an ordinary refresh. Any view that cannot be read keeps its known filter.
+     *
+     * @param all false when {@code sources} are only some of the lists
      */
     private static List<NotionSource> refreshViewFilters(
-            Context context, String token, List<NotionSource> sources) {
+            Context context, String token, List<NotionSource> sources, boolean all) {
         DiscoveryCtx ctx = new DiscoveryCtx(new HashMap<>(), new HashMap<>());
         Map<String, JSONObject> viewById = new HashMap<>();
         List<NotionSource> out = new ArrayList<>(sources.size());
@@ -1820,7 +1857,7 @@ public final class NotionManager {
             }
             out.add(current);
         }
-        if (anyRead) {
+        if (anyRead && all) {
             prefs(context).edit().putLong(KEY_LAST_VIEW_FILTER_SYNC_MS, System.currentTimeMillis()).apply();
         }
         return out;
@@ -1828,6 +1865,10 @@ public final class NotionManager {
 
     private static NotionSource withCurrentFilter(
             String token, NotionSource s, JSONObject view, DiscoveryCtx ctx) {
+        JSONObject cfg = view.optJSONObject("configuration");
+        if (s.endDatePropId.isEmpty() && !TextUtils.isEmpty(s.endDatePropName) && cfg != null) {
+            s.endDatePropId = optCleanString(cfg, "end_date_property_id");
+        }
         JSONObject filter = view.optJSONObject("filter");
         JSONObject quickFilters = view.optJSONObject("quick_filters");
         String filterJson = "";
@@ -1845,12 +1886,7 @@ public final class NotionManager {
             summary = summarizeFilterWithEntities(filterJson, ctx.entityNameCache);
             detail = summarizeFilterDetailedWithEntities(filterJson, ctx.entityNameCache);
         }
-        return new NotionSource(
-                s.sourceKey, s.dataSourceId, s.databaseId, s.viewId,
-                s.viewType, s.viewEmoji, s.displayName, s.shortLabel,
-                s.iconEmoji, s.datePropId, s.datePropName, s.datePropType,
-                s.endDatePropName, filterJson, summary, detail, s.layoutHint,
-                s.defaultColorIndex, s.customAdded);
+        return s.withFilter(filterJson, summary, detail);
     }
 
     private static HttpResult requestView(String token, String viewId) {
@@ -2126,7 +2162,7 @@ public final class NotionManager {
             if (sArr != null) {
                 for (int i = 0; i < sArr.length(); i++) {
                     JSONObject o = sArr.getJSONObject(i);
-                    rawLoadedSources.add(new NotionSource(
+                    NotionSource loaded = new NotionSource(
                             o.optString("sourceKey"),
                             o.optString("dataSourceId"),
                             o.optString("databaseId"),
@@ -2146,7 +2182,9 @@ public final class NotionManager {
                             o.optString("layoutHint"),
                             o.optInt("defaultColorIndex", i),
                             o.optBoolean("customAdded", false)
-                    ));
+                    );
+                    loaded.endDatePropId = o.optString("endDatePropId");
+                    rawLoadedSources.add(loaded);
                 }
             }
 
@@ -2255,7 +2293,7 @@ public final class NotionManager {
         }
     }
 
-    private static synchronized void saveCache(Context context, CachedWorkspace ws) {
+    static synchronized void saveCache(Context context, CachedWorkspace ws) {
         try {
             JSONObject root = new JSONObject();
             root.put("workspaceName", ws.workspaceName);
@@ -2277,6 +2315,7 @@ public final class NotionManager {
                 o.put("datePropName", s.datePropName);
                 o.put("datePropType", s.datePropType);
                 o.put("endDatePropName", s.endDatePropName);
+                if (!s.endDatePropId.isEmpty()) o.put("endDatePropId", s.endDatePropId);
                 o.put("filterJson", s.filterJson);
                 o.put("filterSummary", s.filterSummary);
                 o.put("filterDetail", s.filterDetail);
@@ -2758,12 +2797,18 @@ public final class NotionManager {
      *                       so a dropped connection never looks like an empty calendar.
      */
     /** Remembers which stage each status option of a database is in, and which column holds the amount. */
-    private static void refreshStatusStages(Context context, String token, List<NotionSource> sources) {
+    /**
+     * Also reads the names of the columns again.
+     *
+     * @param all false when {@code sources} are only some of the lists
+     */
+    private static void refreshStatusStages(
+            Context context, String token, List<NotionSource> sources, boolean force, boolean all) {
         try {
             JSONObject saved = loadStatusStages(context);
             JSONObject amounts = loadAmountProps(context);
             long age = System.currentTimeMillis() - prefs(context).getLong(KEY_STATUS_STAGES_SYNC_MS, 0L);
-            boolean stale = age < 0L || age >= VIEW_FILTER_SYNC_INTERVAL_MS;
+            boolean stale = force || age < 0L || age >= VIEW_FILTER_SYNC_INTERVAL_MS;
             Set<String> seen = new HashSet<>();
             boolean anyRead = false;
             for (NotionSource src : sources) {
@@ -2778,7 +2823,7 @@ public final class NotionManager {
                 if (res.code != 200) continue;
                 JSONObject props = new JSONObject(res.body).optJSONObject("properties");
                 if (props == null) continue;
-                DS_SCHEMA_MEM_CACHE.put(src.dataSourceId, props);
+                rememberSchema(src.dataSourceId, props);
                 saved.put(dsId, new JSONObject(StatusStage.parse(props)));
                 NotionAmount amount = NotionAmount.find(props);
                 amounts.put(dsId, amount == null ? "" : amount.prop);
@@ -2788,7 +2833,7 @@ public final class NotionManager {
                 SharedPreferences.Editor editor = prefs(context).edit()
                         .putString(KEY_STATUS_STAGES, saved.toString())
                         .putString(KEY_AMOUNT_PROPS, amounts.toString());
-                if (stale) editor.putLong(KEY_STATUS_STAGES_SYNC_MS, System.currentTimeMillis());
+                if (stale && all) editor.putLong(KEY_STATUS_STAGES_SYNC_MS, System.currentTimeMillis());
                 editor.apply();
             }
         } catch (Exception ignored) {
@@ -2825,7 +2870,6 @@ public final class NotionManager {
     private static QueryBatchResult queryEventsForSources(
             Context context, String token, String ownerUserId, List<NotionSource> sources,
             List<NotionCachedEvent> previousEvents) {
-        refreshStatusStages(context, token, sources);
         List<NotionCachedEvent> allEvents = new ArrayList<>();
         String lastWarning = "";
         ZoneId zone = ZoneId.systemDefault();
@@ -3297,7 +3341,8 @@ public final class NotionManager {
         String endStr = startEnd[1];
 
         if (TextUtils.isEmpty(endStr) && !TextUtils.isEmpty(src.endDatePropName)) {
-            String[] extraEnd = extractDateStartEndFromPage(page, props, src.endDatePropName, "", "date");
+            String[] extraEnd = extractDateStartEndFromPage(
+                    page, props, src.endDatePropName, endColumnId(src), "date");
             if (!TextUtils.isEmpty(extraEnd[0])) {
                 endStr = extraEnd[0];
             }
@@ -3637,7 +3682,7 @@ public final class NotionManager {
         }
     }
 
-    private static final class HttpResult {
+    static final class HttpResult {
         final int code;
         final String body;
         final String errorMsg;
@@ -3708,6 +3753,119 @@ public final class NotionManager {
     }
 
     private static final Map<String, JSONObject> DS_SCHEMA_MEM_CACHE = new ConcurrentHashMap<>();
+    /** By database: every column name seen so far, also former ones, with the id behind it. */
+    private static final Map<String, Map<String, String>> COLUMN_IDS = new ConcurrentHashMap<>();
+
+    private static final String COLUMN_GONE = "這個資料庫裡已經沒有";
+
+    private static Map<String, String> columnIds(String dataSourceId) {
+        return COLUMN_IDS.computeIfAbsent(normalizeUuid(dataSourceId), k -> new ConcurrentHashMap<>());
+    }
+
+    private static void rememberSchema(String dataSourceId, JSONObject columns) {
+        DS_SCHEMA_MEM_CACHE.put(dataSourceId, columns);
+        for (Iterator<String> it = columns.keys(); it.hasNext(); ) {
+            String name = it.next();
+            JSONObject column = columns.optJSONObject(name);
+            String id = column == null ? "" : decodePropId(column.optString("id"));
+            if (!id.isEmpty()) columnIds(dataSourceId).put(name, id);
+        }
+    }
+
+    /** What a column is called now. Notion keeps its id when it is renamed; one that is gone keeps its name. */
+    static String columnNow(JSONObject columns, String id, String name) {
+        String wanted = decodePropId(id);
+        if (columns == null || wanted.isEmpty()) return name;
+        JSONObject same = TextUtils.isEmpty(name) ? null : columns.optJSONObject(name);
+        if (same != null && decodePropId(same.optString("id")).equals(wanted)) return name;
+        for (Iterator<String> it = columns.keys(); it.hasNext(); ) {
+            String other = it.next();
+            JSONObject column = columns.optJSONObject(other);
+            if (column != null && decodePropId(column.optString("id")).equals(wanted)) return other;
+        }
+        return name;
+    }
+
+    private static String endColumnId(NotionSource s) {
+        if (!s.endDatePropId.isEmpty() || TextUtils.isEmpty(s.endDatePropName)) return s.endDatePropId;
+        String seen = columnIds(s.dataSourceId).get(s.endDatePropName);
+        return seen == null ? "" : seen;
+    }
+
+    private static List<NotionSource> withCurrentColumns(List<NotionSource> sources) {
+        List<NotionSource> out = new ArrayList<>(sources.size());
+        for (NotionSource s : sources) {
+            out.add(TextUtils.isEmpty(s.dataSourceId) ? s
+                    : withCurrentColumns(s, DS_SCHEMA_MEM_CACHE.get(s.dataSourceId)));
+        }
+        return out;
+    }
+
+    /** The list with the names that its date columns have now. */
+    private static NotionSource withCurrentColumns(NotionSource s, JSONObject columns) {
+        String date = columnNow(columns, s.datePropId, s.datePropName);
+        String end = columnNow(columns, endColumnId(s), s.endDatePropName);
+        if (TextUtils.equals(date, s.datePropName) && TextUtils.equals(end, s.endDatePropName)) return s;
+        // Something that is open right now may still write under the former name.
+        if (!TextUtils.isEmpty(s.datePropName)) {
+            columnIds(s.dataSourceId).putIfAbsent(s.datePropName, decodePropId(s.datePropId));
+        }
+        String title = s.displayName;
+        String label = s.shortLabel;
+        String oldTitle = "[日期欄位] " + s.datePropName;
+        String oldLabel = "(" + s.datePropName + ")";
+        if (s.isDateColumnSource() && title.endsWith(oldTitle)) {
+            title = title.substring(0, title.length() - oldTitle.length()) + "[日期欄位] " + date;
+        }
+        if (s.isDateColumnSource() && label.endsWith(oldLabel)) {
+            label = label.substring(0, label.length() - oldLabel.length()) + "(" + date + ")";
+        }
+        return s.changed(title, label, date, end, s.filterJson, s.filterSummary, s.filterDetail, s.customAdded);
+    }
+
+    /**
+     * Sends columns of a page. When Notion refuses them, one may have been renamed since this app last looked:
+     * the names are read again, put right in {@code body}, and the change is sent once more.
+     */
+    private static HttpResult writeColumns(Context context, String token, NotionSource src, String method,
+                                           String path, JSONObject body) throws Exception {
+        HttpResult res = requestNotion(token, method, path, body.toString(), null);
+        if (res.code != 400) return res;
+        HttpResult schema = requestNotion(token, "GET", "/data_sources/" + src.dataSourceId, null, null);
+        JSONObject now = schema.code == 200 ? new JSONObject(schema.body).optJSONObject("properties") : null;
+        if (now == null) return res;
+        Map<String, String> ids = columnIds(src.dataSourceId);
+        if (!TextUtils.isEmpty(src.datePropName)) ids.putIfAbsent(src.datePropName, decodePropId(src.datePropId));
+        if (!endColumnId(src).isEmpty()) ids.putIfAbsent(src.endDatePropName, decodePropId(endColumnId(src)));
+        Map<String, String> former = new HashMap<>(ids);
+        rememberSchema(src.dataSourceId, now);
+
+        JSONObject given = body.getJSONObject("properties");
+        JSONObject props = new JSONObject();
+        boolean renamed = false;
+        for (Iterator<String> it = given.keys(); it.hasNext(); ) {
+            String name = it.next(); // or an id, which Notion takes as well
+            String current = columnNow(now, former.getOrDefault(name, name), name);
+            if (!now.has(current)) {
+                return new HttpResult(res.code, res.body, COLUMN_GONE + "「" + name + "」欄位了。"
+                        + "\n\n請到 設定中心 → Notion，按「同步 Notion」重新讀取欄位，再試一次。");
+            }
+            renamed |= !current.equals(name);
+            props.put(current, given.get(name));
+        }
+        if (!renamed) return res;
+        body.put("properties", props);
+        saveCurrentColumns(context);
+        return requestNotion(token, method, path, body.toString(), null);
+    }
+
+    private static synchronized void saveCurrentColumns(Context context) {
+        CachedWorkspace ws = loadCache(context);
+        if (ws == null) return;
+        List<NotionSource> now = withCurrentColumns(ws.sources);
+        if (now.equals(ws.sources)) return; // the same objects: nothing was renamed
+        saveCache(context, new CachedWorkspace(ws.workspaceName, now, ws.databases, ws.events, ws.diagnosticNote));
+    }
 
     public static List<NotionSource> getWritableNotionSources(Context context) {
         if (!hasToken(context)) return Collections.emptyList();
@@ -3805,8 +3963,8 @@ public final class NotionManager {
     static void patchProps(Context appContext, String sourceKey, String pageId, JSONObject props) throws Exception {
         NotionSource src = exactSource(appContext, sourceKey);
         if (src == null || TextUtils.isEmpty(pageId)) throw new Exception("找不到這個行程的 Notion 頁面，請先同步一次");
-        JSONObject page = answer(requestNotion(getToken(appContext), "PATCH", "/pages/" + formatUuid(pageId),
-                new JSONObject().put("properties", props).toString(), null));
+        JSONObject page = answer(writeColumns(appContext, getToken(appContext), src, "PATCH",
+                "/pages/" + formatUuid(pageId), new JSONObject().put("properties", props)));
         applyWrite(appContext, pageId, src.dataSourceId, page);
     }
 
@@ -4017,8 +4175,118 @@ public final class NotionManager {
         }
     }
 
+    /** A list that was read by itself, with its events. */
+    private static final class ListCopy {
+        final long at = SystemClock.elapsedRealtime();
+        final NotionSource source;
+        final List<NotionCachedEvent> events;
+
+        ListCopy(NotionSource source, List<NotionCachedEvent> events) {
+            this.source = source;
+            this.events = events;
+        }
+    }
+
+    private static final Map<String, ListCopy> RECENT_LISTS = new LinkedHashMap<>();
+
+    interface ListsCallback {
+        /**
+         * @param events  how many events were read
+         * @param problem why some of them could not be read, or ""
+         */
+        void onDone(int events, String problem);
+    }
+
+    /** For lists that were just switched on: they do not wait for a full sync, which can take minutes. */
+    private static final ExecutorService LIST_IO = Executors.newSingleThreadExecutor();
+
+    /**
+     * Brings only the given lists up to date. A list that is hidden everywhere is left out of every sync, so
+     * right after it is switched on it has no events yet. Does nothing for lists that are not from Notion.
+     */
+    static void syncListsAsync(Context context, Collection<String> sourceKeys, ListsCallback callback) {
+        final Context appContext = context.getApplicationContext();
+        final String token = getToken(appContext);
+        final Set<String> keys = new HashSet<>(sourceKeys);
+        if (token.isEmpty() || keys.isEmpty()) return;
+        LIST_IO.execute(() -> {
+            final long startedAt = SystemClock.elapsedRealtime();
+            List<NotionSource> lists = new ArrayList<>();
+            int count = 0;
+            String problem = "";
+            try {
+                CachedWorkspace ws = loadCache(appContext);
+                if (ws == null) return;
+                for (NotionSource s : ws.sources) {
+                    if (keys.contains(s.sourceKey) && !s.hasNoDateColumn()
+                            && !CalendarWidgetProvider.isHiddenInAllProfiles(appContext, s.sourceKey)) {
+                        lists.add(s);
+                    }
+                }
+                if (lists.isEmpty()) return;
+                lists = refreshViewFilters(appContext, token, lists, false);
+                refreshStatusStages(appContext, token, lists, true, false);
+                lists = withCurrentColumns(lists);
+                String ownerUserId = prefs(appContext).getString(KEY_OWNER_USER_ID, "");
+                List<ListCopy> copies = new ArrayList<>();
+                for (NotionSource s : lists) {
+                    QueryBatchResult read = queryEventsForSources(
+                            appContext, token, ownerUserId, Collections.singletonList(s), ws.events);
+                    if (read.diagnosticNote.isEmpty()) {
+                        copies.add(new ListCopy(s, read.events));
+                        count += read.events.size();
+                    } else {
+                        problem = read.diagnosticNote;
+                    }
+                }
+                if (!copies.isEmpty()) {
+                    saveLists(appContext, copies, startedAt);
+                    calendarChanged(appContext);
+                }
+            } catch (Exception e) {
+                problem = e.getMessage() == null ? "讀取失敗" : e.getMessage();
+            }
+            final int events = count;
+            final String why = problem;
+            if (callback != null) MAIN_HANDLER.post(() -> callback.onDone(events, why));
+        });
+    }
+
+    private static synchronized void saveLists(Context context, List<ListCopy> copies, long startedAt) {
+        CachedWorkspace ws = loadCache(context);
+        if (ws == null) return;
+        for (ListCopy copy : copies) RECENT_LISTS.put(copy.source.sourceKey, copy);
+        saveSyncedCache(context, ws, startedAt);
+    }
+
+    /** A sync that began before a list was read by itself knows less about it, or left it out altogether. */
+    private static CachedWorkspace withRecentLists(CachedWorkspace ws, long startedAt) {
+        RECENT_LISTS.values().removeIf(c -> c.at < startedAt - KEEP_COPY_MS);
+        Map<String, Integer> place = new HashMap<>();
+        Set<String> newer = new HashSet<>();
+        List<NotionSource> sources = new ArrayList<>(ws.sources.size());
+        List<NotionCachedEvent> events = new ArrayList<>();
+        for (NotionSource s : withCurrentColumns(ws.sources)) {
+            place.put(s.sourceKey, place.size());
+            ListCopy copy = RECENT_LISTS.get(s.sourceKey);
+            if (copy != null && copy.at >= startedAt) {
+                newer.add(s.sourceKey);
+                sources.add(copy.source);
+                events.addAll(copy.events);
+            } else {
+                sources.add(s);
+            }
+        }
+        for (NotionCachedEvent ev : ws.events) {
+            if (!newer.contains(ev.sourceKey)) events.add(ev);
+        }
+        events.sort(Comparator.comparingInt(ev -> place.getOrDefault(ev.sourceKey, Integer.MAX_VALUE)));
+        return new CachedWorkspace(ws.workspaceName, sources, ws.databases, events, ws.diagnosticNote);
+    }
+
     /** Saves a finished sync, then puts back the pages of which this app has a newer copy. */
-    private static synchronized void saveSyncedCache(Context context, CachedWorkspace ws, long startedAt) {
+    private static synchronized void saveSyncedCache(Context context, CachedWorkspace read, long startedAt) {
+        CachedWorkspace ws = withRecentLists(read, startedAt);
         saveCache(context, ws);
         Map<String, String> synced = new HashMap<>();
         for (NotionCachedEvent ev : ws.events) synced.put(normalizeUuid(ev.pageId), ev.edited);
@@ -4231,8 +4499,8 @@ public final class NotionManager {
                 }
                 JSONObject props = new JSONObject().put(field.propName, new JSONObject()
                         .put(field.propType, new JSONObject().put("name", option)));
-                HttpResult res = requestNotion(getToken(appContext), "PATCH", "/pages/" + formatUuid(pageId),
-                        new JSONObject().put("properties", props).toString(), null);
+                HttpResult res = writeColumns(appContext, getToken(appContext), src, "PATCH",
+                        "/pages/" + formatUuid(pageId), new JSONObject().put("properties", props));
                 if (res.code == 403) {
                     postMutErr(callback, "Notion 權限不足 (HTTP 403)：\n請到 Notion Integration 設定頁勾選「Update content（更新內容）」並按 Save！");
                     return;
@@ -4471,7 +4739,7 @@ public final class NotionManager {
                 JSONObject p = new JSONObject(dsRes.body).optJSONObject("properties");
                 if (p != null) {
                     propsSchema = p;
-                    DS_SCHEMA_MEM_CACHE.put(src.dataSourceId, p);
+                    rememberSchema(src.dataSourceId, p);
                 }
             } else if (!TextUtils.isEmpty(src.databaseId)) {
                 HttpResult dbRes = executeNotionHttp(
@@ -4480,7 +4748,7 @@ public final class NotionManager {
                     JSONObject p = new JSONObject(dbRes.body).optJSONObject("properties");
                     if (p != null) {
                         propsSchema = p;
-                        DS_SCHEMA_MEM_CACHE.put(src.dataSourceId, p);
+                        rememberSchema(src.dataSourceId, p);
                     }
                 }
             }
@@ -4578,8 +4846,8 @@ public final class NotionManager {
         NotionEditableSchema schema = new NotionEditableSchema(
                 titleProp,
                 dateEditable,
-                src.datePropName,
-                src.endDatePropName,
+                columnNow(propsSchema, src.datePropId, src.datePropName),
+                columnNow(propsSchema, endColumnId(src), src.endDatePropName),
                 statusProp,
                 statusType,
                 statusOpts,
@@ -4708,9 +4976,9 @@ public final class NotionManager {
                     copy.putIconAndCover(full);
                 }
 
-                HttpResult res = createPage(token, src, full);
+                HttpResult res = createPage(appContext, token, src, full);
                 boolean bitByBit = copy != null && (res.code == 400 || res.code == 404);
-                if (bitByBit) res = createPage(token, src, body);
+                if (bitByBit) res = createPage(appContext, token, src, body);
 
                 if (res.code == 403) {
                     postMutErr(callback, "Notion 權限不足 (HTTP 403)：\n請到 Notion Integration 設定頁勾選「Insert content（新增內容）」並按 Save！");
@@ -4738,9 +5006,10 @@ public final class NotionManager {
         });
     }
 
-    private static HttpResult createPage(String token, NotionSource src, JSONObject body) throws JSONException {
-        HttpResult res = requestNotion(token, "POST", "/pages", body.toString(), null);
-        if (res.code == 400 && !TextUtils.isEmpty(src.databaseId)) {
+    private static HttpResult createPage(Context context, String token, NotionSource src, JSONObject body)
+            throws Exception {
+        HttpResult res = writeColumns(context, token, src, "POST", "/pages", body);
+        if (res.code == 400 && !res.errorMsg.startsWith(COLUMN_GONE) && !TextUtils.isEmpty(src.databaseId)) {
             // Fallback to database_id parent if workspace requires it
             JSONObject other = new JSONObject(body.toString())
                     .put("parent", new JSONObject().put("database_id", formatUuid(src.databaseId)));
@@ -4800,8 +5069,8 @@ public final class NotionManager {
                 }
                 JSONObject body = new JSONObject().put("properties", props);
 
-                HttpResult res = requestNotion(
-                        token, "PATCH", "/pages/" + formatUuid(pageId), body.toString(), null);
+                HttpResult res = writeColumns(
+                        appContext, token, src, "PATCH", "/pages/" + formatUuid(pageId), body);
                 if (res.code == 403) {
                     postMutErr(callback, "Notion 權限不足 (HTTP 403)：\n請到 Notion Integration 設定頁勾選「Update content（更新內容）」並按 Save！");
                     return;
@@ -5044,6 +5313,13 @@ public final class NotionManager {
 
     private static HttpResult executeNotionHttp(
             String token, String method, String path, String jsonBody, String version, String betaHeader) {
+        if (testServer != null) {
+            try {
+                return testServer.answer(method, path, jsonBody);
+            } catch (Exception e) {
+                return new HttpResult(-1, "", networkError(e));
+            }
+        }
         final boolean patch = "PATCH".equals(method);
         final boolean write = patch || "/pages".equals(path); // someone is waiting for these
         // Sent twice, these would add the same page or content twice.

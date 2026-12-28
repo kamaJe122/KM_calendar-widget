@@ -49,7 +49,7 @@ final class Conflicts {
             for (CalendarEvent ev : events) {
                 // Something that runs for days (a campaign, a trip) is no reason to warn every time.
                 if (ev.allDay || end(ev) - ev.beginMillis >= 86_400_000L || isSame(ev, except)) continue;
-                boolean overlap = byTime && ev.beginMillis < slot.end && end(ev) > slot.begin;
+                boolean overlap = byTime && overlaps(ev, slot);
                 boolean samePlace = byPlace && !place.isEmpty() && place.equals(normal(ev.location))
                         && day(ev.beginMillis, zone).equals(day(slot.begin, zone));
                 if (!overlap && !samePlace) continue;
@@ -60,6 +60,14 @@ final class Conflicts {
             }
         }
         return out;
+    }
+
+    private static boolean overlaps(CalendarEvent ev, Slot slot) {
+        if (!EndsOnly.isSplit(ev)) return ev.beginMillis < slot.end && end(ev) > slot.begin;
+        for (long[] part : EndsOnly.parts(ev)) {
+            if (part[0] < slot.end && part[1] > slot.begin) return true;
+        }
+        return false;
     }
 
     private static long end(CalendarEvent ev) {

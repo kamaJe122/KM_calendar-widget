@@ -100,6 +100,7 @@ public class WidgetConfigActivity extends Activity {
     private boolean openedForOne = false;
     /** Brings the line below the name up to date after a calendar was ticked. */
     private Runnable refreshChosenNote = () -> { };
+    private final WhenUntouched whenUntouched = new WhenUntouched();
 
     // Collapsible Notion token section when already connected (eliminates visual clutter!)
     private boolean notionTokenSectionExpanded = false;
@@ -1122,6 +1123,7 @@ public class WidgetConfigActivity extends Activity {
                             CalendarWidgetProvider.updateWidget(WidgetConfigActivity.this, targetId);
                         }
                         refreshChosenNote.run();
+                        if (checked) syncTicked(java.util.Collections.singletonList(row));
                     }
 
                     @Override
@@ -1150,6 +1152,7 @@ public class WidgetConfigActivity extends Activity {
                             CalendarWidgetProvider.updateWidget(WidgetConfigActivity.this, targetId);
                         }
                         refreshChosenNote.run();
+                        if (checked) syncTicked(groupRows);
                     }
 
                     @Override
@@ -1265,13 +1268,26 @@ public class WidgetConfigActivity extends Activity {
         return card;
     }
 
+    private void syncTicked(java.util.Collection<ReorderableCalendarList.CalendarRow> rows) {
+        ListSync.afterTicked(this, rows, () -> whenUntouched.run(() -> {
+            if (!isFinishing() && !isDestroyed()) rebuildActiveTabBody();
+        }));
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
+        whenUntouched.onTouch(ev);
+        return super.dispatchTouchEvent(ev);
+    }
+
     private void showListedCalendarsDialog() {
         final Set<String> unlisted = AppPrefs.getUnlistedCalendars(this);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(6), dp(20), dp(6));
         for (ReorderableCalendarList.CalendarRow r : ReorderableCalendarList.loadOrderedCalendars(this)) {
-            LinearLayout row = makeCalendarInfoRow(r.rawColor, r.title, r.standaloneSubtitle);
+            LinearLayout row = makeCalendarInfoRow(r.rawColor, r.title,
+                    r.difference.isEmpty() ? r.standaloneSubtitle : r.difference);
             Switch sw = makeSwitchRow("", !unlisted.contains(r.key), chk -> {
                 if (chk) unlisted.remove(r.key);
                 else unlisted.add(r.key);
