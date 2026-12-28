@@ -14,6 +14,10 @@ public final class AppTheme {
     public static final class Palette {
         public final boolean isDark;
         public final boolean isMonochrome;
+        /** Frosted glass: see {@link Glass}. */
+        public final boolean isGlass;
+        /** The phone can blur what is behind a dialog right now. */
+        public final boolean canBlurBehind;
         public final int bgAppBar;
         public final int bgCanvas;
         public final int bgCell;
@@ -35,13 +39,15 @@ public final class AppTheme {
         public final int cardElevated;
         public final int chipBg;
 
-        Palette(boolean isDark, boolean isMonochrome, int bgAppBar, int bgCanvas, int bgCell, int bgCellOutsideMonth,
+        Palette(boolean isDark, boolean isMonochrome, boolean isGlass, boolean canBlurBehind, int bgAppBar, int bgCanvas, int bgCell, int bgCellOutsideMonth,
                 int gridBorder, int textPrimary, int textSecondary, int textDim,
                 int todayFill, int todayText, int selectedStroke, int nowIndicator,
                 int fabBg, int fabIcon, int drawerBg, int drawerActivePill, int drawerActiveText,
                 int divider, int cardElevated, int chipBg) {
             this.isDark = isDark;
             this.isMonochrome = isMonochrome;
+            this.isGlass = isGlass;
+            this.canBlurBehind = canBlurBehind;
             this.bgAppBar = bgAppBar;
             this.bgCanvas = bgCanvas;
             this.bgCell = bgCell;
@@ -66,6 +72,8 @@ public final class AppTheme {
     }
 
     private static final Palette LIGHT = new Palette(
+            false,
+            false,
             false,
             false,
             0xFFFAF9F5, // bgAppBar
@@ -93,6 +101,8 @@ public final class AppTheme {
     private static final Palette DARK = new Palette(
             true,
             false,
+            false,
+            false,
             0xFF262624, // bgAppBar
             0xFF1F1E1D, // bgCanvas
             0xFF30302E, // bgCell
@@ -119,6 +129,8 @@ public final class AppTheme {
     private static final Palette MONO_LIGHT = new Palette(
             false,
             true,
+            false,
+            false,
             0xFFFFFFFF, // bgAppBar
             0xFFEDEDED, // bgCanvas
             0xFFFFFFFF, // bgCell
@@ -144,6 +156,8 @@ public final class AppTheme {
     private static final Palette MONO_DARK = new Palette(
             true,
             true,
+            false,
+            false,
             0xFF000000, // bgAppBar
             0xFF000000, // bgCanvas
             0xFF0E0E0E, // bgCell
@@ -166,6 +180,68 @@ public final class AppTheme {
             0xFF1F1F1F  // chipBg
     );
 
+    private static final Palette[] GLASS = {
+            glassLight(false), glassLight(true), glassDark(false), glassDark(true)};
+
+    // What is seen through (lines, chips) is translucent; everything that may hold something else is not.
+    private static Palette glassLight(boolean canBlurBehind) {
+        return new Palette(
+                false,
+                false,
+                true,
+                canBlurBehind,
+                0xFFF8F3E9, // bgAppBar
+                0xFFF6F1E7, // bgCanvas
+                0xFFFFFFFF, // bgCell
+                0xFFF6F5EF, // bgCellOutsideMonth
+                0x213D3625, // gridBorder
+                0xFF1F1E1D, // textPrimary
+                0xFF55534D, // textSecondary
+                0xFF76746B, // textDim
+                0xFFB85535, // todayFill
+                0xFFFFFFFF, // todayText
+                0xFFA84A2C, // selectedStroke
+                0xFFD97757, // nowIndicator
+                0xFFD2694A, // fabBg
+                0xFFFFFFFF, // fabIcon
+                0xFFF8F3E9, // drawerBg
+                0xFF3D3D3A, // drawerActivePill
+                0xFFFAF9F5, // drawerActiveText
+                0x1F3D3625, // divider
+                0xFFFBF9F4, // cardElevated
+                0x173D3625  // chipBg
+        );
+    }
+
+    private static Palette glassDark(boolean canBlurBehind) {
+        return new Palette(
+                true,
+                false,
+                true,
+                canBlurBehind,
+                0xFF17181D, // bgAppBar
+                0xFF14151A, // bgCanvas
+                0xFF2C2D33, // bgCell
+                0xFF202127, // bgCellOutsideMonth
+                0x26FFFFFF, // gridBorder
+                0xFFF7F6F1, // textPrimary
+                0xFFC6C4BA, // textSecondary
+                0xFF98968D, // textDim
+                0xFFD97757, // todayFill
+                0xFF1F1E1D, // todayText
+                0xFFF0A082, // selectedStroke
+                0xFFE98864, // nowIndicator
+                0xFFD2694A, // fabBg
+                0xFFFFFFFF, // fabIcon
+                0xFF1E1F25, // drawerBg
+                0xFFE8E6DC, // drawerActivePill
+                0xFF1F1E1D, // drawerActiveText
+                0x26FFFFFF, // divider
+                0xFF2C2D33, // cardElevated
+                0x26FFFFFF  // chipBg
+        );
+    }
+
     private AppTheme() {
     }
 
@@ -179,7 +255,14 @@ public final class AppTheme {
     }
 
     public static Palette of(Context context) {
-        return of(resolveIsDark(context), AppPrefs.isMonochromeMode(context));
+        boolean mono = AppPrefs.isMonochromeMode(context);
+        if (mono || !AppPrefs.isGlassLook(context)) return of(resolveIsDark(context), mono);
+        return GLASS[(resolveIsDark(context) ? 2 : 0) + (Glass.canBlurBehind(context) ? 1 : 0)];
+    }
+
+    /** For the pictures in home screen widgets, which cannot blur anything. */
+    static Palette ofWidget(Context context, boolean isDark, boolean isMonochrome) {
+        return !isMonochrome && AppPrefs.isGlassLook(context) ? GLASS[isDark ? 2 : 0] : of(isDark, isMonochrome);
     }
 
     public static Palette of(boolean isDark, boolean isMonochrome) {
@@ -204,11 +287,19 @@ public final class AppTheme {
 
     /** Explicit Light/Dark AlertDialog / Picker theme matching the active palette. */
     public static int dialogTheme(Palette palette) {
+        if (palette != null && palette.isGlass) {
+            if (palette.canBlurBehind) {
+                return palette.isDark ? R.style.Theme_KMCalendar_Dialog_Dark_Blur
+                        : R.style.Theme_KMCalendar_Dialog_Light_Blur;
+            }
+            return palette.isDark ? R.style.Theme_KMCalendar_Dialog_Dark_Pane
+                    : R.style.Theme_KMCalendar_Dialog_Light_Pane;
+        }
         return dialogTheme(palette != null && palette.isDark, palette != null && palette.isMonochrome);
     }
 
     public static int dialogTheme(Context context) {
-        return dialogTheme(resolveIsDark(context), AppPrefs.isMonochromeMode(context));
+        return dialogTheme(of(context));
     }
 
     private static int dialogTheme(boolean dark, boolean mono) {
@@ -260,17 +351,19 @@ public final class AppTheme {
         if (palette != null && palette.isMonochrome) {
             return palette.isDark ? 0xFFEDEDED : 0xFF141414;
         }
-        return softenForDisplay(normalizePillColor(rawColor));
+        int color = normalizePillColor(rawColor);
+        if (Gold.is(color)) return color;
+        return palette != null && palette.isGlass ? Glass.tone(soften(color, 0.93f, 0.97f)) : soften(color, 0.80f, 0.93f);
     }
 
     /**
      * Display-only: eases neon calendar colors toward the warm palette while keeping each hue
      * recognizable. The stored / synced color value is never changed.
      */
-    private static int softenForDisplay(int color) {
+    private static int soften(int color, float saturation, float ownHue) {
         int luma = Math.round(0.299f * Color.red(color) + 0.587f * Color.green(color) + 0.114f * Color.blue(color));
-        int calmer = blend(color, Color.rgb(luma, luma, luma), 0.80f);
-        return blend(calmer, 0xFF8A6F5C, 0.93f);
+        int calmer = blend(color, Color.rgb(luma, luma, luma), saturation);
+        return blend(calmer, 0xFF8A6F5C, ownHue);
     }
 
     /**

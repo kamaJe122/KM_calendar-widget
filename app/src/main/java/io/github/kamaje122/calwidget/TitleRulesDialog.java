@@ -162,7 +162,7 @@ final class TitleRulesDialog {
                     c == 0 ? palette.textPrimary : AppTheme.textColorOnPill(c), c == 0 ? palette.chipBg : c, 15f);
             dot.setMinWidth(CalendarDialogs.dp(activity, 40));
             dot.setMinHeight(CalendarDialogs.dp(activity, 40));
-            dot.setContentDescription(c == 0 ? "跟隨日曆顏色" : CalendarDataRepository.nearestColorName(c));
+            dot.setContentDescription(c == 0 ? "跟隨日曆顏色" : CalendarDataRepository.colorName(c));
             dot.setOnClickListener(v -> {
                 rule.color = c;
                 icon.setError(null);

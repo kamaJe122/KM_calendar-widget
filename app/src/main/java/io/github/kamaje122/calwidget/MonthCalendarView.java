@@ -222,12 +222,13 @@ public final class MonthCalendarView extends View {
         int h = getHeight();
         if (w <= 0 || h <= 0) return;
 
-        bgPaint.setColor(palette.bgCanvas);
-        canvas.drawRect(0, 0, w, h, bgPaint);
-
         float headerH = dp(30);
-        bgPaint.setColor(palette.bgAppBar);
-        canvas.drawRect(0, 0, w, headerH, bgPaint);
+        if (!palette.isGlass) { // else the wash of color behind this view shows
+            bgPaint.setColor(palette.bgCanvas);
+            canvas.drawRect(0, 0, w, h, bgPaint);
+            bgPaint.setColor(palette.bgAppBar);
+            canvas.drawRect(0, 0, w, headerH, bgPaint);
+        }
 
         // Draw weekday labels
         String[] weekdays = startOnMonday ? WEEKDAYS_MON : WEEKDAYS_SUN;
@@ -244,8 +245,9 @@ public final class MonthCalendarView extends View {
 
         float gridTop = headerH + dp(2);
         float rowH = (h - gridTop - dp(2)) / 6f;
-        float cellGap = dp(1.4f);
-        float cellRadius = dp(6f);
+        float cellGap = dp(palette.isGlass ? 1.8f : 1.4f);
+        float cellRadius = dp(palette.isGlass ? 9f : 6f);
+        float pillRadius = dp(palette.isGlass ? 5f : 3.6f);
 
         LocalDate today = LocalDate.now();
         LocalDate gridStart = getGridStartDate();
@@ -285,8 +287,12 @@ public final class MonthCalendarView extends View {
 
                 // Rounded day cell card: which days are muted is the user's choice, today never is.
                 tmpRect.set(left + cellGap, top + cellGap, right - cellGap, bottom - cellGap);
-                cellPaint.setColor(faded ? palette.bgCellOutsideMonth : palette.bgCell);
-                canvas.drawRoundRect(tmpRect, cellRadius, cellRadius, cellPaint);
+                if (palette.isGlass) {
+                    Glass.tile(canvas, tmpRect, cellRadius, palette, faded, dp(1f), cellPaint);
+                } else {
+                    cellPaint.setColor(faded ? palette.bgCellOutsideMonth : palette.bgCell);
+                    canvas.drawRoundRect(tmpRect, cellRadius, cellRadius, cellPaint);
+                }
 
                 if (isSelected && !isToday) {
                     strokePaint.setColor(palette.selectedStroke);
@@ -358,10 +364,9 @@ public final class MonthCalendarView extends View {
                     int pColor = faded
                             ? AppTheme.pastPillColor(ev.color, palette)
                             : AppTheme.displayEventColor(ev.color, palette);
-                    pillPaint.setColor(pColor);
-                    canvas.drawRoundRect(tmpRect, dp(3.6f), dp(3.6f), pillPaint);
+                    Glass.block(canvas, tmpRect, pillRadius, ev.color, pColor, palette, faded, dp(0.6f), pillPaint);
                     float stripeW = continuesLeft ? 0f : AppTheme.drawCalendarStripe(
-                            canvas, tmpRect, dp(3.6f), ev, palette, faded, dp(1f), pillPaint);
+                            canvas, tmpRect, pillRadius, ev, palette, faded, dp(1f), pillPaint);
 
                     float textAvailW = (pRight - pLeft) - dp(5f) - stripeW;
                     if (textAvailW > dp(6f)) {

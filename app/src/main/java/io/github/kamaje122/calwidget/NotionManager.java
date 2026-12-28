@@ -121,7 +121,7 @@ public final class NotionManager {
 
     public static final String[] NOTION_PALETTE_NAMES = new String[]{
             "天空藍", "羅蘭紫", "珊瑚紅", "翡翠綠", "琥珀黃",
-            "活力橘", "蜜桃粉", "靛青藍", "松石綠", "石墨灰"
+            "活力橘", "蜜桃粉", "靛青藍", "松石綠", "霧灰"
     };
 
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();

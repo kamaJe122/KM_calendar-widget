@@ -2,7 +2,12 @@ package io.github.kamaje122.calwidget;
 
 import android.animation.ValueAnimator;
 import android.content.Context;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RenderEffect;
+import android.graphics.Shader;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -16,7 +21,11 @@ import android.widget.FrameLayout;
 public final class SlideDrawerLayout extends FrameLayout {
 
     private final View scrimView;
+    private View mainContent;
     private View drawerPanel;
+    private boolean glass = false;
+    private final Path panel = new Path();
+    private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private float openFraction = 0f;
     private boolean drawerOpen = false;
     private Runnable onOpenChanged = () -> { };
@@ -35,8 +44,16 @@ public final class SlideDrawerLayout extends FrameLayout {
         scrimView.setOnClickListener(v -> closeDrawer());
     }
 
+    void setLook(AppTheme.Palette palette) {
+        glass = palette.isGlass;
+        if (glass) setBackground(new Glass.Backdrop(palette));
+        else setBackgroundColor(palette.bgAppBar);
+        applyFraction(openFraction);
+    }
+
     public void attachViews(View mainContent, View leftDrawer, int drawerWidthPx) {
         removeAllViews();
+        this.mainContent = mainContent;
         addView(mainContent, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         addView(scrimView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
@@ -86,11 +103,35 @@ public final class SlideDrawerLayout extends FrameLayout {
         }
         if (openFraction > 0.002f) {
             scrimView.setVisibility(VISIBLE);
-            scrimView.setAlpha(0.46f * openFraction);
+            scrimView.setAlpha((glass ? 0.2f : 0.46f) * openFraction);
         } else {
             scrimView.setAlpha(0f);
             scrimView.setVisibility(GONE);
         }
+        if (mainContent != null) {
+            float blur = 22f * getResources().getDisplayMetrics().density * openFraction;
+            mainContent.setRenderEffect(glass && blur >= 1f
+                    ? RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP) : null);
+        }
+    }
+
+    @Override
+    protected boolean drawChild(Canvas canvas, View child, long drawingTime) {
+        if (glass && child == drawerPanel && openFraction > 0.002f) {
+            // Beside the pane only: the shadow of the system would show through it.
+            float d = getResources().getDisplayMetrics().density;
+            float right = child.getX() + child.getWidth();
+            panel.reset();
+            panel.addRoundRect(right - child.getWidth(), child.getTop(), right, child.getBottom(),
+                    26f * d, 26f * d, Path.Direction.CW);
+            shadowPaint.setColor(Color.BLACK);
+            shadowPaint.setShadowLayer(16f * d, 3f * d, 0f, 0x66000000);
+            canvas.save();
+            canvas.clipOutPath(panel);
+            canvas.drawPath(panel, shadowPaint);
+            canvas.restore();
+        }
+        return super.drawChild(canvas, child, drawingTime);
     }
 
     @Override
