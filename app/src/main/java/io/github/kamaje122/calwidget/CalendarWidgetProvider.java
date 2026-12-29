@@ -463,8 +463,12 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             updateAllSoon(context, null);
         } else {
-            synchronized (WIDGET_IO) { // or an update that read earlier could be the last to arrive
-                updateAllNow(context);
+            try {
+                synchronized (WIDGET_IO) { // or an update that read earlier could be the last to arrive
+                    updateAllNow(context);
+                }
+            } catch (RuntimeException e) {
+                Log.w("KMWidget", "Widgets not updated", e); // no reason to close the app
             }
         }
     }

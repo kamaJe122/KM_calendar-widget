@@ -180,11 +180,12 @@ final class TravelTime {
         return EventAlarmManager.loadExceptionIds(context, series);
     }
 
+    /** @param place null when it is not known, such as for a copy that keeps the one of the original */
     static void set(Context context, String key, TravelTime t, String place) {
         SharedPreferences.Editor e = sp(context).edit();
         if (t == null) e.remove(KEY_EVENT + key);
         else e.putString(KEY_EVENT + key, t.write());
-        String where = Conflicts.normal(place);
+        String where = place == null ? "" : Conflicts.normal(place);
         if (t != null && t.travel > 0 && !where.isEmpty()) e.putInt(KEY_PLACE + where, t.travel);
         e.apply();
     }
