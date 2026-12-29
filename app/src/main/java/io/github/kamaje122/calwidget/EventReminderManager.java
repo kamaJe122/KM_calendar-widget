@@ -170,9 +170,6 @@ public final class EventReminderManager {
         Set<CalendarEvent> firstOfDay = Features.on(context, Features.FIRST_EVENT)
                 ? firstOfEachDay(context, events, mode, zone) : new HashSet<>();
 
-        boolean travelOn = Features.on(context, Features.TRAVEL);
-        Map<String, String> occurrences = travelOn ? TravelTime.occurrences(context) : new HashMap<>();
-
         List<PendingTrigger> dueNow = new ArrayList<>();
         long nextWakeupMillis = Long.MAX_VALUE;
         long graceWindowStart = Math.max(baselineMs, now - 15L * 60_000L);
@@ -192,11 +189,12 @@ public final class EventReminderManager {
             if (firstOfDay.contains(ev) && !offsets.contains(Features.firstEventMinutes(context))) {
                 offsets.add(Features.firstEventMinutes(context));
             }
-            TravelTime travel = travelOn && !ev.allDay
-                    ? TravelTime.of(context, ev, occurrences.get(String.valueOf(ev.eventId))) : null;
-            if (travel != null && travel.total() > 0) {
-                offsets.remove((Integer) travel.total()); // one notification is enough
-                offsets.add(LEAVE_OFFSET + travel.total());
+            TravelTime travel = ev.way;
+            if (travel != null) {
+                for (int early : travel.early) {
+                    offsets.remove((Integer) (travel.travel + early)); // one notification is enough
+                    offsets.add(LEAVE_OFFSET + travel.travel + early);
+                }
             }
             if (markedOn != null && offsets.isEmpty()) offsets.add(0);
             if (offsets.isEmpty()) continue;
@@ -224,16 +222,24 @@ public final class EventReminderManager {
             if (effectiveEnd < now) continue;
 
             LeaveTraffic.Seen seen = null;
-            if (travel != null && LeaveTraffic.isOn(context, ev, travel)
-                    && !firedMap.containsKey(buildDedupKey(ev, anchorMillis, LEAVE_OFFSET + travel.total()))) {
+            if (travel != null && LeaveTraffic.isOn(context, ev, travel)) {
                 seen = LeaveTraffic.seen(context, ev, travel);
-                long leaveAt = anchorMillis - travel.total() * 60_000L;
-                long look = LeaveTraffic.nextCheck(leaveAt, seen == null ? 0L : seen.checkedAt, now);
-                if (look == 0L) {
-                    traffic.add(new LeaveTraffic.Check(ev, travel));
-                    look = LeaveTraffic.nextCheck(leaveAt, now, now);
+                long next = Long.MAX_VALUE; // the next reminder that is still to come, without a traffic jam
+                for (int early : travel.early) {
+                    long planned = travel.leaveAt(anchorMillis) - early * 60_000L;
+                    if (!firedMap.containsKey(buildDedupKey(ev, anchorMillis, LEAVE_OFFSET + travel.travel + early))
+                            && LeaveTraffic.leaveAt(planned, travel.travel, seen) > now + 2_000L) {
+                        next = Math.min(next, planned);
+                    }
                 }
-                nextWakeupMillis = Math.min(nextWakeupMillis, look);
+                if (next < Long.MAX_VALUE) {
+                    long look = LeaveTraffic.nextCheck(next, seen == null ? 0L : seen.checkedAt, now);
+                    if (look == 0L) {
+                        traffic.add(new LeaveTraffic.Check(ev, travel));
+                        look = LeaveTraffic.nextCheck(next, now, now);
+                    }
+                    nextWakeupMillis = Math.min(nextWakeupMillis, look);
+                }
             }
 
             for (Integer minBefore : offsets) {
@@ -265,8 +271,7 @@ public final class EventReminderManager {
                 boolean stays = important.containsKey(RecentEdits.keyOf(pt.event));
                 int notifId = stableNotificationId(pt.event, stays ? NAG_OFFSET : pt.offsetMinutes);
                 postSingleChildNotification(context, pt.event, notifId, now, false,
-                        pt.offsetMinutes < LEAVE_OFFSET ? null : TravelTime.of(context, pt.event,
-                                occurrences.get(String.valueOf(pt.event.eventId))));
+                        pt.offsetMinutes < LEAVE_OFFSET ? -1 : pt.offsetMinutes - LEAVE_OFFSET - pt.event.way.travel);
                 firedMap.put(pt.dedupKey, now);
                 postedAny = true;
             }
@@ -366,7 +371,7 @@ public final class EventReminderManager {
     /** An important event was swiped away without 「知道了」: put it back, without a sound. */
     static void putBackIfWaiting(Context context, CalendarEvent ev, int notifId, long shownAt) {
         if (ev != null && canPostNotifications(context) && isWaiting(context, ev, shownAt)) {
-            postSingleChildNotification(context, ev, notifId, shownAt, true, null);
+            postSingleChildNotification(context, ev, notifId, shownAt, true, -1);
         }
         syncGroupSummary(context);
     }
@@ -513,27 +518,39 @@ public final class EventReminderManager {
 
     private static void postSingleChildNotification(
             Context context, CalendarEvent ev, int notifId, long whenMillis) {
-        postSingleChildNotification(context, ev, notifId, whenMillis, false, null);
+        postSingleChildNotification(context, ev, notifId, whenMillis, false, -1);
     }
 
+    /** @param early minutes before leaving for the event, or -1 when this is not about leaving */
     private static void postSingleChildNotification(
-            Context context, CalendarEvent ev, int notifId, long whenMillis, boolean quiet, TravelTime leave) {
+            Context context, CalendarEvent ev, int notifId, long whenMillis, boolean quiet, int early) {
         NotificationManager nm = context.getSystemService(NotificationManager.class);
         if (nm == null) return;
 
         ZoneId zone = ZoneId.systemDefault();
         String title = TextUtils.isEmpty(ev.title) ? context.getString(R.string.untitled) : ev.title;
         String timeLine = formatCompactTimeRange(ev, zone);
-        if (leave != null) {
-            title = "該出門了：" + title;
-            LeaveTraffic.Seen seen = LeaveTraffic.isOn(context, ev, leave) ? LeaveTraffic.seen(context, ev, leave) : null;
-            boolean jam = seen != null && seen.minutes > leave.travel;
-            timeLine += "（" + (jam ? "現在路況要 " + TravelTime.minutes(seen.minutes) + "，平常 " : "路程 ")
-                    + TravelTime.minutes(leave.travel)
-                    + (leave.prep > 0 ? "＋準備 " + TravelTime.minutes(leave.prep) : "") + "）"
-                    + (seen != null && seen.minutes > 0 ? " Google Maps" : "");
-        }
         String detail = resolveDetailLine(ev);
+        if (early >= 0) {
+            TravelTime way = ev.way;
+            LeaveTraffic.Seen seen = LeaveTraffic.isOn(context, ev, way) ? LeaveTraffic.seen(context, ev, way) : null;
+            int longer = seen == null ? 0 : Math.max(0, seen.minutes - way.travel);
+            long leaveAt = way.leaveAt(ev.beginMillis) - longer * 60_000L;
+            // The phone may be a little late, and a traffic jam can be seen too late to leave in time.
+            int left = Math.round((leaveAt - whenMillis) / 60_000f);
+            if (Math.abs(left - early) <= 1) left = early;
+            if (longer > 0) {
+                title = (left > 0 ? "塞車，提早 " + TravelTime.minutes(longer) + "出門：" : "塞車，現在就該出門：") + title;
+                timeLine = "現在路況要 " + TravelTime.minutes(seen.minutes) + "，平常 " + TravelTime.minutes(way.travel)
+                        + "。" + TravelTime.clock(leaveAt, ev.beginMillis, zone) + " 出發";
+            } else {
+                title = (left > 0 ? "再 " + (left < 60 ? left + " 分鐘" : TravelTime.minutes(left)) + "出門："
+                        : "該出門了：") + title;
+                timeLine = TravelTime.clock(leaveAt, ev.beginMillis, zone) + " 出發，" + way.name() + "，"
+                        + CalendarEvent.formatHm(ev.beginMillis, zone) + " 開始";
+            }
+            if (way.isLookedUp()) detail += (detail.isEmpty() ? "" : " · ") + "Google Maps";
+        }
         boolean stays = isWaiting(context, ev, whenMillis);
 
         // Single-line collapsed preview: "18:30–19:00 hoda創意包膜服務中心-台..."

@@ -21,6 +21,8 @@ final class FakeMaps implements AutoCloseable {
 
     final List<JSONObject> questions = Collections.synchronizedList(new ArrayList<>());
     volatile int seconds = 1500;
+    /** Seconds for a mode that takes another time than {@link #seconds}; 0 for no way at all. */
+    final java.util.Map<String, Integer> byMode = new java.util.concurrent.ConcurrentHashMap<>();
     private final MockWebServer server = new MockWebServer();
     private final String before = MapsMcp.endpoint;
 
@@ -48,8 +50,10 @@ final class FakeMaps implements AutoCloseable {
             text = "API key not valid. Please pass a valid API key.";
         } else {
             questions.add(q.getJSONObject("params"));
-            text = seconds == 0 ? "{\"routes\":[]}"
-                    : "{\"routes\":[{\"duration\":\"" + seconds + "s\",\"distanceMeters\":12345}]}";
+            String mode = q.getJSONObject("params").getJSONObject("arguments").optString("travelMode");
+            int takes = byMode.getOrDefault(mode, seconds);
+            text = takes == 0 ? "{\"routes\":[]}"
+                    : "{\"routes\":[{\"duration\":\"" + takes + "s\",\"distanceMeters\":12345}]}";
         }
         result.put("content", new JSONArray().put(new JSONObject().put("type", "text").put("text", text)));
         return new JSONObject().put("jsonrpc", "2.0").put("id", q.get("id")).put("result", result);

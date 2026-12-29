@@ -1102,6 +1102,13 @@ public final class CalendarDialogs {
         LinearLayout locRow = makeSheetRow(activity, palette, LineIconView.PIN, locCol);
         body.addView(locRow);
 
+        // ---- 🚗 The way there; what it shows and does follows further down
+        LineIconView travelIcon = new LineIconView(activity, LineIconView.CAR, palette.textSecondary);
+        LinearLayout travelContent = new LinearLayout(activity);
+        travelContent.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout travelRow = makeSheetRowWithIconView(activity, travelIcon, travelContent);
+        body.addView(travelRow);
+
         final NotionManager.NotionEditableSchema[] activeNotionSchema = {null};
         // The address of a Notion event is a link to Google Maps until 編輯 is tapped.
         final NotionManager.NotionAddress[] address = {editingNotion
@@ -1731,30 +1738,53 @@ public final class CalendarDialogs {
         };
         renderReminders[0].run();
 
-        // ---- 🚪 Time to leave
+        // ---- 🚗 The way there
+        LinearLayout travelTexts = new LinearLayout(activity);
+        travelTexts.setOrientation(LinearLayout.VERTICAL);
         TextView travelTv = new TextView(activity);
-        travelTv.setTextSize(15f);
-        travelTv.setPadding(0, dp(activity, 9), 0, dp(activity, 9));
+        travelTv.setText("車程時間");
+        travelTv.setTextSize(16f);
+        travelTv.setTextColor(palette.textPrimary);
+        travelTexts.addView(travelTv);
+        TextView travelTimesTv = new TextView(activity);
+        travelTimesTv.setTextSize(13f);
+        travelTimesTv.setTextColor(palette.textSecondary);
+        travelTexts.addView(travelTimesTv);
+        travelContent.addView(travelTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView travelMinutesTv = new TextView(activity);
+        travelMinutesTv.setTextSize(15f);
+        travelContent.addView(travelMinutesTv);
+        LinearLayout.LayoutParams travelNextLp = new LinearLayout.LayoutParams(dp(activity, 18), dp(activity, 18));
+        travelNextLp.setMarginStart(dp(activity, 8));
+        travelContent.addView(new LineIconView(activity, LineIconView.NEXT, palette.textSecondary, 0.86f), travelNextLp);
+        applyRipple(travelRow, false);
         final boolean canTravel = !readOnly && Features.on(activity, Features.TRAVEL);
         final Runnable showTravel = () -> {
-            boolean set = travel[0] != null && travel[0].total() > 0;
-            travelTv.setText(set ? travel[0].label() : "出門提醒");
-            travelTv.setTextColor(set ? palette.textPrimary : palette.textSecondary);
-            travelTv.setVisibility(canTravel && !allDay[0] ? View.VISIBLE : View.GONE);
+            boolean set = travel[0] != null && travel[0].travel > 0;
+            travelRow.setVisibility(canTravel && !allDay[0] ? View.VISIBLE : View.GONE);
+            travelIcon.look(set ? WayStrip.icon(travel[0]) : LineIconView.CAR, palette.textSecondary);
+            travelMinutesTv.setText(set ? TravelTime.minutes(travel[0].travel) : "無");
+            travelMinutesTv.setTextColor(set ? palette.textPrimary : palette.textSecondary);
+            travelMinutesTv.setTypeface(Typeface.create("sans-serif-medium", set ? Typeface.BOLD : Typeface.NORMAL));
+            travelTimesTv.setVisibility(set ? View.VISIBLE : View.GONE);
+            if (set) {
+                travelTimesTv.setText(travel[0].times(startDate[0].atTime(startTime[0])
+                        .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), ZoneId.systemDefault()));
+            }
         };
-        travelTv.setOnClickListener(v -> {
+        travelRow.setOnClickListener(v -> {
             String place = locInput.getText().toString().trim();
             boolean exact = address[0] != null && !address[0].map.isEmpty() && place.equals(address[0].text);
-            TravelTime.pick(activity, palette, travel[0], place, exact ? address[0].map : place,
+            TravelDialog.show(activity, palette, travel[0], place, exact ? address[0].map : place,
                     startDate[0].atTime(startTime[0]).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(),
                     isEdit ? existingEvent : null,
                     targetNotion[0] && Features.on(activity, Features.TRAVEL_NOTION) ? links.travelProp() : "",
+                    customColorEnabled[0] ? chosenCustomColor[0] : baseCalColor[0],
                     picked -> {
                         travel[0] = picked;
                         showTravel.run();
                     });
         });
-        reminderSection.addView(travelTv);
         showTravel.run();
 
         // ---- ⏰ Alarm (kept on this device only; also available for read-only calendars)
@@ -1896,6 +1926,7 @@ public final class CalendarDialogs {
             lunarDateTv.setText(LunarCalendarHelper.getFullDateLabel(startDate[0]));
             timeRow.setVisibility(ad ? View.GONE : View.VISIBLE);
             refreshAlarm.run();
+            showTravel.run();
             if (ad) {
                 long days = endDate[0].toEpochDay() - startDate[0].toEpochDay() + 1;
                 durationTv.setText(days + " 天");
@@ -2708,8 +2739,8 @@ public final class CalendarDialogs {
                                     NotionLinks.saveTravel(activity, existingEvent.sourceKey,
                                             existingEvent.notionPageId, links.travelProp(), travel[0].travel, why -> {
                                                 if (!activity.isDestroyed()) {
-                                                    showError(activity, "路程沒有存到 Notion",
-                                                            why + "\n\n這支手機的出門提醒已經設定好了。");
+                                                    showError(activity, "車程沒有存到 Notion",
+                                                            why + "\n\n這支手機的車程時間已經設定好了。");
                                                 }
                                             });
                                 }

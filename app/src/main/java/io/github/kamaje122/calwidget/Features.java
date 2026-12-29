@@ -80,7 +80,7 @@ final class Features {
     static final Item NOTION_LINKS = add("notionLinks", GROUP_NOTION, "Notion 關聯欄位",
             "行程資料庫連到客戶、學生、案子等資料庫的欄位，可以直接在行程裡看和選。看不到的話，"
                     + "請到 Notion 打開那個資料庫 → ⋯ → 連線，加入你給這個 App 用的整合。", true);
-    static final Item TRAVEL_NOTION = add("travelNotion", GROUP_NOTION, "用 Notion 的「路程」欄位提醒出門",
+    static final Item TRAVEL_NOTION = add("travelNotion", GROUP_NOTION, "用 Notion 的「路程」欄位當車程時間",
             "名稱有「路程」或「車程」的數字欄位，當成分鐘。在 App 改了也會寫回去。", true);
     static final Item FILES_TO_NOTION = add("filesToNotion", GROUP_NOTION, "照片檔案也放進 Notion 頁面",
             "加到 Notion 行程的附件會出現在頁面最下面。關閉後只存在手機裡。", true);
@@ -103,10 +103,10 @@ final class Features {
     static final Item IMPORT_EXPORT = add("importExport", GROUP_ACTIONS, "側邊欄的「匯入·匯出」",
             "讀寫 .ics 行事曆檔和 .csv 試算表。", true);
 
-    static final Item TRAVEL = add("travel", GROUP_REMIND, "出門提醒",
-            "行程裡填路程和準備時間，時間到通知「該出門了」。", true);
+    static final Item TRAVEL = add("travel", GROUP_REMIND, "車程時間",
+            "行程的地點下面可以選怎麼去。行事曆會在行程前面畫出車程（斜線塊），出發前提醒你。", true);
     static final Item TRAVEL_LIVE = add("travelLive", GROUP_REMIND, "出門前再看一次路況",
-            "路程是自動查的行程，出門前 45 分和 20 分各查一次，塞車就提早通知。要先在「同步更新」貼上 Google 地圖金鑰。", true);
+            "車程是自動查的行程，提醒前 45 分和 20 分各查一次，塞車就提早通知。要先在「同步更新」貼上 Google 地圖金鑰。", true);
     static final Item FIRST_EVENT = add("firstEvent", GROUP_REMIND, "每天第一個行程前固定提醒",
             "不用一筆一筆設定。提前多久可以在上面選。", false);
     static final Item IMPORTANT = add("important", GROUP_REMIND, "「重要行程」選項",

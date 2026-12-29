@@ -728,6 +728,7 @@ public final class CalendarDataRepository {
         FrostedEvents.apply(context, all);
         TitleRules.apply(context, all);
         EndsOnly.apply(context, all);
+        TravelTime.apply(context, all);
         sortEvents(all);
         return all;
     }

@@ -105,12 +105,22 @@ public final class MultiDayTimelineView extends View {
         final RectF statusRect = new RectF();
         /** Of an event that shows only its first and its last hour: this is the last one. */
         boolean lastHour;
+        /** Where the strip for the way there begins; {@link #startMin} when there is none. */
+        float wayStart;
+        /** Nothing but the strip, up to {@link #startMin}: the event is on the next day or above the hours. */
+        boolean wayOnly;
+        final RectF wayRect = new RectF();
 
         TimedBlock(CalendarEvent event, int col, float startMin, float endMin) {
             this.event = event;
             this.col = col;
             this.startMin = startMin;
             this.endMin = endMin;
+            wayStart = startMin;
+        }
+
+        boolean contains(float x, float y) {
+            return hitRect.contains(x, y) || wayRect.contains(x, y);
         }
     }
 
@@ -185,6 +195,8 @@ public final class MultiDayTimelineView extends View {
     private final TextPaint lunarPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint timeGutterPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint eventTitlePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final TextPaint wayPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final WayStrip wayStrip = new WayStrip();
     private final TextPaint eventSubPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint dragBadgePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final RectF tmpRect = new RectF();
@@ -293,6 +305,7 @@ public final class MultiDayTimelineView extends View {
         timeGutterPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
 
         eventTitlePaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        wayPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
 
         dragBadgePaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         dragBadgePaint.setTextAlign(Paint.Align.CENTER);
@@ -835,7 +848,8 @@ public final class MultiDayTimelineView extends View {
         if (y >= pinnedH) {
             for (int i = timedBlocks.size() - 1; i >= 0; i--) {
                 TimedBlock b = timedBlocks.get(i);
-                if (!b.hitRect.isEmpty() && b.hitRect.contains(x, y)) {
+                if (b.contains(x, y)) {
+                    if (inStrip(b.event)) return; // is moved in the strip above the hours
                     pendingDragTimed = b;
                     longPressScheduled = true;
                     postDelayed(longPressRunnable, holdMs);
@@ -879,7 +893,7 @@ public final class MultiDayTimelineView extends View {
         dragDurationMin = Math.max(1, Math.round(rawDurMs / 60_000f));
 
         float touchTimelineMin = ((downY - getPinnedHeaderHeight() + scrollYOffset) / getEffectiveHourPx()) * 60f;
-        dragGrabOffsetMin = Math.max(0f, Math.min(dragDurationMin,
+        dragGrabOffsetMin = Math.max(b.event.way == null ? 0f : -b.event.way.travel, Math.min(dragDurationMin,
                 (b.col - dragTargetCol) * 1440f + touchTimelineMin - dragTargetStartMin));
         lastHorizontalAutoShiftMs = System.currentTimeMillis();
         invalidate();
@@ -1151,6 +1165,19 @@ public final class MultiDayTimelineView extends View {
 
             List<TimedBlock> dayList = new ArrayList<>();
             for (CalendarEvent ev : events) {
+                long leave = ev.way == null ? ev.beginMillis : ev.way.leaveAt(ev.beginMillis);
+                if (leave < ev.beginMillis && (inStrip(ev) || ev.beginMillis >= dayEndMs)) {
+                    // The way without its event below it, such as before midnight.
+                    long from = Math.max(leave, dayStartMs);
+                    long to = Math.min(ev.beginMillis, dayEndMs);
+                    if (from < to) {
+                        float end = (to - dayStartMs) / 60_000f;
+                        TimedBlock way = new TimedBlock(ev, col, end, end);
+                        way.wayStart = (from - dayStartMs) / 60_000f;
+                        way.wayOnly = true;
+                        dayList.add(way);
+                    }
+                }
                 if (inStrip(ev)) continue;
                 for (long[] part : EndsOnly.parts(ev)) {
                     if (part[1] <= dayStartMs && part[0] < dayStartMs) continue;
@@ -1169,12 +1196,15 @@ public final class MultiDayTimelineView extends View {
 
                     TimedBlock block = new TimedBlock(ev, col, startMin, endMin);
                     block.lastHour = part[0] > ev.beginMillis;
+                    if (part[0] == ev.beginMillis && ev.beginMillis >= dayStartMs) {
+                        block.wayStart = Math.max(0f, startMin - (ev.beginMillis - leave) / 60_000f);
+                    }
                     dayList.add(block);
                 }
             }
 
             dayList.sort((a, b) -> {
-                int c = Float.compare(a.startMin, b.startMin);
+                int c = Float.compare(a.wayStart, b.wayStart);
                 if (c != 0) return c;
                 return Float.compare(b.endMin, a.endMin);
             });
@@ -1187,6 +1217,42 @@ public final class MultiDayTimelineView extends View {
             if (clearBlocks) measureRoomBelow(dayList);
             timedBlocks.addAll(dayList);
         }
+    }
+
+    /**
+     * What fits on the strip for the way there, or null when nothing does. A week is too narrow for any text.
+     * Sets the size of the letters.
+     */
+    private String wayText(TimedBlock b, float width, float height) {
+        if (columnCount >= 7) return null;
+        float size = Math.min(eventSp(12f), height * 0.72f);
+        if (size < dp(9f)) return null;
+        wayPaint.setTextSize(size);
+        TravelTime way = b.event.way;
+        // On the day before, the time needs no "前一天".
+        String whole = way.describe(b.wayOnly ? way.leaveAt(b.event.beginMillis) : b.event.beginMillis,
+                b.event.beginMillis, zoneForDraw);
+        String[] texts = columnCount > 1 ? new String[]{TravelTime.minutes(way.travel)}
+                : b.wayOnly ? new String[]{whole + " · " + b.event.shownTitle(), whole, TravelTime.minutes(way.travel)}
+                : new String[]{whole, TravelTime.minutes(way.travel)};
+        float room = width - dp(8f);
+        for (String text : texts) {
+            if (WayStrip.labelWidth(text, wayPaint, dp(1f)) <= room) return text;
+        }
+        return null;
+    }
+
+    private void drawWay(Canvas canvas, TimedBlock b, float left, float top, float right, float bottom) {
+        int color = AppTheme.displayEventColor(b.event.color, palette);
+        // The event is painted over the lower end, so that its round corners show no gap.
+        float under = b.wayOnly ? 0f : dp(5.5f);
+        wayStrip.draw(canvas, left, top, right, bottom + under, dp(5.5f), !b.wayOnly || b.startMin >= 1440f,
+                color, palette, dp(1f));
+        float from = Math.max(top, scrollYOffset);
+        String text = wayText(b, right - left, bottom - top);
+        if (text == null || bottom - from < wayPaint.getTextSize() * 1.3f) return;
+        wayStrip.label(canvas, WayStrip.icon(b.event.way), text, left + dp(4f), (from + bottom) * 0.5f, wayPaint,
+                color, palette, dp(1f));
     }
 
     /** Also tells about the other end, as the time between is not drawn. */
@@ -1209,21 +1275,23 @@ public final class MultiDayTimelineView extends View {
             float left = (float) b.subCol / b.totalSubCols;
             float right = (float) (b.subCol + b.spanSubCols) / b.totalSubCols;
             for (TimedBlock below : day) {
-                if (below == b || below.startMin < b.endMin - 0.5f || below.startMin >= b.roomEndMin) continue;
+                if (below == b || below.wayStart < b.endMin - 0.5f || below.wayStart >= b.roomEndMin) continue;
                 float l = (float) below.subCol / below.totalSubCols;
                 float r = (float) (below.subCol + below.spanSubCols) / below.totalSubCols;
-                if (l < right - 0.001f && r > left + 0.001f) b.roomEndMin = below.startMin;
+                if (l < right - 0.001f && r > left + 0.001f) b.roomEndMin = below.wayStart;
             }
         }
     }
 
     /** Returns the width of the narrowest block, as a part of the day's column. */
     private static float packColumnOverlaps(List<TimedBlock> blocks, float minMinutes) {
-        for (TimedBlock b : blocks) b.packEnd = Math.min(1440f, Math.max(b.endMin, b.startMin + minMinutes));
+        for (TimedBlock b : blocks) {
+            b.packEnd = b.wayOnly ? b.endMin : Math.min(1440f, Math.max(b.endMin, b.startMin + minMinutes));
+        }
         List<TimedBlock> cluster = new ArrayList<>();
         float clusterMaxEnd = -1f;
         for (TimedBlock b : blocks) {
-            if (!cluster.isEmpty() && b.startMin >= clusterMaxEnd) {
+            if (!cluster.isEmpty() && b.wayStart >= clusterMaxEnd) {
                 assignClusterSubColumns(cluster);
                 cluster.clear();
                 clusterMaxEnd = -1f;
@@ -1244,7 +1312,7 @@ public final class MultiDayTimelineView extends View {
         for (TimedBlock b : cluster) {
             int chosen = -1;
             for (int i = 0; i < colEnds.size(); i++) {
-                if (colEnds.get(i) <= b.startMin + 0.5f) {
+                if (colEnds.get(i) <= b.wayStart + 0.5f) {
                     chosen = i;
                     colEnds.set(i, b.packEnd);
                     break;
@@ -1264,8 +1332,8 @@ public final class MultiDayTimelineView extends View {
                 boolean blocked = false;
                 for (TimedBlock other : cluster) {
                     if (other.subCol == nextCol
-                            && other.startMin < b.packEnd - 0.5f
-                            && other.packEnd > b.startMin + 0.5f) {
+                            && other.wayStart < b.packEnd - 0.5f
+                            && other.packEnd > b.wayStart + 0.5f) {
                         blocked = true;
                         break;
                     }
@@ -1370,7 +1438,7 @@ public final class MultiDayTimelineView extends View {
         // 3. Timed event block tap (iterate reverse for top-most Z order)
         for (int i = timedBlocks.size() - 1; i >= 0; i--) {
             TimedBlock b = timedBlocks.get(i);
-            if (!b.hitRect.isEmpty() && b.hitRect.contains(x, y)) {
+            if (b.contains(x, y)) {
                 clickEvent(b.event, b.statusRect.contains(x, y));
                 return;
             }
@@ -1475,6 +1543,7 @@ public final class MultiDayTimelineView extends View {
         eventSubPaint.setTextSize(eventSp(columnCount >= 7 ? 9.5f : 11f));
 
         for (TimedBlock b : timedBlocks) {
+            b.wayRect.setEmpty();
             if (b.col < firstVisCol || b.col > lastVisCol) {
                 b.hitRect.setEmpty();
                 continue;
@@ -1493,6 +1562,25 @@ public final class MultiDayTimelineView extends View {
 
             float screenLeft = Math.max(gutterW, left - horizScrollPx);
             float screenRight = Math.min(gridRightEdge, right - horizScrollPx);
+            boolean isBeingDragged = isDraggingEvent && !draggingAllDay && b.event == draggingEvent;
+            boolean wayTold = true;
+            if (b.wayStart < b.startMin) {
+                float wayTop = (b.wayStart / 60f) * hourPx + dp(0.8f);
+                float wayBottom = (b.startMin / 60f) * hourPx + (b.wayOnly ? -dp(0.8f) : dp(0.8f));
+                wayTold = wayText(b, right - left, wayBottom - wayTop) != null;
+                if (screenRight > screenLeft) {
+                    b.wayRect.set(screenLeft, wayTop + pinnedH - scrollYOffset,
+                            screenRight, wayBottom + pinnedH - scrollYOffset);
+                }
+                if (!isBeingDragged && wayBottom > scrollYOffset - dp(6f) && wayTop < scrollYOffset + viewportH) {
+                    drawWay(canvas, b, left, wayTop, right, wayBottom);
+                }
+            }
+            if (b.wayOnly) {
+                b.hitRect.setEmpty();
+                b.statusRect.setEmpty();
+                continue;
+            }
             if (screenRight > screenLeft) {
                 b.hitRect.set(screenLeft, top + pinnedH - scrollYOffset,
                         screenRight, bottom + pinnedH - scrollYOffset);
@@ -1505,7 +1593,6 @@ public final class MultiDayTimelineView extends View {
                 continue;
             }
 
-            boolean isBeingDragged = isDraggingEvent && !draggingAllDay && b.event == draggingEvent;
             int dispTimedColor = AppTheme.displayEventColor(b.event.color, palette);
             tmpRect.set(left, top, right, bottom);
             if (isBeingDragged) {
@@ -1547,14 +1634,18 @@ public final class MultiDayTimelineView extends View {
                     canvas.drawText(ellip, 0, ellip.length(), textLeft + iconW, baseline, eventTitlePaint);
                 } else {
                     int boxH = (int) (visibleH - dp(4.5f));
+                    int lines = Math.max(1, boxH / Math.max(1, Math.round(eventSp(13f))));
                     String body = b.event.shownTitle();
+                    // A strip too low for its text: the event says it.
+                    String way = wayTold || columnCount > 1 ? "" : "\n" + b.event.way.describe(b.event.beginMillis, zoneForDraw);
                     if (EndsOnly.isSplit(b.event) && boxH > dp(28f)) {
-                        body = body + "\n" + endsOnlyTime(b);
+                        body = body + "\n" + endsOnlyTime(b) + way;
                         if (!b.lastHour && !TextUtils.isEmpty(b.event.location) && boxH > dp(46f)) {
                             body = body + "\n📍 " + b.event.location.trim();
                         }
                     } else if (columnCount == 1 && boxH > dp(28f)) {
-                        body = b.event.shownTitle() + "\n" + b.event.formatTimeRange(zoneForDraw);
+                        body = b.event.shownTitle() + "\n" + b.event.formatTimeRange(zoneForDraw) + way;
+                        if (!way.isEmpty()) boxH -= Math.round(dp(16f));
                         if (!TextUtils.isEmpty(b.event.location) && boxH > dp(46f)) {
                             body = body + "\n📍 " + b.event.location.trim();
                             if (b.event.isNotion() && !TextUtils.isEmpty(b.event.statusLabel) && boxH > dp(62f)) {
@@ -1575,7 +1666,7 @@ public final class MultiDayTimelineView extends View {
                     StaticLayout sl = StaticLayout.Builder.obtain(styled, 0, styled.length(), eventTitlePaint, textW)
                             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
                             .setIncludePad(false)
-                            .setMaxLines(Math.max(1, boxH / Math.max(1, Math.round(eventSp(13f)))))
+                            .setMaxLines(lines)
                             .setEllipsize(TextUtils.TruncateAt.END)
                             .build();
                     sl.draw(canvas);

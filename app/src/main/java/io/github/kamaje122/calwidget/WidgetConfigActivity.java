@@ -1777,7 +1777,7 @@ public class WidgetConfigActivity extends Activity {
         TextView status = makeSubtleNote(!mapsStatus.isEmpty() ? mapsStatus
                 : ready ? "✅ 已經設定好。今天查了 " + GoogleMaps.askedToday(this) + " 次（免費金鑰每天 "
                 + GoogleMaps.FREE_PER_DAY + " 次）。"
-                : "⚪ 還沒設定。貼上金鑰後，行程的「出門提醒」會自動填好路程，出門前還會再看一次路況，塞車就提早通知。");
+                : "⚪ 還沒設定。貼上金鑰後，行程的「車程時間」會自動查好開車、機車、大眾運輸、走路各要多久，出門前還會再看一次路況，塞車就提早通知。");
         status.setTextColor(palette.textPrimary);
         card.addView(status);
         if (!ready) {
@@ -1840,7 +1840,7 @@ public class WidgetConfigActivity extends Activity {
             try {
                 MapsMcp.Way way = GoogleMaps.tryKey(this);
                 result = "✅ 可以用了。測試：台北車站走到台北 101 約 " + TravelTime.minutes(way.minutes())
-                        + "，" + TravelLookup.kilometers(way.meters) + "。";
+                        + "，" + GoogleMaps.kilometers(way.meters) + "。";
                 EventReminderManager.scheduleAsync(this);
             } catch (MapsMcp.Failure e) {
                 result = "⚠️ " + e.getMessage();
