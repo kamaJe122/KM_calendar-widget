@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="14dp"
+    android:height="14dp"
+    android:viewportWidth="20"
+    android:viewportHeight="20">
+
+    <!-- The icon without the empty edge around it. -->
+    <group
+        android:translateX="-2"
+        android:translateY="-2.2">
+
+        <path
+            android:pathData="M5.5,4.5L18.5,4.5L18.5,16.5L5.5,16.5ZM5.5,11L18.5,11M8,16.5L8,19.2M16,16.5L16,19.2M8.5,13.8L8.52,13.8M15.5,13.8L15.52,13.8"
+            android:strokeWidth="2.2"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+</vector>

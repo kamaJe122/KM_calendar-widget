@@ -60,6 +60,41 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
+        <!-- 車程時間: when to leave and how long the way takes, before the time of the event itself. -->
+        <LinearLayout
+            android:id="@+id/item_way_line"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <ImageView
+                android:id="@+id/item_way_icon"
+                android:layout_width="14dp"
+                android:layout_height="14dp"
+                android:layout_marginEnd="4dp"
+                android:importantForAccessibility="no" />
+
+            <!-- Long ways get smaller letters on narrow widgets, so that the minutes are not cut off. -->
+            <TextView
+                android:id="@+id/item_way"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:autoSizeMaxTextSize="12dp"
+                android:autoSizeMinTextSize="8dp"
+                android:autoSizeTextType="uniform"
+                android:ellipsize="end"
+                android:gravity="center_vertical"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:textColor="@color/accent"
+                android:textSize="12dp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
         <TextView
             android:id="@+id/item_time"
             android:layout_width="match_parent"

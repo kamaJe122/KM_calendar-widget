@@ -66,6 +66,11 @@ final class TravelTime {
         return clock(leaveAt(beginMillis), seenAt, zone) + " 出發 · " + name();
     }
 
+    /** "13:25 出發 · 35 分", next to an icon that says how. */
+    String describeShort(long beginMillis, ZoneId zone) {
+        return leaveText(beginMillis, zone) + " 出發 · " + minutes(travel);
+    }
+
     /** "13:25", or "前一天 23:45" */
     private String leaveText(long beginMillis, ZoneId zone) {
         return clock(leaveAt(beginMillis), beginMillis, zone);
@@ -169,6 +174,22 @@ final class TravelTime {
             TravelTime t = of(context, ev, occurrences.get(String.valueOf(ev.eventId)));
             ev.way = t != null && t.travel > 0 ? t : null;
         }
+    }
+
+    /** The same for the rows of the list widget. */
+    static void applyToWidget(Context context, List<CalendarWidgetProvider.Event> events) {
+        List<CalendarEvent> same = new java.util.ArrayList<>();
+        for (CalendarWidgetProvider.Event w : events) {
+            CalendarEvent ev = new CalendarEvent();
+            ev.eventId = w.eventId;
+            ev.notionPageId = w.notionPageId;
+            ev.sourceKey = w.sourceKey;
+            ev.allDay = w.allDay;
+            ev.travelMinutes = w.travelMinutes;
+            same.add(ev);
+        }
+        apply(context, same);
+        for (int i = 0; i < same.size(); i++) events.get(i).way = same.get(i).way;
     }
 
     /** Changed occurrences of the series that have a travel time: event id to series id. */
