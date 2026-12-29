@@ -73,6 +73,8 @@ public final class CalendarEvent {
     boolean ruledColor;
     /** Only the first and the last hour concern the user; see {@link EndsOnly}. */
     boolean endsOnly;
+    /** The way to this event, or null; see {@link TravelTime#apply}. */
+    TravelTime way;
     /** Linked page ids by relation column; null for Google events. */
     org.json.JSONObject links;
     /** From the amount column of a Notion page; NaN when there is none. */

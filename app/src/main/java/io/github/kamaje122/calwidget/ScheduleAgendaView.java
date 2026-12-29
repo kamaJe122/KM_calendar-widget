@@ -314,6 +314,24 @@ public final class ScheduleAgendaView extends FrameLayout {
                 sLp.topMargin = dp(2);
                 card.addView(subTv, sLp);
             }
+            if (ev.way != null && item.date.toEpochDay() == ev.startEpochDay) {
+                int wayColor = WayStrip.textColor(dispColor, palette);
+                LinearLayout way = new LinearLayout(ctx);
+                way.setGravity(Gravity.CENTER_VERTICAL);
+                way.addView(new LineIconView(ctx, WayStrip.icon(ev.way), wayColor, 0.76f).bold(),
+                        new LinearLayout.LayoutParams(dp(16), dp(16)));
+                TextView wayTv = new TextView(ctx);
+                wayTv.setText(ev.way.describe(ev.beginMillis, ZoneId.systemDefault()));
+                wayTv.setTextSize(13f);
+                wayTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                wayTv.setTextColor(wayColor);
+                wayTv.setPadding(dp(5), 0, 0, 0);
+                way.addView(wayTv);
+                LinearLayout.LayoutParams wLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                wLp.topMargin = dp(5);
+                card.addView(way, wLp);
+            }
 
             // The whole strip in front of the title belongs to the status icon: easier to hit than the icon.
             final float statusRight = showStatusIcon && ev.statusStage != StatusStage.NONE

@@ -12,7 +12,7 @@ import java.util.List;
  */
 final class LeaveTraffic {
 
-    /** Minutes before the planned time to leave. */
+    /** Minutes before the planned time of the reminder. */
     static final int[] CHECKS = {45, 20};
 
     private static final String PREFS = "km_leave_traffic";
@@ -52,7 +52,7 @@ final class LeaveTraffic {
     }
 
     static boolean isOn(Context context, CalendarEvent ev, TravelTime t) {
-        return t.travel > 0 && !t.from.isEmpty() && Features.on(context, Features.TRAVEL_LIVE)
+        return t.travel > 0 && t.isLookedUp() && Features.on(context, Features.TRAVEL_LIVE)
                 && GoogleMaps.isReady(context) && MapLinks.opensMap(ev.addressToOpen());
     }
 
@@ -66,7 +66,7 @@ final class LeaveTraffic {
     /**
      * When to look at the traffic: 0 for now, otherwise the time of the next look, or {@link Long#MAX_VALUE}.
      *
-     * @param leaveAt when to leave without a traffic jam
+     * @param leaveAt when to remind without a traffic jam
      */
     static long nextCheck(long leaveAt, long lastCheck, long now) {
         if (now >= leaveAt) return Long.MAX_VALUE;
@@ -81,7 +81,7 @@ final class LeaveTraffic {
     }
 
     /**
-     * When to leave after a look at the traffic. Never later than planned, and never before the traffic was seen:
+     * When to remind after a look at the traffic. Never later than planned, and never before the traffic was seen:
      * a reminder in the past would be taken for one that was missed.
      */
     static long leaveAt(long planned, int plannedMinutes, Seen seen) {
@@ -116,7 +116,7 @@ final class LeaveTraffic {
                 if (GoogleMaps.askedToday(context) < GoogleMaps.FREE_PER_DAY - 10) {
                     try {
                         minutes = GoogleMaps.way(context, c.travel.from, c.event.addressToOpen(), c.travel.mode,
-                                c.event.beginMillis, c.travel.total()).minutes();
+                                c.event.beginMillis, c.travel.travel).minutes();
                     } catch (MapsMcp.Failure ignored) {
                         // What was seen before still counts, and without it the planned time.
                     }

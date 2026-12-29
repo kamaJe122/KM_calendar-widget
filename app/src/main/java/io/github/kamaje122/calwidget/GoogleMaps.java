@@ -7,6 +7,11 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.TimeZone;
 
 /** How long the way to an event takes, asked from Google Maps with the user's own key. */
@@ -57,10 +62,11 @@ final class GoogleMaps {
         return sp(context).getLong(KEY_DAY, 0L) == LocalDate.now().toEpochDay() ? sp(context).getInt(KEY_COUNT, 0) : 0;
     }
 
-    private static synchronized JSONObject ask(Context context, String tool, JSONObject arguments)
-            throws MapsMcp.Failure {
-        sp(context).edit().putInt(KEY_COUNT, askedToday(context) + 1)
-                .putLong(KEY_DAY, LocalDate.now().toEpochDay()).apply();
+    private static JSONObject ask(Context context, String tool, JSONObject arguments) throws MapsMcp.Failure {
+        synchronized (GoogleMaps.class) {
+            sp(context).edit().putInt(KEY_COUNT, askedToday(context) + 1)
+                    .putLong(KEY_DAY, LocalDate.now().toEpochDay()).apply();
+        }
         return MapsMcp.call(key(context), tool, arguments);
     }
 
@@ -73,8 +79,82 @@ final class GoogleMaps {
      */
     static MapsMcp.Way way(Context context, String from, String to, int mode, long startMillis, int guess)
             throws MapsMcp.Failure {
+        return between(context, waypoint(context, from), waypoint(context, to), mode, startMillis, guess);
+    }
+
+    /** Takes the answer for one mode: a way, or what is wrong. */
+    interface Found {
+        void take(int mode, MapsMcp.Way way, String problem);
+    }
+
+    /**
+     * Asks for several modes at the same time. A mode that fails does not hold up the others.
+     *
+     * @param found called for every mode, on other threads
+     */
+    static void ways(Context context, String from, String to, int[] modes, long startMillis, int guess, Found found) {
+        String about = from + "\n" + to + "\n" + startMillis + "\n";
+        List<Integer> left = new ArrayList<>();
+        for (int mode : modes) {
+            Recent known;
+            synchronized (RECENT) {
+                known = RECENT.get(about + mode);
+            }
+            if (known != null && Math.abs(System.currentTimeMillis() - known.at) < RECENT_MS) {
+                found.take(mode, known.way, "");
+            } else {
+                left.add(mode);
+            }
+        }
+        if (left.isEmpty()) return;
+        final JSONObject a;
+        final JSONObject b;
         try {
-            JSONObject q = MapsMcp.wayQuestion(waypoint(context, from), waypoint(context, to), MODES[mode], startMillis,
+            a = waypoint(context, from);
+            b = waypoint(context, to);
+        } catch (MapsMcp.Failure e) {
+            for (int mode : left) found.take(mode, null, e.getMessage());
+            return;
+        }
+        for (int mode : left) {
+            new Thread(() -> {
+                MapsMcp.Way way = null;
+                String problem = "";
+                try {
+                    way = between(context, a, b, mode, startMillis, guess);
+                    synchronized (RECENT) {
+                        RECENT.put(about + mode, new Recent(way));
+                    }
+                } catch (MapsMcp.Failure e) {
+                    problem = e.getMessage();
+                }
+                found.take(mode, way, problem);
+            }).start();
+        }
+    }
+
+    /** Answers of the last minutes, so that opening the same event again costs no questions. */
+    private static final long RECENT_MS = 10L * 60_000L;
+    private static final Map<String, Recent> RECENT = new LinkedHashMap<String, Recent>() {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Recent> eldest) {
+            return size() > 40;
+        }
+    };
+
+    private static final class Recent {
+        final MapsMcp.Way way;
+        final long at = System.currentTimeMillis();
+
+        Recent(MapsMcp.Way way) {
+            this.way = way;
+        }
+    }
+
+    private static MapsMcp.Way between(Context context, JSONObject from, JSONObject to, int mode, long startMillis,
+                                       int guess) throws MapsMcp.Failure {
+        try {
+            JSONObject q = MapsMcp.wayQuestion(from, to, MODES[mode], startMillis,
                     startMillis - guess * 60_000L, System.currentTimeMillis());
             // A place name without a city means the one in Taiwan.
             if ("Asia/Taipei".equals(TimeZone.getDefault().getID())) {
@@ -93,17 +173,25 @@ final class GoogleMaps {
         return way(context, "台北車站", "台北101", 3, 0L, 0);
     }
 
-    private static JSONObject waypoint(Context context, String address) throws JSONException, MapsMcp.Failure {
+    private static JSONObject waypoint(Context context, String address) throws MapsMcp.Failure {
         String q = Routes.query(address);
-        if (q.matches("-?[\\d.]+,-?[\\d.]+")) {
-            String[] p = q.split(",");
-            return MapsMcp.at(Double.parseDouble(p[0]), Double.parseDouble(p[1]));
+        try {
+            if (q.matches("-?[\\d.]+,-?[\\d.]+")) {
+                String[] p = q.split(",");
+                return MapsMcp.at(Double.parseDouble(p[0]), Double.parseDouble(p[1]));
+            }
+            if (!q.isEmpty()) return MapsMcp.address(q);
+            // Only a short link: Google knows which place it leads to.
+            String id = MapsMcp.placeId(ask(context, "resolve_maps_urls", new JSONObject().put("urls",
+                    new org.json.JSONArray().put(EventLinks.firstUrl(address)))));
+            if (id.isEmpty()) throw new MapsMcp.Failure("這個地圖連結找不到地點，請改填地址。", false);
+            return MapsMcp.place(id);
+        } catch (JSONException e) {
+            throw new MapsMcp.Failure("這個地址不能查路程。", false);
         }
-        if (!q.isEmpty()) return MapsMcp.address(q);
-        // Only a short link: Google knows which place it leads to.
-        String id = MapsMcp.placeId(ask(context, "resolve_maps_urls", new JSONObject().put("urls",
-                new org.json.JSONArray().put(EventLinks.firstUrl(address)))));
-        if (id.isEmpty()) throw new MapsMcp.Failure("這個地圖連結找不到地點，請改填地址。", false);
-        return MapsMcp.place(id);
+    }
+
+    static String kilometers(int meters) {
+        return meters < 1000 ? meters + " 公尺" : String.format(Locale.US, "%.1f 公里", meters / 1000f);
     }
 }
