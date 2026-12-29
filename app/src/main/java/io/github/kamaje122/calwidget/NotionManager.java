@@ -2010,6 +2010,7 @@ public final class NotionManager {
             ev.startEpochDay = nev.startEpochDay;
             ev.endEpochDay = nev.endEpochDay;
             ev.hasExplicitEnd = nev.hasExplicitEnd;
+            ev.travelMinutes = nev.travel;
             ev.calendarName = src.fullTitleWithIcon();
             ev.statusLabel = nev.statusLabel == null ? "" : nev.statusLabel;
             ev.statusStage = stageOf(stages, src, ev.statusLabel);

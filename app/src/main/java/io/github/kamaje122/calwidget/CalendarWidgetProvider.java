@@ -95,6 +95,10 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
             R.id.d35, R.id.d36, R.id.d37, R.id.d38, R.id.d39, R.id.d40, R.id.d41
     };
 
+    /** In the order of {@link Routes#MODES}, with the lines of {@link LineIconView}. */
+    private static final int[] WAY_ICONS = {
+            R.drawable.ic_way_car, R.drawable.ic_way_scooter, R.drawable.ic_way_transit, R.drawable.ic_way_walk};
+
     public static final class Event {
         long eventId = -1L;
         String notionPageId = "";
@@ -120,6 +124,8 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         /** See {@link CalendarEvent}. */
         String badge = "";
         boolean ruledColor;
+        int travelMinutes;
+        TravelTime way;
     }
 
     @Override
@@ -786,7 +792,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         return views;
     }
 
-    private static RemoteViews.RemoteCollectionItems buildAgenda(
+    static RemoteViews.RemoteCollectionItems buildAgenda(
             Context context, int appWidgetId, LocalDate startDay, LocalDate today, ZoneId zone) {
         String pkg = context.getPackageName();
         RemoteViews.RemoteCollectionItems.Builder builder = new RemoteViews.RemoteCollectionItems.Builder()
@@ -827,8 +833,9 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                 emptyItem.setOnClickFillInIntent(R.id.item_root, dayFill);
                 builder.addItem(itemId++, emptyItem);
             } else {
+                TravelTime.applyToWidget(context, events);
                 for (Event ev : events) {
-                    RemoteViews row = new RemoteViews(pkg, R.layout.widget_event_item);
+                    RemoteViews row = eventRow(context);
                     int barColor = mono
                             ? (sysDark ? 0xFFFFFFFF : 0xFF111111)
                             : (ev.color | 0xFF000000);
@@ -839,6 +846,15 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                         row.setViewVisibility(R.id.item_status, View.VISIBLE);
                     }
                     row.setTextViewText(R.id.item_time, ev.subtitle);
+                    if (ev.way != null && ev.startEpochDay == day.toEpochDay()) {
+                        int wayColor = mono ? R.color.text_primary : R.color.accent;
+                        row.setViewVisibility(R.id.item_way_line, View.VISIBLE);
+                        row.setImageViewResource(R.id.item_way_icon, WAY_ICONS[ev.way.mode]);
+                        row.setColor(R.id.item_way_icon, "setColorFilter", wayColor);
+                        row.setTextViewText(R.id.item_way, ev.way.describeShort(ev.begin, zone));
+                        row.setContentDescription(R.id.item_way, ev.way.describe(ev.begin, zone));
+                        row.setColor(R.id.item_way, "setTextColor", wayColor);
+                    }
 
                     CalendarEvent ce = new CalendarEvent();
                     ce.eventId = ev.eventId;
@@ -866,6 +882,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                     ce.beginMillis = ev.begin;
                     ce.endMillis = ev.end;
                     ce.hasExplicitEnd = ev.hasExplicitEnd;
+                    ce.travelMinutes = ev.travelMinutes;
 
                     Intent fill = new Intent().putExtra(OpenActivity.EXTRA_EPOCH_DAY, day.toEpochDay());
                     ce.writeToIntent(fill);
@@ -880,6 +897,19 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
             }
         }
         return builder.build();
+    }
+
+    /**
+     * A row for one event without any of the parts that only some events have. They are hidden here again because
+     * the list fills rows that it has used for another event before.
+     */
+    static RemoteViews eventRow(Context context) {
+        RemoteViews row = new RemoteViews(context.getPackageName(), R.layout.widget_event_item);
+        for (int part : new int[]{
+                R.id.item_calendar_bar, R.id.item_status, R.id.item_status_tap, R.id.item_way_line}) {
+            row.setViewVisibility(part, View.GONE);
+        }
+        return row;
     }
 
     static int weekNumber(LocalDate date) {
