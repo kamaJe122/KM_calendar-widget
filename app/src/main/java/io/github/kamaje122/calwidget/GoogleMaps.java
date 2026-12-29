@@ -7,12 +7,11 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.time.LocalDate;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TimeZone;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** How long the way to an event takes, asked from Google Maps with the user's own key. */
 final class GoogleMaps {
@@ -82,55 +81,19 @@ final class GoogleMaps {
         return between(context, waypoint(context, from), waypoint(context, to), mode, startMillis, guess);
     }
 
-    /** Takes the answer for one mode: a way, or what is wrong. */
-    interface Found {
-        void take(int mode, MapsMcp.Way way, String problem);
-    }
-
-    /**
-     * Asks for several modes at the same time. A mode that fails does not hold up the others.
-     *
-     * @param found called for every mode, on other threads
-     */
-    static void ways(Context context, String from, String to, int[] modes, long startMillis, int guess, Found found) {
-        String about = from + "\n" + to + "\n" + startMillis + "\n";
-        List<Integer> left = new ArrayList<>();
-        for (int mode : modes) {
-            Recent known;
-            synchronized (RECENT) {
-                known = RECENT.get(about + mode);
-            }
-            if (known != null && Math.abs(System.currentTimeMillis() - known.at) < RECENT_MS) {
-                found.take(mode, known.way, "");
-            } else {
-                left.add(mode);
-            }
+    /** The same, but an answer of the last minutes is not asked for again. */
+    static MapsMcp.Way recentWay(Context context, String from, String to, int mode, long startMillis, int guess)
+            throws MapsMcp.Failure {
+        String about = from + "\n" + to + "\n" + startMillis + "\n" + mode;
+        synchronized (RECENT) {
+            Recent known = RECENT.get(about);
+            if (known != null && Math.abs(System.currentTimeMillis() - known.at) < RECENT_MS) return known.way;
         }
-        if (left.isEmpty()) return;
-        final JSONObject a;
-        final JSONObject b;
-        try {
-            a = waypoint(context, from);
-            b = waypoint(context, to);
-        } catch (MapsMcp.Failure e) {
-            for (int mode : left) found.take(mode, null, e.getMessage());
-            return;
+        MapsMcp.Way way = way(context, from, to, mode, startMillis, guess);
+        synchronized (RECENT) {
+            RECENT.put(about, new Recent(way));
         }
-        for (int mode : left) {
-            new Thread(() -> {
-                MapsMcp.Way way = null;
-                String problem = "";
-                try {
-                    way = between(context, a, b, mode, startMillis, guess);
-                    synchronized (RECENT) {
-                        RECENT.put(about + mode, new Recent(way));
-                    }
-                } catch (MapsMcp.Failure e) {
-                    problem = e.getMessage();
-                }
-                found.take(mode, way, problem);
-            }).start();
-        }
+        return way;
     }
 
     /** Answers of the last minutes, so that opening the same event again costs no questions. */
@@ -141,6 +104,9 @@ final class GoogleMaps {
             return size() > 40;
         }
     };
+
+    /** Which place a short link leads to, so that it is asked for only once and not for every way of getting there. */
+    private static final Map<String, String> PLACES = new ConcurrentHashMap<>();
 
     private static final class Recent {
         final MapsMcp.Way way;
@@ -161,7 +127,7 @@ final class GoogleMaps {
                 q.put("locationBias", new JSONObject().put("latitude", 24.15).put("longitude", 120.95));
             }
             MapsMcp.Way way = MapsMcp.way(ask(context, "compute_routes", q));
-            if (way == null) throw new MapsMcp.Failure("Google 地圖找不到這條路，請把地址寫完整一點。", false);
+            if (way == null) throw new MapsMcp.Failure("Google 地圖找不到這條路，可能沒有這種走法，或地址不夠完整。", false);
             return way;
         } catch (JSONException e) {
             throw new MapsMcp.Failure("這個地址不能查路程。", false);
@@ -182,9 +148,14 @@ final class GoogleMaps {
             }
             if (!q.isEmpty()) return MapsMcp.address(q);
             // Only a short link: Google knows which place it leads to.
-            String id = MapsMcp.placeId(ask(context, "resolve_maps_urls", new JSONObject().put("urls",
-                    new org.json.JSONArray().put(EventLinks.firstUrl(address)))));
-            if (id.isEmpty()) throw new MapsMcp.Failure("這個地圖連結找不到地點，請改填地址。", false);
+            String link = EventLinks.firstUrl(address);
+            String id = PLACES.get(link);
+            if (id == null) {
+                id = MapsMcp.placeId(ask(context, "resolve_maps_urls",
+                        new JSONObject().put("urls", new org.json.JSONArray().put(link))));
+                if (id.isEmpty()) throw new MapsMcp.Failure("這個地圖連結找不到地點，請改填地址。", false);
+                PLACES.put(link, id);
+            }
             return MapsMcp.place(id);
         } catch (JSONException e) {
             throw new MapsMcp.Failure("這個地址不能查路程。", false);
