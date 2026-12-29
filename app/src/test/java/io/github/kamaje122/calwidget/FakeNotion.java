@@ -10,11 +10,14 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 
 /** Stands in for Notion: one database whose columns can be renamed, and which refuses names it does not know. */
 final class FakeNotion implements AutoCloseable, NotionManager.Server {
 
     static final String DATABASE = "11111111-1111-1111-1111-111111111111";
+    /** The first page that gets added. */
+    static final String NEW_PAGE = "99999999-9999-9999-9999-000000000001";
     static final String TITLE = "title";
     static final String DATE = "aaaa";
     static final String END = "bbbb";
@@ -27,6 +30,9 @@ final class FakeNotion implements AutoCloseable, NotionManager.Server {
     final Map<String, JSONObject> views = Collections.synchronizedMap(new LinkedHashMap<>());
     final List<String> asked = Collections.synchronizedList(new ArrayList<>());
     volatile boolean offline;
+    /** Pages are only added once this is open. */
+    volatile CountDownLatch adding = new CountDownLatch(0);
+    private int added;
     /** Runs while a query is on its way, before its answer. */
     volatile Runnable duringQuery;
 
@@ -78,6 +84,10 @@ final class FakeNotion implements AutoCloseable, NotionManager.Server {
             if (meanwhile != null) meanwhile.run();
             return ok(new JSONObject().put("results", found).put("has_more", false));
         }
+        if (path.startsWith("/blocks/")) return ok(new JSONObject().put("results", new JSONArray()).put("has_more", false));
+        if (method.equals("GET") && path.startsWith("/pages/") && pages.containsKey(path.substring(7))) {
+            return ok(page(path.substring(7)));
+        }
         boolean create = method.equals("POST") && path.equals("/pages");
         if (create || method.equals("PATCH") && path.startsWith("/pages/")) {
             JSONObject props = given.getJSONObject("properties");
@@ -85,15 +95,28 @@ final class FakeNotion implements AutoCloseable, NotionManager.Server {
                 String name = it.next();
                 if (idOf(name) == null) return no(name + " is not a property that exists.");
             }
-            String id = create ? "99999999-9999-9999-9999-999999999999" : path.substring(7);
+            if (create) adding.await();
+            String id = create ? NEW_PAGE.substring(0, NEW_PAGE.length() - 1) + ++added : path.substring(7);
             Map<String, JSONObject> page = pages.computeIfAbsent(id, k -> new LinkedHashMap<>());
             for (Iterator<String> it = props.keys(); it.hasNext(); ) {
                 String name = it.next();
-                page.put(idOf(name), props.getJSONObject(name));
+                page.put(idOf(name), withPlainText(props.getJSONObject(name)));
             }
             return ok(page(id));
         }
         return new NotionManager.HttpResult(404, "{}", "Could not find " + path);
+    }
+
+    /** Notion adds it to every text by itself. */
+    private static JSONObject withPlainText(JSONObject value) throws JSONException {
+        for (String type : new String[]{"title", "rich_text"}) {
+            JSONArray texts = value.optJSONArray(type);
+            for (int i = 0; texts != null && i < texts.length(); i++) {
+                JSONObject t = texts.getJSONObject(i);
+                if (t.has("text")) t.put("plain_text", t.getJSONObject("text").getString("content"));
+            }
+        }
+        return value;
     }
 
     String start(String pageId) throws JSONException {
