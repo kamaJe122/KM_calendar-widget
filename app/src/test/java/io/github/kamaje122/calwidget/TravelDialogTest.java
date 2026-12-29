@@ -72,23 +72,35 @@ public class TravelDialogTest {
     }
 
     @Test
-    public void showsAllWaysAtOnce_andKeepsTheOneThatIsPicked() throws Exception {
+    public void looksUpOnlyTheUsualWay_andTheOthersWhenTapped() throws Exception {
         open(null, "一號棚 a");
         assertEquals("35 分", minutes("開車"));
-        assertEquals("30 分", minutes("機車"));
-        assertEquals("55 分", minutes("大眾運輸"));
-        assertEquals("2 小時 45 分", minutes("走路"));
+        for (String other : new String[]{"機車", "大眾運輸", "走路"}) assertEquals("點一下查", minutes(other));
         assertEquals("選分鐘", minutes("自己填"));
+        assertEquals(1, GoogleMaps.askedToday(app));
         assertEquals("from the usual place", HOME, maps.last().getJSONObject("origin").getString("address"));
         assertTrue(row("開車").isSelected());
         assertEquals("13:10 提醒，13:25 出發，14:00 開始，", times());
+        click("走路");
+        settle();
+        assertEquals("2 小時 45 分", minutes("走路"));
         click("機車");
+        assertFalse("nothing is known yet", button().isEnabled());
+        settle();
         assertEquals("13:15 提醒，13:30 出發，14:00 開始，", times());
+        assertEquals("點一下查", minutes("大眾運輸"));
+        click("開車");
+        click("機車");
+        settle();
+        assertEquals("what is known is not asked again", 3, GoogleMaps.askedToday(app));
         done();
         assertEquals(new TravelTime(30, HOME, 1, 15), picked.get(0));
 
         open(null, "一號棚 b");
         assertTrue("the same way next time", row("機車").isSelected());
+        assertEquals("30 分", minutes("機車"));
+        assertEquals("點一下查", minutes("開車"));
+        assertEquals(4, GoogleMaps.askedToday(app));
     }
 
     @Test
@@ -161,10 +173,16 @@ public class TravelDialogTest {
         open(null, "五號棚");
         assertEquals(0, maps.questions.size());
         assertNotNull(find("填一次平常從哪裡出發，之後會自動帶入。"));
+        assertEquals("－", minutes("開車"));
+        click("機車");
+        settle();
+        assertEquals("nowhere to start from", 0, maps.questions.size());
+        assertTrue(row("機車").isSelected());
         ((EditText) find(v -> v instanceof EditText && v.isShown())).setText("台中市北區 2 號");
         click("查車程");
         settle();
         assertEquals("台中市北區 2 號", GoogleMaps.home(app));
+        assertEquals("30 分", minutes("機車"));
         assertNull(find(v -> v instanceof EditText && v.isShown()));
         done();
         assertEquals("台中市北區 2 號", picked.get(0).from);
@@ -189,22 +207,33 @@ public class TravelDialogTest {
 
     @Test
     public void aWayThatDoesNotExistLeavesTheOthers() {
-        maps.byMode.put("DRIVE", 0);
+        maps.byMode.put("TRANSIT", 0);
         open(null, "七號棚");
-        assertEquals("查不到", minutes("開車"));
-        assertTrue("the first one that is known", row("機車").isSelected());
+        click("大眾運輸");
+        settle();
+        assertEquals("查不到", minutes("大眾運輸"));
+        assertNotNull("the reason is there as well", note("大眾運輸：Google 地圖找不到這條路"));
+        assertTrue("back to the one that is known", row("開車").isSelected());
+        maps.byMode.put("TRANSIT", 55 * 60);
+        click("大眾運輸");
+        settle();
+        assertEquals("tapped once more", "55 分", minutes("大眾運輸"));
+        assertNull(note("找不到這條路"));
         click("提早 5 分");
         done();
-        assertEquals(1, picked.get(0).mode);
+        assertEquals(2, picked.get(0).mode);
 
         maps.byMode.clear();
         maps.seconds = 0;
         open(null, "八號棚");
         assertTrue(row("自己填").isSelected());
         assertNotNull(find("用 Google 地圖看要多久"));
-        assertNotNull(find(v -> v instanceof TextView && v.isShown()
-                && ((TextView) v).getText().toString().contains("也可以自己填分鐘")));
+        assertNotNull(note("也可以自己填分鐘"));
         assertTrue(button().isEnabled());
+        assertEquals("the others can still be tried", "點一下查", minutes("走路"));
+        click("走路");
+        settle();
+        assertNotNull("said once for both", note("大眾運輸、走路：Google 地圖找不到這條路"));
     }
 
     @Test
@@ -379,6 +408,10 @@ public class TravelDialogTest {
 
     private View find(java.util.function.Predicate<View> wanted) {
         return FrostedEventsTest.find(dialog, wanted);
+    }
+
+    private View note(String part) {
+        return find(v -> v instanceof TextView && v.isShown() && ((TextView) v).getText().toString().contains(part));
     }
 
     private View find(String text) {

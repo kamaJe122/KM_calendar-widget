@@ -31,10 +31,15 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 
-/** 車程時間: from where, by what, and when to remind. All ways of getting there are looked up at the same time. */
+/**
+ * 車程時間: from where, by what, and when to remind. Only the usual way of getting there is looked up by itself, the
+ * others when they are tapped, because a free key may not ask much in one day.
+ */
 final class TravelDialog {
 
     /** An event that ends at most this long before is where the user comes from. */
@@ -76,10 +81,12 @@ final class TravelDialog {
     private String beforeTitle = "";
     private final MapsMcp.Way[] ways = new MapsMcp.Way[OWN];
     private final boolean[] waiting = new boolean[OWN];
-    private String problem = "";
+    /** Why a way was not found, or null. */
+    private final String[] problems = new String[OWN];
+    /** Goes up when answers that are still on their way do not count any more. */
     private int asked;
     /** When the user would leave according to the question that was asked; 0 for now. */
-    private long askedLeave;
+    private final long[] askedLeave = new long[OWN];
 
     private AlertDialog dialog;
     private final LinearLayout root;
@@ -417,8 +424,8 @@ final class TravelDialog {
         lp.setMarginStart(dp(10));
         row.addView(rowChecks[i], lp);
         row.setOnClickListener(v -> {
-            if (i == OWN || minutesOf(i) > 0 || waiting[i]) wanted = i;
-            else look();
+            wanted = i;
+            if (i < OWN && minutesOf(i) == 0 && !waiting[i]) look(i);
             draw();
         });
         if (i < OWN && !maps) row.setVisibility(View.GONE);
@@ -437,8 +444,8 @@ final class TravelDialog {
             b.setOnClickListener(i == 0 ? v -> Routes.open(activity, Collections.singletonList(to), false)
                     : v -> new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
                     .setTitle("自動查車程")
-                    .setMessage("在設定貼上 Google 地圖金鑰（免費、不用信用卡），這裡就會一次列出開車、機車、大眾運輸、"
-                            + "走路各要多久，出門前還會再看一次路況。\n\n正在編輯的行程會留著，設定好再回來就可以。")
+                    .setMessage("在設定貼上 Google 地圖金鑰（免費、不用信用卡），這裡就會自動查你常用的走法要多久，"
+                            + "其他走法點一下就查，出門前還會再看一次路況。\n\n正在編輯的行程會留著，設定好再回來就可以。")
                     .setPositiveButton("去設定", (d, w) -> activity.startActivity(
                             new Intent(activity, WidgetConfigActivity.class).putExtra(
                                     WidgetConfigActivity.EXTRA_INITIAL_TAB, WidgetConfigActivity.TAB_SYNC_UPDATE)))
@@ -477,7 +484,7 @@ final class TravelDialog {
     private int mode() {
         if (!maps || wanted == OWN || minutesOf(wanted) > 0 || waiting[wanted]) return maps ? wanted : OWN;
         for (int m = 0; m < OWN; m++) if (minutesOf(m) > 0) return m;
-        return isWaiting() || problem.isEmpty() ? wanted : OWN;
+        return isWaiting() || problems[wanted] == null ? wanted : OWN;
     }
 
     private int[] reminders() {
@@ -573,57 +580,82 @@ final class TravelDialog {
         asked++;
         Arrays.fill(ways, null);
         Arrays.fill(waiting, false);
-        problem = "";
+        Arrays.fill(problems, null);
     }
 
+    /** Asks only for the way that is wanted; the others wait until they are tapped. */
     private void look() {
+        forget();
+        look(wanted == OWN ? Routes.mode(activity) : wanted);
+    }
+
+    private void look(int m) {
         if (!maps || dialog == null) return;
         final String origin = origin();
         if (origin.isEmpty()) return;
         keyboard().hideSoftInputFromWindow(typed.getWindowToken(), 0); // it would hide what is found
         int guess = current != null && current.travel > 0 ? current.travel : own;
-        forget();
         final int mine = asked;
         final boolean isNewHome = source == HOME && home.isEmpty();
-        // The last questions of the day go to the one that counts.
-        boolean few = GoogleMaps.FREE_PER_DAY - GoogleMaps.askedToday(activity) < OWN + 1;
-        int[] modes = few ? new int[]{wanted == OWN ? 0 : wanted} : new int[]{0, 1, 2, 3};
-        for (int m : modes) waiting[m] = true;
-        askedLeave = Math.max(0L, startMillis - guess * 60_000L);
+        waiting[m] = true;
+        problems[m] = null;
+        askedLeave[m] = Math.max(0L, startMillis - guess * 60_000L);
         draw();
-        new Thread(() -> GoogleMaps.ways(activity, origin, to, modes, startMillis, guess, (m, way, why) ->
-                activity.runOnUiThread(() -> {
-                    if (gone() || mine != asked) return;
-                    waiting[m] = false;
-                    ways[m] = way;
-                    if (way == null) {
-                        problem = why;
-                    } else if (isNewHome && home.isEmpty()) {
-                        GoogleMaps.setHome(activity, origin);
-                        home = origin;
-                    }
-                    draw();
-                }))).start();
+        new Thread(() -> {
+            MapsMcp.Way way = null;
+            String why = null;
+            try {
+                way = GoogleMaps.recentWay(activity, origin, to, m, startMillis, guess);
+            } catch (MapsMcp.Failure e) {
+                why = e.getMessage();
+            }
+            final MapsMcp.Way found = way;
+            final String problem = why;
+            activity.runOnUiThread(() -> {
+                if (gone() || mine != asked) return;
+                waiting[m] = false;
+                ways[m] = found;
+                problems[m] = problem;
+                if (found != null && isNewHome && home.isEmpty()) {
+                    GoogleMaps.setHome(activity, origin);
+                    home = origin;
+                }
+                draw();
+            });
+        }).start();
     }
 
     // ---- Shown
+
+    /** "開車、機車：" and why, for everything that was not found; "" when all is well. */
+    private String whatIsWrong() {
+        Map<String, String> who = new LinkedHashMap<>();
+        for (int m = 0; m < OWN; m++) {
+            if (problems[m] != null) who.merge(problems[m], Routes.MODE_NAMES[m], (a, b) -> a + "、" + b);
+        }
+        List<String> lines = new ArrayList<>();
+        who.forEach((why, names) -> lines.add(names + "：" + why));
+        return String.join("\n", lines);
+    }
 
     private String noteText() {
         if (!maps) {
             return onMap ? "同一個地址下次會自動帶入。" : "行程有地點時，可以自動查車程。";
         }
         if (isWaiting()) return "正在問 Google 地圖…";
-        boolean any = foundAny();
-        if (!any && !problem.isEmpty()) return problem + "\n也可以自己填分鐘。";
-        if (!any) {
-            return source == HOME && home.isEmpty() ? "填一次平常從哪裡出發，之後會自動帶入。"
+        String wrong = whatIsWrong();
+        if (!foundAny()) {
+            return !wrong.isEmpty() ? wrong + "\n也可以自己填分鐘。"
+                    : source == HOME && home.isEmpty() ? "填一次平常從哪裡出發，之後會自動帶入。"
                     : origin().isEmpty() ? "填好從哪裡出發，再按「查車程」。" : "";
         }
         int mode = mode();
         String by = "Google Maps";
-        if (mode == 2 || mode == 3) return by; // no traffic there
-        return (askedLeave > System.currentTimeMillis()
-                ? TravelTime.clock(askedLeave, startMillis, zone) + " 出發的預估路況 · " : "現在的路況 · ") + by;
+        if (mode < 2 && ways[mode] != null) { // there is no traffic for the others
+            by = (askedLeave[mode] > System.currentTimeMillis()
+                    ? TravelTime.clock(askedLeave[mode], startMillis, zone) + " 出發的預估路況 · " : "現在的路況 · ") + by;
+        }
+        return wrong.isEmpty() ? by : by + "\n" + wrong;
     }
 
     private void draw() {
@@ -658,7 +690,7 @@ final class TravelDialog {
             int minutes = minutesOf(i);
             boolean known = i == OWN ? picked : minutes > 0;
             rowMinutes[i].setText(known ? TravelTime.minutes(minutes) : i == OWN ? "選分鐘" : waiting[i] ? "…"
-                    : ways[i] == null && !problem.isEmpty() ? "查不到" : "－");
+                    : problems[i] != null ? "查不到" : origin().isEmpty() ? "－" : "點一下查");
             rowMinutes[i].setTextColor(known ? palette.textPrimary : palette.textSecondary);
             rowWays[i].setText(i < OWN && i != 2 && ways[i] != null && ways[i].meters > 0
                     ? GoogleMaps.kilometers(ways[i].meters) : "");
@@ -668,7 +700,7 @@ final class TravelDialog {
         String said = noteText();
         note.setText(said);
         note.setVisibility(said.isEmpty() ? View.GONE : View.VISIBLE);
-        help.setVisibility(onMap && (!maps || !problem.isEmpty() && !isWaiting() && !foundAny())
+        help.setVisibility(onMap && (!maps || !whatIsWrong().isEmpty() && !isWaiting() && !foundAny())
                 ? View.VISIBLE : View.GONE);
         for (int i = 0; i < earlyChips.size(); i++) paint(earlyChips.get(i), early.contains(earlyChoices.get(i)));
 

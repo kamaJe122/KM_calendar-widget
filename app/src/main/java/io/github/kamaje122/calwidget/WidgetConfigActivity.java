@@ -1776,8 +1776,8 @@ public class WidgetConfigActivity extends Activity {
         card.addView(makeCardTitle("🗺️ Google 地圖：自動查路程"));
         TextView status = makeSubtleNote(!mapsStatus.isEmpty() ? mapsStatus
                 : ready ? "✅ 已經設定好。今天查了 " + GoogleMaps.askedToday(this) + " 次（免費金鑰每天 "
-                + GoogleMaps.FREE_PER_DAY + " 次）。"
-                : "⚪ 還沒設定。貼上金鑰後，行程的「車程時間」會自動查好開車、機車、大眾運輸、走路各要多久，出門前還會再看一次路況，塞車就提早通知。");
+                + GoogleMaps.FREE_PER_DAY + " 次，查一種走法算 1 次）。"
+                : "⚪ 還沒設定。貼上金鑰後，行程的「車程時間」會自動查你常用的走法要多久，其他走法點一下就查，出門前還會再看一次路況，塞車就提早通知。");
         status.setTextColor(palette.textPrimary);
         card.addView(status);
         if (!ready) {

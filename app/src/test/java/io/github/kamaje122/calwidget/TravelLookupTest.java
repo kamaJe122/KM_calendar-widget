@@ -202,31 +202,35 @@ public class TravelLookupTest {
         assertNull("the whole feature is off", ev.way);
     }
 
-    // ---- Several ways at once
+    // ---- Few questions
 
     @Test
-    public void asksForAllWaysAtOnce_andOneFailureHoldsUpNobody() throws Exception {
-        maps.byMode.put("TWO_WHEELER", 0);
-        maps.byMode.put("WALK", 3600);
-        String[] got = ways();
-        assertEquals("25 25 60", got[0] + " " + got[2] + " " + got[3]);
-        assertTrue(got[1], got[1].contains("找不到這條路"));
-        assertEquals(4, GoogleMaps.askedToday(app));
-        maps.byMode.clear();
-        assertEquals("25", ways()[1]);
-        assertEquals("what is known is not asked again", 5, GoogleMaps.askedToday(app));
+    public void whatIsKnownIsNotAskedAgain() throws Exception {
+        for (int i = 0; i < 2; i++) assertEquals(25, recent("甲", 0).minutes());
+        assertEquals(1, GoogleMaps.askedToday(app));
+        recent("甲", 1);
+        assertEquals("another way of getting there", 2, GoogleMaps.askedToday(app));
+        maps.seconds = 0;
+        for (int i = 0; i < 2; i++) {
+            try {
+                recent("丙", 0);
+                throw new AssertionError("there is no way");
+            } catch (MapsMcp.Failure e) {
+                assertTrue(e.getMessage(), e.getMessage().contains("找不到這條路"));
+            }
+        }
+        assertEquals("a failure is worth another try", 4, GoogleMaps.askedToday(app));
     }
 
-    /** Minutes or problem for every mode. */
-    private String[] ways() throws Exception {
-        String[] out = new String[4];
-        java.util.concurrent.CountDownLatch all = new java.util.concurrent.CountDownLatch(4);
-        GoogleMaps.ways(app, "甲" + now, "乙", new int[]{0, 1, 2, 3}, now + 120 * MINUTE, 30, (mode, way, problem) -> {
-            out[mode] = way == null ? problem : "" + way.minutes();
-            all.countDown();
-        });
-        assertTrue(all.await(20, java.util.concurrent.TimeUnit.SECONDS));
-        return out;
+    @Test
+    public void aShortLinkIsLookedUpOnlyOnce() throws Exception {
+        for (int mode = 0; mode < 3; mode++) recent("https://maps.app.goo.gl/abc" + now, mode);
+        assertEquals("one for the link, three for the ways", 4, GoogleMaps.askedToday(app));
+        assertEquals("ChIJabc", maps.last().getJSONObject("origin").getString("placeId"));
+    }
+
+    private MapsMcp.Way recent(String from, int mode) throws Exception {
+        return GoogleMaps.recentWay(app, from, "乙" + now, mode, now + 120 * MINUTE, 30);
     }
 
     // ---- The reminders

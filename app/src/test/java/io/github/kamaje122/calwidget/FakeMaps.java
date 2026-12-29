@@ -52,7 +52,8 @@ final class FakeMaps implements AutoCloseable {
             questions.add(q.getJSONObject("params"));
             String mode = q.getJSONObject("params").getJSONObject("arguments").optString("travelMode");
             int takes = byMode.getOrDefault(mode, seconds);
-            text = takes == 0 ? "{\"routes\":[]}"
+            text = "resolve_maps_urls".equals(q.getJSONObject("params").getString("name"))
+                    ? "{\"entities\":[{\"place\":\"places/ChIJabc\"}]}" : takes == 0 ? "{\"routes\":[]}"
                     : "{\"routes\":[{\"duration\":\"" + takes + "s\",\"distanceMeters\":12345}]}";
         }
         result.put("content", new JSONArray().put(new JSONObject().put("type", "text").put("text", text)));
