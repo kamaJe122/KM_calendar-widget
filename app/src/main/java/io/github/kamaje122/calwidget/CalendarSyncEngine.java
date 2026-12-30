@@ -951,7 +951,7 @@ public final class CalendarSyncEngine {
             final boolean hasNotion = NotionManager.hasToken(activity);
             final boolean hasGCalApp = isPackageInstalled(activity, PKG_GOOGLE_CALENDAR);
             MAIN_HANDLER.post(() -> {
-                if (activity.isFinishing()) return;
+                if (Screens.isGone(activity)) return;
                 renderDiagnosticsDialog(activity, palette, report, hasNotion, hasGCalApp);
             });
         });
@@ -1122,7 +1122,7 @@ public final class CalendarSyncEngine {
 
                     @Override
                     public void onError(String message, boolean needsGcpSetup) {
-                        if (activity.isFinishing()) return;
+                        if (Screens.isGone(activity)) return;
                         new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
                                 .setTitle("沒有直連成功").setMessage(message).setPositiveButton("知道了", null).show();
                     }

@@ -400,7 +400,7 @@ public class WidgetConfigActivity extends Activity {
     // ======================== MASTER UI REBUILDER ========================
 
     private void rebuildAll() {
-        if (isFinishing()) return;
+        if (Screens.isGone(this)) return;
         palette = AppTheme.of(this);
         ensureValidProfileSelections();
 
@@ -554,6 +554,7 @@ public class WidgetConfigActivity extends Activity {
     }
 
     private void rebuildActiveTabBody() {
+        if (Screens.isGone(this)) return;
         bodyContent.removeAllViews();
         backToList.setEnabled(canGoBackToList());
         switch (activeTab) {
@@ -1267,7 +1268,7 @@ public class WidgetConfigActivity extends Activity {
 
     private void syncTicked(java.util.Collection<ReorderableCalendarList.CalendarRow> rows) {
         ListSync.afterTicked(this, rows, () -> whenUntouched.run(() -> {
-            if (!isFinishing() && !isDestroyed()) rebuildActiveTabBody();
+            rebuildActiveTabBody();
         }));
     }
 
@@ -1849,7 +1850,7 @@ public class WidgetConfigActivity extends Activity {
             runOnUiThread(() -> {
                 testingMaps = false;
                 mapsStatus = shown;
-                if (!isDestroyed() && activeTab == TAB_SYNC_UPDATE) rebuildActiveTabBody();
+                if (activeTab == TAB_SYNC_UPDATE) rebuildActiveTabBody();
             });
         }).start();
     }
@@ -1888,7 +1889,7 @@ public class WidgetConfigActivity extends Activity {
                 new GoogleCloudCalendarManager.AuthCallback() {
                     @Override
                     public void onAuthorized(String email, int calendarCount) {
-                        if (isFinishing()) return;
+                        if (Screens.isGone(WidgetConfigActivity.this)) return;
                         Toast.makeText(WidgetConfigActivity.this,
                                 "✅ Google 官方雲端 API 直連已啟用：" + email + "（" + calendarCount + " 個日曆）",
                                 Toast.LENGTH_LONG).show();
@@ -1897,7 +1898,7 @@ public class WidgetConfigActivity extends Activity {
 
                     @Override
                     public void onError(String message, boolean needsGcpSetup) {
-                        if (isFinishing()) return;
+                        if (Screens.isGone(WidgetConfigActivity.this)) return;
                         AlertDialog.Builder b = new AlertDialog.Builder(
                                 WidgetConfigActivity.this, AppTheme.dialogTheme(palette))
                                 .setTitle("Google 雲端 API 授權提示")
@@ -1958,7 +1959,7 @@ public class WidgetConfigActivity extends Activity {
                             this, raw, sec, new GoogleCloudCalendarManager.AuthCallback() {
                                 @Override
                                 public void onAuthorized(String email, int calendarCount) {
-                                    if (isFinishing()) return;
+                                    if (Screens.isGone(WidgetConfigActivity.this)) return;
                                     Toast.makeText(WidgetConfigActivity.this,
                                             "✅ Google 官方雲端 API 直連已啟用：" + email + "（" + calendarCount + " 個日曆）",
                                             Toast.LENGTH_LONG).show();
@@ -1967,7 +1968,7 @@ public class WidgetConfigActivity extends Activity {
 
                                 @Override
                                 public void onError(String message, boolean needsGcpSetup) {
-                                    if (isFinishing()) return;
+                                    if (Screens.isGone(WidgetConfigActivity.this)) return;
                                     new AlertDialog.Builder(WidgetConfigActivity.this, AppTheme.dialogTheme(palette))
                                             .setTitle("Desktop OAuth 授權失敗")
                                             .setMessage(message)

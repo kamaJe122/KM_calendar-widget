@@ -142,9 +142,9 @@ public class TentativeTest {
         type(form, "新增位置", "一號棚");
         type(form, "新增說明", "帶腳架");
         press(form, "暫定");
-        press(form, "＋ 再加一個時間");
-        press(form, "＋ 再加一個時間");
-        press(form, "＋ 再加一個時間");
+        more(form);
+        more(form);
+        more(form);
         press(form, "拿掉第 4 個時間");
         assertNotNull(text(form, "確定後才會響"));
         for (String field : new String[]{"車程時間", "鬧鐘", "重要行程", "只看頭尾", "全天"}) {
@@ -205,7 +205,7 @@ public class TentativeTest {
                 Collections.emptyList(), form(time, shown));
         box.refresh();
         activity.setContentView(box.view);
-        press(box.view, "＋ 再加一個時間");
+        more(box.view);
         assertFalse(box.hasTwins(false));
         assertEquals(day.plusDays(1).atTime(14, 0), box.added().get(0).start);
         box.added().get(0).startOn(day);
@@ -218,8 +218,7 @@ public class TentativeTest {
         box.added().get(0).endOn(day.minusDays(3), false);
         assertEquals("never before it begins", day.plusDays(1).atTime(0, 30), box.added().get(0).end);
         for (int i = 0; i < 20; i++) {
-            View more = text(box.view, "＋ 再加一個時間");
-            if (more != null) more.performClick();
+            if (text(box.view, "＋ 再加一個時間") != null) more(box.view);
         }
         assertEquals(Tentative.MAX_CANDIDATES, box.added().size() + 1);
     }
@@ -489,7 +488,7 @@ public class TentativeTest {
         group(1, 2);
         Tentative.hold(app, "G:1", Collections.singletonList(30));
         View form = open(1);
-        press(form, "＋ 再加一個時間");
+        more(form);
         tick(form, 3);
         press(form, "確定這 2 個時間");
         confirmClash();
@@ -522,6 +521,56 @@ public class TentativeTest {
         waitFor(50);
         assertEquals("[1, 2, 4]", FakeCalendar.ROWS.keySet().toString());
         assertEquals("健身 健身 健身(暫定)", title(1) + " " + title(2) + " " + title(4));
+    }
+
+    @Test
+    public void oneMoreTimeIsPickedBeforeItIsAdded() {
+        start();
+        for (int i = 1; i <= 2; i++) add(i, "健身(暫定)", "", i - 1, 18, 19);
+        group(1, 2);
+        View form = open(1);
+        Dialog sheet = ShadowDialog.getLatestDialog();
+
+        // Changed one's mind, at the calendar or at the clock.
+        press(form, "＋ 再加一個時間");
+        android.app.DatePickerDialog days = (android.app.DatePickerDialog) ShadowDialog.getLatestDialog();
+        assertEquals("the day after the last one", day.plusDays(2), LocalDate.of(days.getDatePicker().getYear(),
+                days.getDatePicker().getMonth() + 1, days.getDatePicker().getDayOfMonth()));
+        days.getButton(Dialog.BUTTON_NEGATIVE).performClick();
+        idle();
+        assertFalse(days.isShowing());
+        press(form, "＋ 再加一個時間");
+        ok();
+        ((android.app.AlertDialog) ShadowDialog.getLatestDialog()).getButton(Dialog.BUTTON_NEGATIVE).performClick();
+        idle();
+        assertNull("nothing was added", find(form, "拿掉第 3 個時間"));
+
+        press(form, "＋ 再加一個時間");
+        days = (android.app.DatePickerDialog) ShadowDialog.getLatestDialog();
+        LocalDate wanted = day.plusDays(9);
+        days.updateDate(wanted.getYear(), wanted.getMonthValue() - 1, wanted.getDayOfMonth());
+        ok();
+        android.app.TimePickerDialog clock = (android.app.TimePickerDialog) ShadowDialog.getLatestDialog();
+        clock.updateTime(20, 30);
+        ok();
+        View row = row(form, 3);
+        assertNotNull(text(row, CalendarDialogs.formatSheetDate(wanted)));
+        assertNotNull(text(row, "20:30"));
+        assertNotNull("as long as the others", text(row, "21:30"));
+
+        // The same one again is not added twice.
+        press(form, "＋ 再加一個時間");
+        ((android.app.DatePickerDialog) ShadowDialog.getLatestDialog())
+                .updateDate(wanted.getYear(), wanted.getMonthValue() - 1, wanted.getDayOfMonth());
+        ok();
+        ok();
+        assertNull(find(form, "拿掉第 4 個時間"));
+        assertTrue(sheet.isShowing());
+
+        press(form, "儲存");
+        confirmClash();
+        until(() -> FakeCalendar.ROWS.size() == 3);
+        assertEquals("1／3 2／3", numbers(1, 2));
     }
 
     // ===================== Deleting one of them =====================
@@ -619,7 +668,7 @@ public class TentativeTest {
         View form = open(1);
         press(form, "暫定");
         assertNull("nothing to settle yet", text(form, "確定這個時間"));
-        press(form, "＋ 再加一個時間");
+        more(form);
         press(form, "儲存");
         until(() -> FakeCalendar.ROWS.size() == 2 && Tentative.siblings(app, "G:1").size() == 1);
         assertEquals("拍攝(暫定)", title(1));
@@ -826,7 +875,7 @@ public class TentativeTest {
 
         View form = open(page(PAGE));
         waitFor(150);
-        press(form, "＋ 再加一個時間");
+        more(form);
         press(form, "儲存");
         until(() -> notion.pages.size() == 3 && Tentative.siblings(app, EventAlarmManager.notionKey(PAGE)).size() == 1);
         CalendarEvent second = page(FakeNotion.NEW_PAGE);
@@ -886,7 +935,7 @@ public class TentativeTest {
         View form = open(page(PAGE));
         Dialog sheet = ShadowDialog.getLatestDialog();
         waitFor(150);
-        for (int i = 0; i < 3; i++) press(form, "＋ 再加一個時間");
+        for (int i = 0; i < 3; i++) more(form);
         notion.adding = new java.util.concurrent.CountDownLatch(1);
         View save = text(form, "儲存");
         save.performClick();
@@ -911,7 +960,7 @@ public class TentativeTest {
         assertFalse(sheet.isShowing());
         form = open(page(PAGE));
         waitFor(150);
-        for (int i = 0; i < 4; i++) press(form, "＋ 再加一個時間");
+        for (int i = 0; i < 4; i++) more(form);
         press(form, "拿掉第 3 個時間");
         press(form, "儲存");
         confirmClash();
@@ -1094,6 +1143,19 @@ public class TentativeTest {
     }
 
     /** Taps a time and sets the clock that comes up. */
+    /** One more time, just as the calendar and the clock suggest it. */
+    private static void more(View form) {
+        press(form, "＋ 再加一個時間");
+        ok();
+        if (ShadowDialog.getLatestDialog() instanceof android.app.TimePickerDialog
+                && ShadowDialog.getLatestDialog().isShowing()) ok();
+    }
+
+    private static void ok() {
+        ((android.app.AlertDialog) ShadowDialog.getLatestDialog()).getButton(Dialog.BUTTON_POSITIVE).performClick();
+        idle();
+    }
+
     private static void clock(View row, String label, int hour, int minute) {
         press(row, label);
         android.app.TimePickerDialog clock = (android.app.TimePickerDialog) ShadowDialog.getLatestDialog();

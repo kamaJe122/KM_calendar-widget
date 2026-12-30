@@ -326,7 +326,7 @@ public final class CalendarDialogs {
                         appCtx, d.minusDays(5), d.plusDays(5), hidden);
                 NotionManager.refreshDaysAsync(appCtx, evs, d, 1);
                 activity.runOnUiThread(() -> {
-                    if (g != gen[0] || !dialog.isShowing() || activity.isFinishing()) return;
+                    if (g != gen[0] || !dialog.isShowing() || Screens.isGone(activity)) return;
                     applyData.accept(evs);
                 });
             });
@@ -424,7 +424,7 @@ public final class CalendarDialogs {
 
         final Handler uiHandler = new Handler(Looper.getMainLooper());
         final Runnable delayedDayReload = () -> {
-            if (dialog.isShowing() && !activity.isFinishing()) {
+            if (dialog.isShowing() && !Screens.isGone(activity)) {
                 reload[0].run();
             }
         };
@@ -2638,7 +2638,7 @@ public final class CalendarDialogs {
                                             AppPrefs.clearCustomNotionEventColor(activity, existingEvent.notionPageId);
                                             EventAlarmManager.clear(activity, existingEvent);
                                             EventReminderManager.scheduleAsync(activity);
-                                            dialog.dismiss();
+                                            Screens.close(activity, dialog);
                                             Toast.makeText(activity, "✅ 已從 Notion 移至垃圾桶", Toast.LENGTH_SHORT).show();
                                             callbacks.onEventsMutated();
                                         }
@@ -2814,12 +2814,10 @@ public final class CalendarDialogs {
                 saveBtn.setText(n + "/" + all);
                 box.setProgress(how);
             };
-            final Runnable closeForm = () -> {
-                if (!activity.isDestroyed()) dialog.dismiss();
-            };
+            final Runnable closeForm = () -> Screens.close(activity, dialog);
             final Runnable saved = () -> {
                 if (!waits) {
-                    dialog.dismiss();
+                    closeForm.run();
                     return;
                 }
                 finishing[0] = true;
@@ -2906,14 +2904,13 @@ public final class CalendarDialogs {
                     EventWriter.createAll(activity, chosenDest, drafts, activeNotionSchema[0],
                             n -> saveBtn.setText(drafts.size() == 1 ? "儲存中…" : n + "/" + drafts.size()),
                             (created, error) -> {
-                                if (activity.isDestroyed()) return;
                                 if (created == 0) {
                                     saveBtn.setEnabled(true);
                                     saveBtn.setText("儲存");
                                     showError(activity, copyOf != null ? "沒有複製成功" : "沒有新增", error);
                                     return;
                                 }
-                                dialog.dismiss();
+                                closeForm.run();
                                 callbacks.onEventsMutated();
                                 if (!error.isEmpty()) {
                                     showError(activity, "只新增了 " + created + " 筆", "還有 "
@@ -3027,10 +3024,8 @@ public final class CalendarDialogs {
                                     changes.travelColumn = links.travelProp();
                                     NotionLinks.saveTravel(activity, existingEvent.sourceKey,
                                             existingEvent.notionPageId, links.travelProp(), travel[0].travel, why -> {
-                                                if (!activity.isDestroyed()) {
-                                                    showError(activity, "車程沒有存到 Notion",
-                                                            why + "\n\n這支手機的車程時間已經設定好了。");
-                                                }
+                                                showError(activity, "車程沒有存到 Notion",
+                                                        why + "\n\n這支手機的車程時間已經設定好了。");
                                             });
                                 }
                             }
@@ -3054,7 +3049,7 @@ public final class CalendarDialogs {
                         if (isEdit && originalRemoved && !now.notionPageId.isEmpty() && afterEdit.test(now, changes)) {
                             return;
                         }
-                        dialog.dismiss();
+                        closeForm.run();
                         if (originalRemoved) {
                             Toast.makeText(activity, movingToNotion ? "✅ 已搬到 Notion"
                                             : !editingNotion ? "✅ 已新增至 Notion"
@@ -3638,7 +3633,7 @@ public final class CalendarDialogs {
                             ev.statusStage = oldStage;
                             repaint.run();
                         }
-                        if (activity.isFinishing() || activity.isDestroyed()) {
+                        if (Screens.isGone(activity)) {
                             Toast.makeText(app, "狀態沒有改成功：" + message, Toast.LENGTH_LONG).show();
                             closed.run();
                             return;
@@ -4028,7 +4023,7 @@ public final class CalendarDialogs {
             if (ok) afterSystemDelete(activity, ev, recurring, scope);
             EventReminderManager.scheduleAsync(activity);
             callbacks.onEventsMutated();
-            if (!ok && !activity.isFinishing()) showWriteError(activity, "刪除失敗", "行程沒有被刪除。");
+            if (!ok) showWriteError(activity, "刪除失敗", "行程沒有被刪除。");
         });
     }
 
@@ -4060,7 +4055,7 @@ public final class CalendarDialogs {
                             public void onError(String message) {
                                 UndoDelete.settled(target);
                                 callbacks.onEventsMutated();
-                                if (!activity.isFinishing()) showError(activity, "刪除失敗", message);
+                                showError(activity, "刪除失敗", message);
                             }
                         }));
     }
@@ -4309,7 +4304,12 @@ public final class CalendarDialogs {
         list.addView(row);
     }
 
+    /** On a screen that is closed by now, it is said at the bottom of the phone instead. */
     static void showError(Activity activity, String title, String message) {
+        if (Screens.isGone(activity)) {
+            Toast.makeText(activity.getApplicationContext(), title + "：" + message, Toast.LENGTH_LONG).show();
+            return;
+        }
         new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
                 .setTitle(title)
                 .setMessage(message)

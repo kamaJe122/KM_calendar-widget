@@ -88,7 +88,7 @@ final class PagePicker {
                     search.setText("");
                 }, error -> {
                     draw[0].run();
-                    if (!activity.isDestroyed()) CalendarDialogs.showError(activity, "沒有新增", error);
+                    CalendarDialogs.showError(activity, "沒有新增", error);
                 });
             });
             addRow.addView(add);

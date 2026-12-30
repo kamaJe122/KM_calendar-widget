@@ -65,7 +65,7 @@ public class FilesActivity extends Activity {
             }
             final boolean written = ok;
             from.runOnUiThread(() -> {
-                if (from.isFinishing()) return;
+                if (Screens.isGone(from)) return;
                 if (!written) {
                     Toast.makeText(from, "檔案寫不出來，手機空間可能不夠", Toast.LENGTH_LONG).show();
                     return;
@@ -185,7 +185,7 @@ public class FilesActivity extends Activity {
                     + "• .csv 試算表，要有「日期」和「標題」（或班別、航班）欄\n\nPDF、照片和 .xlsx 讀不了；"
                     + "Excel 請先「另存新檔 → CSV」。";
             runOnUiThread(() -> {
-                if (isFinishing()) return;
+                if (Screens.isGone(this)) return;
                 if (drafts.isEmpty()) {
                     AlertDialog d = new AlertDialog.Builder(this, AppTheme.dialogTheme(this))
                             .setTitle("沒有匯入").setMessage(why).setPositiveButton("好", null).create();
