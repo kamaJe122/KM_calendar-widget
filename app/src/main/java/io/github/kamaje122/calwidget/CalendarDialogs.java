@@ -2685,7 +2685,8 @@ public final class CalendarDialogs {
             final boolean settle = settling[0];
             settling[0] = false;
             final String marked = fullTitle.get();
-            final String title = settle ? Tentative.strip(marked) : marked;
+            // The event that is open need not be one of the candidates that stay.
+            final String title = settle && (box == null || box.keepsOpen()) ? Tentative.strip(marked) : marked;
             if (title.isEmpty() || box != null && Tentative.strip(title).isEmpty()) {
                 Toast.makeText(activity, "請輸入標題", Toast.LENGTH_SHORT).show();
                 titleInput.requestFocus();
@@ -2778,9 +2779,9 @@ public final class CalendarDialogs {
                     drafts.add(d);
                 }
             }
-            final List<TentativeBox.Slot> moreTimes = box == null || settle || drafts.size() != 1
-                    ? Collections.emptyList() : box.added();
-            if (box != null && !settle && box.hasTwins()) {
+            final List<TentativeBox.Slot> moreTimes = box == null || drafts.size() != 1
+                    ? Collections.emptyList() : settle ? box.addedToStay() : box.added();
+            if (box != null && box.hasTwins(settle)) {
                 Toast.makeText(activity, "有兩個候選時間一樣，請改掉其中一個", Toast.LENGTH_SHORT).show();
                 return;
             }
@@ -2792,22 +2793,23 @@ public final class CalendarDialogs {
             /** What else a saved event means for 「暫定」. True when the user was told about it. */
             final java.util.function.BiPredicate<CalendarEvent, TentativeActions.Changes> afterEdit = (now, changes) -> {
                 String key = RecentEdits.keyOf(now);
-                if (settle) {
-                    TentativeActions.settled(activity, now, marked,
-                            heldReminders == null ? Collections.emptyList() : reminders, box.others(), callbacks);
-                    return true;
-                }
                 if (box == null || !box.isOn()) {
                     if (box != null) Tentative.leaveGroup(activity, key);
                     return false;
                 }
-                if (changes == null) return false;
-                changes.form = drafts.get(0);
-                TentativeActions.share(activity, box.others(), changes, callbacks);
-                if (moreTimes.isEmpty()) return false;
+                TentativeActions.Changes forAll = changes != null ? changes : new TentativeActions.Changes();
+                forAll.elsewhere = changes == null;
+                forAll.form = drafts.get(0);
+                if (!settle) {
+                    TentativeActions.share(activity, box.others(), forAll, box.moved(), callbacks);
+                    if (changes == null) return false;
+                }
+                if (!settle && moreTimes.isEmpty()) return false;
                 EventWriter.Draft form = drafts.get(0).at(drafts.get(0).start, drafts.get(0).end);
                 TargetDestination dest;
-                if (now.isNotion()) {
+                if (moreTimes.isEmpty()) {
+                    dest = null; // nothing to add
+                } else if (now.isNotion()) {
                     NotionManager.NotionSource src = NotionManager.exactSource(activity, now.sourceKey);
                     dest = src == null ? null : new TargetDestination(activity, src, false);
                     form.copyOf = EventCopy.ofNotion(activity, now.notionPageId);
@@ -2816,14 +2818,36 @@ public final class CalendarDialogs {
                     form.status = null;
                     form.moreProps = moreProps(activity, links, false, travel[0], null);
                 } else {
-                    dest = chosenDest(destinations, changes.calendarId > 0L ? changes.calendarId
+                    dest = chosenDest(destinations, forAll.calendarId > 0L ? forAll.calendarId
                             : sysMeta == null ? -1L : sysMeta.calendarId);
                     form.copyOf = EventCopy.ofSystem(activity, existingEvent, sysMeta, shownDesc);
                     form.description = form.copyOf.descriptionFor(form.description);
                     form.colorKey = customColorEnabled[0] ? chosenColorKey[0] : "";
                 }
-                TentativeActions.addTimes(activity, key, moreTimes, form, dest,
-                        now.isNotion() ? activeNotionSchema[0] : null, callbacks);
+                NotionManager.NotionEditableSchema schema = now.isNotion() ? activeNotionSchema[0] : null;
+                if (settle) {
+                    TentativeActions.Choice choice = new TentativeActions.Choice();
+                    String name = Tentative.strip(marked);
+                    if (box.keepsOpen()) {
+                        choice.open = new TentativeActions.Kept(now, marked,
+                                heldReminders == null ? Collections.emptyList() : reminders);
+                    }
+                    choice.openKey = key;
+                    choice.others = box.others(true);
+                    choice.gone = box.others(false);
+                    if (!box.keepsOpen()) choice.gone.add(now);
+                    choice.times = box.moved();
+                    choice.changes = forAll;
+                    choice.newName = name.equals(Tentative.strip(baseTitle[0])) ? null : name;
+                    form.title = name;
+                    choice.added = new ArrayList<>();
+                    for (TentativeBox.Slot s : moreTimes) choice.added.add(form.at(s.start, s.end));
+                    choice.dest = dest;
+                    choice.schema = schema;
+                    TentativeActions.settleAll(activity, choice, callbacks);
+                    return true;
+                }
+                TentativeActions.addTimes(activity, key, moreTimes, form, dest, schema, callbacks);
                 callbacks.onEventsMutated();
                 return true;
             };
@@ -3222,11 +3246,13 @@ public final class CalendarDialogs {
 
         // ---- Looks for clashes first; nothing is asked when neither the time nor the place changed
         final Runnable performSave = () -> {
-            List<TentativeBox.Slot> candidates = box == null || settling[0] ? Collections.emptyList() : box.added();
-            boolean moved = !isEdit || !candidates.isEmpty() || repeat[0].freq != Repeat.NONE || allDay[0] != baseAllDay[0]
+            List<TentativeBox.Slot> candidates = box == null ? Collections.emptyList() : box.newTimes(settling[0]);
+            boolean openGoes = settling[0] && box != null && !box.keepsOpen();
+            boolean moved = !candidates.isEmpty() || !openGoes && (!isEdit
+                    || repeat[0].freq != Repeat.NONE || allDay[0] != baseAllDay[0]
                     || !startDate[0].equals(baseStartDate[0]) || !endDate[0].equals(baseEndDate[0])
                     || !startTime[0].equals(baseStartTime[0]) || !endTime[0].equals(baseEndTime[0])
-                    || !locInput.getText().toString().trim().equals(baseLoc[0]);
+                    || !locInput.getText().toString().trim().equals(baseLoc[0]));
             if (readOnly || allDay[0] || !moved || titleInput.getText().toString().trim().isEmpty()) {
                 saveNow.run();
                 return;
@@ -3238,7 +3264,7 @@ public final class CalendarDialogs {
             List<LocalDate> days = !canRepeat || repeat[0].freq == Repeat.NONE
                     ? Collections.singletonList(startDate[0])
                     : repeat[0].skipDaysOff ? repeat[0].copyDates(startDate[0]) : repeat[0].dates(startDate[0], 12);
-            for (LocalDate day : days) {
+            for (LocalDate day : openGoes ? Collections.<LocalDate>emptyList() : days) {
                 long shift = day.toEpochDay() - startDate[0].toEpochDay();
                 if (shift > 370) break;
                 CalendarEvent planned = new CalendarEvent();
@@ -3260,7 +3286,20 @@ public final class CalendarDialogs {
         performSaveRef[0] = performSave;
         saveBtn.setOnClickListener(v -> {
             settling[0] = false;
-            performSave.run();
+            if (box == null || !box.ticksChanged() || box.staying() == 0) {
+                performSave.run();
+                return;
+            }
+            // Saving alone keeps every candidate as it is, which is not what the ticks look like.
+            new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
+                    .setTitle("要一起確定嗎？")
+                    .setMessage("你勾選了 " + box.staying() + " 個時間。只按「儲存」的話，它們還是暫定行程。")
+                    .setPositiveButton(box.settleLabel(), (d, w) -> {
+                        settling[0] = true;
+                        performSave.run();
+                    })
+                    .setNegativeButton("先存著，還是暫定", (d, w) -> performSave.run())
+                    .show();
         });
 
         refreshTime.run();
@@ -3286,7 +3325,7 @@ public final class CalendarDialogs {
             if (readOnly) return false;
             if (isCopyDraft) return true;
             if (!Objects.equals(fullTitle.get(), baseTitle[0])) return true;
-            if (box != null && !box.added().isEmpty()) return true;
+            if (box != null && (!box.newTimes(false).isEmpty() || box.ticksChanged())) return true;
             if (!Objects.equals(locInput.getText().toString().trim(), baseLoc[0])) return true;
             if (!Objects.equals(descInput.getText().toString().trim(), baseDesc[0])) return true;
             if (canWriteAmount.getAsBoolean()
