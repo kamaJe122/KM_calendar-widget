@@ -889,11 +889,6 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                         row.setViewVisibility(R.id.item_status, View.VISIBLE);
                     }
                     row.setTextViewText(R.id.item_time, ev.subtitle);
-                    if (days > 1) {
-                        row.setViewVisibility(R.id.item_date, View.VISIBLE);
-                        row.setTextViewText(R.id.item_date, context.getString(R.string.day_title, day.getDayOfMonth()));
-                        row.setColor(R.id.item_date, "setTextColor", mono ? R.color.text_muted : R.color.accent);
-                    }
                     if (ev.way != null && ev.startEpochDay == day.toEpochDay()) {
                         int wayColor = mono ? R.color.text_primary : R.color.accent;
                         row.setViewVisibility(R.id.item_way_line, View.VISIBLE);
@@ -954,7 +949,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
     static RemoteViews eventRow(Context context) {
         RemoteViews row = new RemoteViews(context.getPackageName(), R.layout.widget_event_item);
         for (int part : new int[]{
-                R.id.item_calendar_bar, R.id.item_status, R.id.item_status_tap, R.id.item_way_line, R.id.item_date}) {
+                R.id.item_calendar_bar, R.id.item_status, R.id.item_status_tap, R.id.item_way_line}) {
             row.setViewVisibility(part, View.GONE);
         }
         return row;

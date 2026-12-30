@@ -53,7 +53,7 @@ public class WidgetDatesTest {
     @Test
     public void everyDateIsScrolledWithItsEvents() {
         CalendarWidgetProvider.setDaysToShow(app, id, 3);
-        assertEquals("[" + name(day) + " 10日, 剪輯 @10日, " + name(day.plusDays(1)) + " 11日, 拍攝 @11日, 晚餐 @11日, "
+        assertEquals("[" + name(day) + " 10日, 剪輯, " + name(day.plusDays(1)) + " 11日, 拍攝, 晚餐, "
                 + name(day.plusDays(2)) + " 12日, 沒有行程]", rows(day, day).toString());
         tap(day);
         assertEquals("nothing above the list that could be wrong", View.GONE,
@@ -126,22 +126,20 @@ public class WidgetDatesTest {
         return to;
     }
 
-    /** The rows of the list from top to bottom, events with their date. */
+    /** The rows of the list from top to bottom. */
     private List<String> rows(LocalDate first, LocalDate month) {
         RemoteViews.RemoteCollectionItems items = CalendarWidgetProvider.buildAgenda(
                 app, id, first, LocalDate.now(), ZoneId.systemDefault(), month, 200f);
         List<String> out = new ArrayList<>();
         for (int i = 0; i < items.getItemCount(); i++) {
             View row = items.getItemView(i).apply(app, new FrameLayout(app));
-            TextView date = row.findViewById(R.id.item_date);
             if (row.findViewById(R.id.item_day) != null) {
                 out.add(((TextView) row.findViewById(R.id.item_weekday)).getText() + " "
                         + ((TextView) row.findViewById(R.id.item_day)).getText());
-            } else if (date == null) {
+            } else if (row.findViewById(R.id.item_title) == null) {
                 out.add(((TextView) row).getText().toString());
             } else {
-                out.add(((TextView) row.findViewById(R.id.item_title)).getText()
-                        + (date.getVisibility() == View.VISIBLE ? " @" + date.getText() : ""));
+                out.add(((TextView) row.findViewById(R.id.item_title)).getText().toString());
             }
         }
         return out;
