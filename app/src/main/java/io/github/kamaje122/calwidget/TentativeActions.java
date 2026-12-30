@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -43,6 +44,12 @@ final class TentativeActions {
         String travelColumn = "";
         /** The event as it is in the form. Its time only counts when it became an all-day event, or no longer is one. */
         EventWriter.Draft form;
+        /** The event of the form went to another service, whose fields are not those of the other candidates. */
+        boolean elsewhere;
+
+        boolean countsFor(CalendarEvent ev) {
+            return !elsewhere && (ev.isNotion() ? ev.sourceKey.equals(sourceKey) : sourceKey.isEmpty());
+        }
     }
 
     private TentativeActions() {
@@ -86,43 +93,182 @@ final class TentativeActions {
                     return;
                 }
                 RecentEdits.add(activity, "修改", title, LocalDate.ofEpochDay(ev.startEpochDay), key);
-                settled(activity, ev, ev.title, held == null ? Collections.emptyList() : held,
-                        Collections.emptyList(), callbacks);
+                settled(activity, Collections.singletonList(new Kept(ev, ev.title,
+                        held == null ? Collections.emptyList() : held)), Collections.emptyList(), "", callbacks);
             });
         });
     }
 
+    /** An event that has just lost its mark, and what brings it back. */
+    static final class Kept {
+        final CalendarEvent ev;
+        /** The title to go back to. */
+        final String marked;
+        /** Those that Google did not have before. */
+        final List<Integer> reminders;
+
+        Kept(CalendarEvent ev, String marked, List<Integer> reminders) {
+            this.ev = ev;
+            this.marked = marked;
+            this.reminders = reminders;
+        }
+    }
+
+    /** What the user chose in the form of one candidate. */
+    static final class Choice {
+        /** The event of the form if it stays; its mark is out already. */
+        Kept open;
+        /** Its key, also when it goes. */
+        String openKey = "";
+        /** Other candidates that stay and still have their mark. */
+        List<CalendarEvent> others = Collections.emptyList();
+        /** New times of some of them, by {@link RecentEdits#keyOf}. */
+        Map<String, TentativeBox.Slot> times = Collections.emptyMap();
+        /** What was changed in the form, which counts for the others as well. */
+        Changes changes;
+        /** The name without its mark, if it was changed; else every event keeps its own. */
+        String newName;
+        /** Times that were only in the form so far and become events right away. */
+        List<EventWriter.Draft> added = Collections.emptyList();
+        /** Null when the calendar cannot be written to. */
+        CalendarDialogs.TargetDestination dest;
+        NotionManager.NotionEditableSchema schema;
+        /** The candidates that go. */
+        List<CalendarEvent> gone = Collections.emptyList();
+    }
+
     /**
-     * The mark is out of the title of {@code kept}. Takes the other candidates of the same form away and shows the
-     * bar with 「復原」. Main thread.
-     *
-     * @param marked    the title to go back to
-     * @param reminders those of {@code kept} that Google did not have before
+     * Takes the mark out of every other candidate that stays. Only when all of that has worked, those that go are
+     * taken away. Main thread.
      */
-    static void settled(Activity activity, CalendarEvent kept, String marked, List<Integer> reminders,
-                        List<CalendarEvent> others, CalendarDialogs.Callbacks callbacks) {
+    static void settleAll(Activity activity, Choice choice, CalendarDialogs.Callbacks callbacks) {
+        List<Kept> kept = new ArrayList<>();
+        if (choice.open != null) kept.add(choice.open);
+        if (choice.others.isEmpty() && choice.added.isEmpty()) {
+            settled(activity, kept, choice.gone, "", callbacks);
+            return;
+        }
+        Context app = activity.getApplicationContext();
+        for (CalendarEvent ev : choice.others) {
+            if (!ev.isNotion()) continue;
+            Toast.makeText(activity, "正在存到 Notion…", Toast.LENGTH_SHORT).show();
+            break;
+        }
+        IO.execute(() -> {
+            List<String> errors = Collections.synchronizedList(new ArrayList<>());
+            each(choice.others, 0, (i, next) -> {
+                CalendarEvent ev = choice.others.get(i);
+                String key = RecentEdits.keyOf(ev);
+                boolean same = choice.changes.countsFor(ev);
+                List<Integer> held = same ? choice.changes.form.reminders : Tentative.held(app, key);
+                String own = Tentative.strip(ev.title);
+                String title = choice.newName != null || own.isEmpty() ? Tentative.strip(choice.changes.form.title) : own;
+                TentativeBox.Slot moved = choice.times.get(key);
+                change(app, ev, choice.changes, moved, title, why -> notShared(app, why), error -> {
+                    if (error != null) {
+                        errors.add(error);
+                    } else {
+                        kept.add(new Kept(ev, choice.newName != null ? Tentative.add(title) : ev.title,
+                                ev.isNotion() || held == null ? Collections.emptyList() : new ArrayList<>(held)));
+                        RecentEdits.add(app, "修改", title, moved != null ? moved.start.toLocalDate()
+                                : LocalDate.ofEpochDay(ev.startEpochDay), key);
+                    }
+                    next.run();
+                });
+            }, () -> MAIN.post(() -> createSettled(activity, choice, kept, errors, callbacks)));
+        });
+    }
+
+    private static void createSettled(Activity activity, Choice choice, List<Kept> kept, List<String> errors,
+                                      CalendarDialogs.Callbacks callbacks) {
+        if (choice.added.isEmpty()) {
+            finishSettling(activity, choice, kept, errors, "", callbacks);
+            return;
+        }
+        if (choice.dest == null) {
+            for (EventWriter.Draft d : choice.added) errors.add("找不到可以寫入的日曆。");
+            finishSettling(activity, choice, kept, errors, "", callbacks);
+            return;
+        }
+        String known = Tentative.groupOf(activity, choice.openKey);
+        String group = known.isEmpty() ? Tentative.newGroup() : known;
+        EventWriter.createAll(activity, choice.dest, choice.added, choice.schema, n -> {
+        }, (created, error) -> {
+            for (EventWriter.Draft d : choice.added) {
+                CalendarEvent ev = EventWriter.created(d, choice.dest);
+                if (ev == null) errors.add(error.isEmpty() ? "這個時間沒有新增。" : error);
+                else kept.add(new Kept(ev, Tentative.add(d.title), ev.isNotion() ? Collections.emptyList() : d.reminders));
+            }
+            finishSettling(activity, choice, kept, errors, group, callbacks);
+        });
+    }
+
+    private static void finishSettling(Activity activity, Choice choice, List<Kept> kept, List<String> errors,
+                                       String group, CalendarDialogs.Callbacks callbacks) {
+        if (errors.isEmpty()) {
+            settled(activity, kept, choice.gone, group, callbacks);
+            return;
+        }
+        Context app = activity.getApplicationContext();
+        for (Kept k : kept) Tentative.leaveGroup(app, RecentEdits.keyOf(k.ev));
+        changed(app);
+        callbacks.onEventsMutated();
+        if (activity.isFinishing() || activity.isDestroyed()) return;
+        CalendarDialogs.showError(activity, "有 " + errors.size() + " 個時間還沒有變成正式行程",
+                (choice.gone.isEmpty() ? "" : "沒有勾選的時間先留著，還沒刪掉。\n\n") + "原因：" + errors.get(0));
+    }
+
+    /**
+     * The mark is out of the title of all {@code kept}. Takes the other candidates of the same form away and shows
+     * the bar with 「復原」. Main thread.
+     *
+     * @param group for events that were not in one yet, should they become candidates again; else ""
+     */
+    private static void settled(Activity activity, List<Kept> kept, List<CalendarEvent> others, String group,
+                                CalendarDialogs.Callbacks callbacks) {
         Context app = activity.getApplicationContext();
         List<UndoDelete.Target> targets = new ArrayList<>();
         for (CalendarEvent ev : others) {
             targets.add(new UndoDelete.Target(ev, false, CalendarDataRepository.EDIT_SCOPE_ALL));
         }
+        Runnable delete = () -> {
+            for (Kept k : kept) Tentative.leaveGroup(app, RecentEdits.keyOf(k.ev));
+            remove(activity, kept.get(0).ev, others, targets, callbacks);
+        };
+        if (activity.isFinishing() || activity.isDestroyed()) {
+            delete.run(); // as when the user leaves while the bar is there
+            changed(app);
+            return;
+        }
         Dialog bar = new Dialog(activity);
-        Runnable undo = UndoDelete.hold(activity, targets, bar::dismiss, () -> {
-            Tentative.leaveGroup(app, RecentEdits.keyOf(kept));
-            remove(activity, kept, others, targets, callbacks);
-        });
-        UndoDelete.showBar(activity, bar, others.isEmpty() ? "已變成正式行程"
-                : "已變成正式行程，另外 " + others.size() + " 個已刪除", () -> {
+        Runnable undo = UndoDelete.hold(activity, targets, bar::dismiss, delete);
+        UndoDelete.showBar(activity, bar, (kept.size() == 1 ? "已變成正式行程" : kept.size() + " 個已變成正式行程")
+                + (others.isEmpty() ? "" : "，另外 " + others.size() + " 個已刪除"), () -> {
             undo.run();
-            IO.execute(() -> rename(activity, kept, marked, error -> {
-                if (error == null && !kept.isNotion() && Tentative.holdsReminders(app, marked, false)
-                        && !reminders.isEmpty()) {
-                    IO.execute(() -> Tentative.holdRows(app, kept.eventId, reminders));
-                }
-                changed(app);
-                callbacks.onEventsMutated();
-                if (error != null && !activity.isFinishing()) CalendarDialogs.showError(activity, "沒有復原", error);
-            }));
+            IO.execute(() -> {
+                List<String> errors = Collections.synchronizedList(new ArrayList<>());
+                each(kept, 0, (i, next) -> {
+                    Kept k = kept.get(i);
+                    if (!group.isEmpty()) Tentative.join(app, RecentEdits.keyOf(k.ev), group);
+                    rename(activity, k.ev, k.marked, error -> {
+                        if (error != null) errors.add(error);
+                        IO.execute(() -> {
+                            if (error == null && !k.ev.isNotion() && Tentative.holdsReminders(app, k.marked, false)
+                                    && !k.reminders.isEmpty()) {
+                                Tentative.holdRows(app, k.ev.eventId, k.reminders);
+                            }
+                            next.run();
+                        });
+                    });
+                }, () -> MAIN.post(() -> {
+                    changed(app);
+                    callbacks.onEventsMutated();
+                    if (!errors.isEmpty() && !activity.isFinishing()) {
+                        CalendarDialogs.showError(activity, kept.size() == 1 ? "沒有復原"
+                                : "有 " + errors.size() + " 個沒有復原", errors.get(0));
+                    }
+                }));
+            });
         });
         changed(app);
         callbacks.onEventsMutated();
@@ -173,52 +319,25 @@ final class TentativeActions {
 
     // ===================== One form for all candidates =====================
 
-    /** Gives the other candidates what was changed on one of them. Each keeps its own time. */
-    static void share(Activity activity, List<CalendarEvent> all, Changes c, CalendarDialogs.Callbacks callbacks) {
+    /**
+     * Gives the other candidates what was changed on one of them. Each keeps its own time.
+     *
+     * @param times those that got a new one, by {@link RecentEdits#keyOf}
+     */
+    static void share(Activity activity, List<CalendarEvent> all, Changes c, Map<String, TentativeBox.Slot> times,
+                      CalendarDialogs.Callbacks callbacks) {
         List<CalendarEvent> others = new ArrayList<>(all);
-        // One that was moved to another service has other fields.
-        others.removeIf(ev -> ev.isNotion() ? !ev.sourceKey.equals(c.sourceKey) : !c.sourceKey.isEmpty());
+        others.removeIf(ev -> !c.countsFor(ev) && !times.containsKey(RecentEdits.keyOf(ev)));
         if (others.isEmpty()) return;
         Context app = activity.getApplicationContext();
         IO.execute(() -> {
             List<String> errors = Collections.synchronizedList(new ArrayList<>());
             each(others, 0, (i, next) -> {
                 CalendarEvent ev = others.get(i);
-                keepOnPhone(app, ev, c.form);
-                Consumer<String> done = error -> {
+                change(app, ev, c, times.get(RecentEdits.keyOf(ev)), null, errors::add, error -> {
                     if (error != null) errors.add(error);
                     next.run();
-                };
-                TentativeBox.Slot time = ev.allDay == c.form.allDay ? null
-                        : TentativeBox.Slot.of(ev, c.form.allDay, new TentativeBox.Slot(c.form.start, c.form.end));
-                if (!ev.isNotion()) {
-                    Tentative.hold(app, RecentEdits.keyOf(ev), c.form.reminders);
-                    CalendarDataRepository.Patch p = new CalendarDataRepository.Patch();
-                    p.title = c.title;
-                    p.location = c.location;
-                    p.description = c.description;
-                    p.color = c.color;
-                    p.calendarId = c.calendarId;
-                    p.time = time;
-                    p.allDay = c.form.allDay;
-                    done.accept(CalendarDataRepository.patchSystemEvent(app, ev.eventId, p) ? null : failure());
-                    return;
-                }
-                if (!c.travelColumn.isEmpty()) {
-                    NotionLinks.saveTravel(app, ev.sourceKey, ev.notionPageId, c.travelColumn, c.form.travel.travel,
-                            errors::add);
-                }
-                if (c.title == null && c.description == null && c.address == null && c.columns == null
-                        && time == null) {
-                    done.accept(null);
-                } else {
-                    ZoneId zone = ZoneId.systemDefault();
-                    NotionManager.updateNotionEventAsync(app, ev.sourceKey, ev.notionPageId, c.schema, c.title,
-                            c.form.allDay, time == null ? null : time.start.toLocalDate(),
-                            time == null ? null : time.end.toLocalDate(), time == null ? null : time.start.atZone(zone),
-                            time == null ? null : time.end.atZone(zone), "", c.description, c.address, c.columns,
-                            callback(done));
-                }
+                });
             }, () -> MAIN.post(() -> {
                 changed(app);
                 callbacks.onEventsMutated();
@@ -228,6 +347,56 @@ final class TentativeActions {
                 }
             }));
         });
+    }
+
+    /**
+     * Writes one of the other candidates. Not for the main thread.
+     *
+     * @param moved   its new time; null = as it was
+     * @param settled its title without the mark, which makes it an event like any other; null = still 暫定
+     * @param noTravel gets the reason when only its travel time did not reach Notion
+     */
+    private static void change(Context app, CalendarEvent ev, Changes c, TentativeBox.Slot moved, String settled,
+                               Consumer<String> noTravel, Consumer<String> done) {
+        boolean same = c.countsFor(ev);
+        if (same) keepOnPhone(app, ev, c.form);
+        boolean allDay = same || moved != null ? c.form.allDay : ev.allDay;
+        TentativeBox.Slot time = moved != null ? moved : ev.allDay == allDay ? null
+                : TentativeBox.Slot.of(ev, allDay, new TentativeBox.Slot(c.form.start, c.form.end));
+        String title = settled != null ? settled : same ? c.title : null;
+        if (!ev.isNotion()) {
+            if (same) Tentative.hold(app, RecentEdits.keyOf(ev), c.form.reminders);
+            CalendarDataRepository.Patch p = new CalendarDataRepository.Patch();
+            p.title = title;
+            if (same) {
+                p.location = c.location;
+                p.description = c.description;
+                p.color = c.color;
+                p.calendarId = c.calendarId;
+            }
+            p.time = time;
+            p.allDay = allDay;
+            boolean ok = CalendarDataRepository.patchSystemEvent(app, ev.eventId, p);
+            String error = ok ? null : failure();
+            if (ok && settled != null) Tentative.releaseOne(app, ev.eventId);
+            done.accept(error);
+            return;
+        }
+        if (same && !c.travelColumn.isEmpty()) {
+            NotionLinks.saveTravel(app, ev.sourceKey, ev.notionPageId, c.travelColumn, c.form.travel.travel, noTravel);
+        }
+        if (title == null && time == null
+                && (!same || c.description == null && c.address == null && c.columns == null)) {
+            done.accept(null);
+            return;
+        }
+        ZoneId zone = ZoneId.systemDefault();
+        // Its own title comes from the calendar, with the icon of the page; without a schema that is taken out.
+        NotionManager.updateNotionEventAsync(app, ev.sourceKey, ev.notionPageId,
+                same && settled == null ? c.schema : null, title, allDay,
+                time == null ? null : time.start.toLocalDate(), time == null ? null : time.end.toLocalDate(),
+                time == null ? null : time.start.atZone(zone), time == null ? null : time.end.atZone(zone), "",
+                same ? c.description : null, same ? c.address : null, same ? c.columns : null, callback(done));
     }
 
     /** A status that was picked, which Notion has at once. */
@@ -305,10 +474,10 @@ final class TentativeActions {
         void run(int index, Runnable next);
     }
 
-    /** One after the other, also when a step only ends later. */
+    /** One after the other, also when a step only ends later. Each begins on {@link #IO}. */
     private static void each(List<?> items, int index, Step step, Runnable done) {
         if (index >= items.size()) done.run();
-        else step.run(index, () -> each(items, index + 1, step, done));
+        else step.run(index, () -> IO.execute(() -> each(items, index + 1, step, done)));
     }
 
     private static NotionManager.MutationCallback callback(Consumer<String> done) {

@@ -20,6 +20,7 @@ import android.os.SystemClock;
 import android.provider.CalendarContract.Events;
 import android.view.MotionEvent;
 import android.view.View;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.RemoteViews;
@@ -205,13 +206,13 @@ public class TentativeTest {
         box.refresh();
         activity.setContentView(box.view);
         press(box.view, "＋ 再加一個時間");
-        assertFalse(box.hasTwins());
+        assertFalse(box.hasTwins(false));
         assertEquals(day.plusDays(1).atTime(14, 0), box.added().get(0).start);
         box.added().get(0).startOn(day);
-        assertTrue(box.hasTwins());
+        assertTrue(box.hasTwins(false));
         box.added().get(0).startAt(java.time.LocalTime.of(23, 30));
         assertEquals("past midnight", day.plusDays(1).atTime(0, 30), box.added().get(0).end);
-        assertFalse(box.hasTwins());
+        assertFalse(box.hasTwins(false));
         box.added().get(0).endAt(java.time.LocalTime.of(23, 0));
         assertEquals(day.plusDays(1).atTime(23, 0), box.added().get(0).end);
         box.added().get(0).endOn(day.minusDays(3), false);
@@ -349,6 +350,178 @@ public class TentativeTest {
         assertEquals("- 1／2 2／2", numbers(1, 2, 3));
         assertEquals(Collections.singletonList(30), FakeCalendar.REMINDERS.get(1L));
         assertNull(FakeCalendar.REMINDERS.get(2L));
+    }
+
+    // ===================== Settling several at once =====================
+
+    @Test
+    public void severalAreSettledAtOnce_theRestGoes() {
+        start();
+        for (int i = 1; i <= 5; i++) add(i, "健身(暫定)", "健身房", i - 1, 18, 19);
+        FakeCalendar.ROWS.get(3L).put(Events.DESCRIPTION, "帶毛巾");
+        group(1, 2, 3, 4);
+        for (long id = 1; id <= 5; id++) Tentative.hold(app, "G:" + id, Collections.singletonList(30));
+        View form = open(2);
+        assertNotNull(text(form, "就選這個時間"));
+        tick(form, 1);
+        tick(form, 3);
+        assertNotNull(text(form, shortDay(0) + "、" + shortDay(1) + "、" + shortDay(2)));
+        assertNotNull(text(form, "同一組的 " + shortDay(3)));
+        press(form, "確定這 3 個時間");
+        until(() -> changes > 0);
+        assertEquals("3 個已變成正式行程，另外 1 個已刪除", message());
+        assertEquals("gone from the screen at once", "1 2 3 5", shown());
+        assertEquals("but not deleted yet", 5, FakeCalendar.ROWS.size());
+        for (long id = 1; id <= 3; id++) {
+            assertEquals("健身", title(id));
+            assertEquals(at((int) id - 1, 18), (long) FakeCalendar.ROWS.get(id).getAsLong(Events.DTSTART));
+            assertEquals("rings from now on", Collections.singletonList(30), FakeCalendar.REMINDERS.get(id));
+        }
+        assertEquals("帶毛巾", FakeCalendar.ROWS.get(3L).getAsString(Events.DESCRIPTION));
+
+        press(ShadowDialog.getLatestDialog().getWindow().getDecorView(), "復原");
+        until(() -> title(3).equals("健身(暫定)") && FakeCalendar.REMINDERS.isEmpty());
+        later();
+        waitFor(50);
+        assertEquals("1／4 2／4 3／4 4／4 -", numbers(1, 2, 3, 4, 5));
+        assertEquals(Collections.singletonList(30), Tentative.held(app, "G:3"));
+
+        form = open(2);
+        tick(form, 1);
+        tick(form, 3);
+        press(form, "確定這 3 個時間");
+        until(() -> title(3).equals("健身"));
+        until(() -> message().startsWith("3 個"));
+        later();
+        until(() -> FakeCalendar.ROWS.size() == 4);
+        assertEquals("[1, 2, 3, 5]", FakeCalendar.ROWS.keySet().toString());
+        assertEquals("健身(暫定)", title(5));
+        for (long id = 1; id <= 3; id++) assertEquals("", Tentative.groupOf(app, "G:" + id));
+    }
+
+    @Test
+    public void oneIsMovedFirst_thenAllAreSettled() {
+        start();
+        for (int i = 1; i <= 4; i++) add(i, "健身(暫定)", "健身房", i - 1, 18, 19);
+        group(1, 2, 3, 4);
+        View form = open(1);
+        type(form, "健身房", "二樓");
+        clock(row(form, 4), "開始時間 18:00", 20, 30);
+        assertNotNull(FrostedEventsTest.text(form, t -> t.startsWith("原本是 ") && t.endsWith("18:00–19:00")));
+        for (int i = 2; i <= 4; i++) tick(form, i);
+        assertNotNull(text(form, "沒有"));
+        press(form, "確定這 4 個時間");
+        confirmClash();
+        until(() -> changes > 0);
+        assertEquals("4 個已變成正式行程", message());
+        later();
+        waitFor(50);
+        assertEquals("nothing is deleted", "[1, 2, 3, 4]", FakeCalendar.ROWS.keySet().toString());
+        for (long id = 1; id <= 4; id++) {
+            ContentValues row = FakeCalendar.ROWS.get(id);
+            assertEquals("健身", title(id));
+            assertEquals("二樓", row.getAsString(Events.EVENT_LOCATION));
+            long begin = at((int) id - 1, 18) + (id == 4 ? 150 * 60_000L : 0L);
+            assertEquals(begin, (long) row.getAsLong(Events.DTSTART));
+            assertEquals(begin + 3_600_000L, (long) row.getAsLong(Events.DTEND));
+            assertEquals("-", numbers(id));
+        }
+    }
+
+    @Test
+    public void theOneThatIsOpenCanBeTheOneThatGoes() {
+        start();
+        for (int i = 1; i <= 3; i++) add(i, "健身(暫定)", "", i - 1, 18, 19);
+        group(1, 2, 3);
+        View form = open(3);
+        tick(form, 3);
+        assertNotNull(text(form, "先勾選要留下的時間"));
+        press(form, "先勾選要留下的時間");
+        waitFor(50);
+        assertEquals("nothing to do", 0, FakeCalendar.WRITES.get());
+        tick(form, 1);
+        assertNotNull(text(form, "確定勾選的時間"));
+        tick(form, 2);
+        press(form, "確定這 2 個時間");
+        until(() -> changes > 0);
+        assertEquals("2 個已變成正式行程，另外 1 個已刪除", message());
+        later();
+        until(() -> FakeCalendar.ROWS.size() == 2);
+        assertEquals("健身 健身", title(1) + " " + title(2));
+    }
+
+    @Test
+    public void savingAloneDoesNotSettle_andAsksWhenSomethingIsTicked() {
+        start();
+        for (int i = 1; i <= 3; i++) add(i, "健身(暫定)", "", i - 1, 18, 19);
+        group(1, 2, 3);
+        View form = open(1);
+        clock(row(form, 3), "結束時間 19:00", 20, 0);
+        press(form, "儲存");
+        until(() -> FakeCalendar.ROWS.get(3L).getAsLong(Events.DTEND) == at(2, 20));
+        assertEquals("1／3 2／3 3／3", numbers(1, 2, 3));
+
+        waitFor(50);
+        changes = 0;
+        form = open(1);
+        tick(form, 2);
+        press(form, "儲存");
+        android.app.AlertDialog ask = (android.app.AlertDialog) ShadowDialog.getLatestDialog();
+        assertEquals("確定這 2 個時間", ask.getButton(Dialog.BUTTON_POSITIVE).getText().toString());
+        ask.getButton(Dialog.BUTTON_NEGATIVE).performClick();
+        until(() -> changes > 0);
+        waitFor(50);
+        assertEquals("1／3 2／3 3／3", numbers(1, 2, 3));
+
+        form = open(1);
+        tick(form, 2);
+        press(form, "儲存");
+        ((android.app.AlertDialog) ShadowDialog.getLatestDialog()).getButton(Dialog.BUTTON_POSITIVE).performClick();
+        until(() -> title(1).equals("健身") && title(2).equals("健身"));
+        until(() -> message().startsWith("2 個"));
+    }
+
+    @Test
+    public void aTimeThatWasJustAddedCanStayAsWell() {
+        start();
+        add(1, "健身(暫定)", "健身房", 0, 18, 19);
+        add(2, "健身(暫定)", "健身房", 1, 18, 19);
+        group(1, 2);
+        Tentative.hold(app, "G:1", Collections.singletonList(30));
+        View form = open(1);
+        press(form, "＋ 再加一個時間");
+        tick(form, 3);
+        press(form, "確定這 2 個時間");
+        confirmClash();
+        until(() -> changes > 0 && message().startsWith("2 個"));
+        assertEquals("2 個已變成正式行程，另外 1 個已刪除", message());
+        assertEquals("健身", title(3));
+        assertEquals("健身房", FakeCalendar.ROWS.get(3L).getAsString(Events.EVENT_LOCATION));
+        assertEquals(at(2, 18), (long) FakeCalendar.ROWS.get(3L).getAsLong(Events.DTSTART));
+        assertEquals(Collections.singletonList(30), FakeCalendar.REMINDERS.get(3L));
+        press(ShadowDialog.getLatestDialog().getWindow().getDecorView(), "復原");
+        until(() -> title(3).equals("健身(暫定)") && title(1).equals("健身(暫定)"));
+        waitFor(50);
+        assertEquals("one more candidate", "1／3 2／3 3／3", numbers(1, 2, 3));
+    }
+
+    @Test
+    public void nothingIsDeletedWhenOneCouldNotBeSettled() {
+        start();
+        for (int i = 1; i <= 4; i++) add(i, "健身(暫定)", "", i - 1, 18, 19);
+        group(1, 2, 3, 4);
+        View form = open(1);
+        tick(form, 2);
+        tick(form, 3);
+        FakeCalendar.ROWS.remove(3L); // on another device
+        press(form, "確定這 3 個時間");
+        until(() -> changes > 0);
+        View said = ShadowDialog.getLatestDialog().getWindow().getDecorView();
+        assertNotNull(FrostedEventsTest.text(said, t -> t.startsWith("沒有勾選的時間先留著")));
+        later();
+        waitFor(50);
+        assertEquals("[1, 2, 4]", FakeCalendar.ROWS.keySet().toString());
+        assertEquals("健身 健身 健身(暫定)", title(1) + " " + title(2) + " " + title(4));
     }
 
     // ===================== Changing candidates =====================
@@ -593,6 +766,35 @@ public class TentativeTest {
         assertEquals("一號棚", page(FakeNotion.NEW_PAGE).location);
     }
 
+    @Test
+    public void severalPagesAreSettledAtOnce() throws Exception {
+        String second = "33333333-3333-3333-3333-333333333333";
+        String third = "44444444-4444-4444-4444-444444444444";
+        openNotion(second);
+        notion.addPage(third, "開拍(暫定)", day.plusDays(6).atTime(14, 0).atZone(ZoneId.systemDefault())
+                .toOffsetDateTime().toString(), false);
+        notion.icons.put(second, "🎬");
+        sync();
+        String group = Tentative.newGroup();
+        for (String id : new String[]{PAGE, second, third}) Tentative.join(app, EventAlarmManager.notionKey(id), group);
+        long before = page(second).beginMillis;
+        View form = open(page(PAGE));
+        waitFor(150);
+        clock(row(form, 2), "開始時間 14:00", 16, 0);
+        tick(form, 2);
+        press(form, "確定這 2 個時間");
+        confirmClash();
+        until(() -> changes > 0 && message().startsWith("2 個"));
+        assertEquals("2 個已變成正式行程，另外 1 個已刪除", message());
+        assertEquals("開拍", notion.title(PAGE));
+        assertEquals("the icon stays out of it", "開拍", notion.title(second));
+        assertEquals(before + 2 * 3_600_000L, page(second).beginMillis);
+        assertTrue(notion.pages.containsKey(third));
+        later();
+        until(() -> !notion.pages.containsKey(third));
+        assertEquals(0, page(second).holdCount);
+    }
+
     /** The calendar shows the icon of a page in front of its title. */
     @Test
     public void theIconOfAPageStaysOutOfItsTitle() throws Exception {
@@ -725,8 +927,34 @@ public class TentativeTest {
     /** What the bar at the bottom says. */
     private static String message() {
         View bar = ShadowDialog.getLatestDialog().getWindow().getDecorView();
-        View said = FrostedEventsTest.text(bar, t -> t.startsWith("已"));
+        View said = FrostedEventsTest.text(bar, t -> t.contains("已變成"));
         return said == null ? "" : ((TextView) said).getText().toString();
+    }
+
+    /** The box of the candidate with this number. */
+    private static CheckBox box(View form, int number) {
+        View v = FrostedEventsTest.find(form, x -> x instanceof CheckBox && x.isShown()
+                && ("留下第 " + number + " 個時間").contentEquals(String.valueOf(x.getContentDescription())));
+        assertNotNull("candidate " + number, v);
+        return (CheckBox) v;
+    }
+
+    private static View row(View form, int number) {
+        return (View) box(form, number).getParent();
+    }
+
+    private static void tick(View form, int number) {
+        box(form, number).performClick();
+        idle();
+    }
+
+    /** Taps a time and sets the clock that comes up. */
+    private static void clock(View row, String label, int hour, int minute) {
+        press(row, label);
+        android.app.TimePickerDialog clock = (android.app.TimePickerDialog) ShadowDialog.getLatestDialog();
+        clock.updateTime(hour, minute);
+        clock.getButton(Dialog.BUTTON_POSITIVE).performClick();
+        idle();
     }
 
     /** The days in between hold other events; that is asked before saving. */

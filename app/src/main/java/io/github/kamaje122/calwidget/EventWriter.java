@@ -183,6 +183,22 @@ final class EventWriter {
                 });
     }
 
+    /** What {@link #createAll} has made of it; null when it does not exist. */
+    static CalendarEvent created(Draft d, CalendarDialogs.TargetDestination dest) {
+        if (d.createdKey.isEmpty()) return null;
+        CalendarEvent ev = new CalendarEvent();
+        ev.title = d.title;
+        ev.allDay = d.allDay;
+        ev.startEpochDay = d.start.toLocalDate().toEpochDay();
+        if (d.createdKey.startsWith(PAGE)) {
+            ev.sourceKey = dest.notionSrc.sourceKey;
+            ev.notionPageId = d.createdKey.substring(PAGE.length());
+        } else {
+            ev.eventId = Long.parseLong(d.createdKey.substring(SYSTEM.length()));
+        }
+        return ev;
+    }
+
     /** Deletes events that were just created. {@code done} gets the number that is still there, on the main thread. */
     static void removeAll(Context context, List<String> createdKeys, IntConsumer done) {
         final Context app = context.getApplicationContext();
