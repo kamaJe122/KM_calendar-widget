@@ -127,12 +127,12 @@ final class Stats {
         }
     }
 
-    /** Events that begin in the range. A night shift counts for the day it starts on. */
+    /** Events that begin in the range. A night shift counts for the day it starts on, an unsettled time not at all. */
     static List<CalendarEvent> events(Context context, LocalDate first, LocalDate last, String filter) {
         List<CalendarEvent> out = CalendarDataRepository.loadEventsInRange(
                 context, first, last, AppPrefs.getAppHiddenCalendars(context));
         String q = filter == null ? "" : filter.trim().toLowerCase(Locale.ROOT);
-        out.removeIf(ev -> ev.startEpochDay < first.toEpochDay() || ev.startEpochDay > last.toEpochDay()
+        out.removeIf(ev -> ev.tentative || ev.startEpochDay < first.toEpochDay() || ev.startEpochDay > last.toEpochDay()
                 || !q.isEmpty() && !CalendarDataRepository.matches(ev, q));
         return out;
     }

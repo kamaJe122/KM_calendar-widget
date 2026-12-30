@@ -178,6 +178,30 @@ final class Attachments {
         sp(context).edit().remove(from).putString(to, items).apply();
     }
 
+    /** Files of an event that is about to go and that the other one does not have yet. */
+    static synchronized void rescue(Context context, String from, String to) {
+        List<Item> items = load(context, to);
+        int before = items.size();
+        for (Item old : load(context, from)) {
+            boolean there = false;
+            for (Item i : items) {
+                there |= i.name.equals(old.name) && file(context, i).length() == file(context, old).length();
+            }
+            if (there) continue;
+            Item item = new Item();
+            item.name = old.name;
+            item.mime = old.mime;
+            item.file = Long.toString(System.nanoTime(), 36) + "_" + old.file;
+            try {
+                Files.copy(file(context, old).toPath(), file(context, item).toPath());
+                items.add(item);
+            } catch (IOException e) {
+                file(context, item).delete();
+            }
+        }
+        if (items.size() > before) save(context, to, items);
+    }
+
     /**
      * Gives another event its own copy of the files, so that removing one there leaves it here.
      *

@@ -27,6 +27,8 @@ final class FakeNotion implements AutoCloseable, NotionManager.Server {
     final Map<String, String[]> columns = Collections.synchronizedMap(new LinkedHashMap<>());
     /** Values by column id, by page id. */
     final Map<String, Map<String, JSONObject>> pages = Collections.synchronizedMap(new LinkedHashMap<>());
+    /** Emoji by page id. */
+    final Map<String, String> icons = Collections.synchronizedMap(new LinkedHashMap<>());
     final Map<String, JSONObject> views = Collections.synchronizedMap(new LinkedHashMap<>());
     final List<String> asked = Collections.synchronizedList(new ArrayList<>());
     volatile boolean offline;
@@ -88,6 +90,10 @@ final class FakeNotion implements AutoCloseable, NotionManager.Server {
         if (method.equals("GET") && path.startsWith("/pages/") && pages.containsKey(path.substring(7))) {
             return ok(page(path.substring(7)));
         }
+        if (given.optBoolean("in_trash")) {
+            pages.remove(path.substring(7));
+            return ok(new JSONObject().put("object", "page").put("id", path.substring(7)));
+        }
         boolean create = method.equals("POST") && path.equals("/pages");
         if (create || method.equals("PATCH") && path.startsWith("/pages/")) {
             JSONObject props = given.getJSONObject("properties");
@@ -119,6 +125,10 @@ final class FakeNotion implements AutoCloseable, NotionManager.Server {
         return value;
     }
 
+    String title(String pageId) throws JSONException {
+        return pages.get(pageId).get(TITLE).getJSONArray("title").getJSONObject(0).getString("plain_text");
+    }
+
     String start(String pageId) throws JSONException {
         return pages.get(pageId).get(DATE).getJSONObject("date").getString("start");
     }
@@ -131,6 +141,8 @@ final class FakeNotion implements AutoCloseable, NotionManager.Server {
             props.put(column[0], new JSONObject(e.getValue().toString()).put("id", e.getKey()).put("type", column[1]));
         }
         return new JSONObject().put("object", "page").put("id", id).put("properties", props)
+                .put("icon", !icons.containsKey(id) ? JSONObject.NULL
+                        : new JSONObject().put("type", "emoji").put("emoji", icons.get(id)))
                 .put("parent", new JSONObject().put("type", "data_source_id").put("data_source_id", DATABASE));
     }
 

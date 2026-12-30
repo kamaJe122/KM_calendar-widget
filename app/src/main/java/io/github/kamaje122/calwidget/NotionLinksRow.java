@@ -24,6 +24,8 @@ final class NotionLinksRow {
     /** What the rest of the editor offers for the event being edited. */
     interface Host {
         void onLinksChanged();
+        /** Saved in Notion. */
+        void onLinksSaved(NotionLinks.Field f, Set<String> added, Set<String> removed);
         MessageDialog.Details details();
         CalendarDialogs.Callbacks callbacks();
     }
@@ -247,6 +249,7 @@ final class NotionLinksRow {
                 public void onSuccess() {
                     state = "✓ 已存到 Notion";
                     draw();
+                    host.onLinksSaved(f, add, before);
                     host.callbacks().onEventsMutated();
                 }
 

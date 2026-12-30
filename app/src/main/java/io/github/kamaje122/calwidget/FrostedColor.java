@@ -96,8 +96,13 @@ final class FrostedColor {
     }
 
     /** Colors the bar in front of an event in a widget. */
-    static void bar(RemoteViews row, int viewId, int color) {
+    static void bar(RemoteViews row, int viewId, int color, boolean tentative) {
         boolean line = outline(color) != 0;
+        if (tentative) {
+            row.setImageViewResource(viewId, R.drawable.event_bar_hold);
+            row.setInt(viewId, "setColorFilter", line ? 0xFF8E8B84 : color); // black and white need a gray to be seen
+            return;
+        }
         row.setImageViewResource(viewId, !line ? R.drawable.event_bar
                 : (color | 0xFF000000) == WHITE ? R.drawable.event_bar_white : R.drawable.event_bar_black);
         row.setInt(viewId, "setColorFilter", line ? 0 : color);

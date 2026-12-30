@@ -164,6 +164,7 @@ final class EventAlarmManager {
         EndsOnly.set(context, keyOf(ev), false, false);
         if (!ev.isNotion()) FrostedEvents.set(context, ev.eventId, 0, "", false);
         TravelTime.set(context, keyOf(ev), null, "");
+        Tentative.forget(context, keyOf(ev));
         Attachments.removeAll(context, keyOf(ev));
     }
 
@@ -232,7 +233,7 @@ final class EventAlarmManager {
         }
         for (CalendarEvent ev : events) {
             String key = keyOf(ev);
-            if (!ev.allDay && on.contains(key)) {
+            if (!ev.allDay && !ev.tentative && on.contains(key)) {
                 out.add(new Due(ev, sp.getInt(KEY_LEAD + follows.getOrDefault(key, key), 0)));
             }
         }

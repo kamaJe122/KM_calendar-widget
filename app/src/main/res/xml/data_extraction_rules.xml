@@ -7,6 +7,7 @@
         <exclude domain="sharedpref" path="km_event_alarms.xml" />
         <exclude domain="sharedpref" path="km_important.xml" />
         <exclude domain="sharedpref" path="km_ends_only.xml" />
+        <exclude domain="sharedpref" path="km_tentative.xml" />
         <exclude domain="sharedpref" path="km_frosted_events.xml" />
         <exclude domain="sharedpref" path="km_recent_edits.xml" />
         <exclude domain="sharedpref" path="km_timers.xml" />
@@ -22,6 +23,7 @@
         <exclude domain="sharedpref" path="km_event_alarms.xml" />
         <exclude domain="sharedpref" path="km_important.xml" />
         <exclude domain="sharedpref" path="km_ends_only.xml" />
+        <exclude domain="sharedpref" path="km_tentative.xml" />
         <exclude domain="sharedpref" path="km_frosted_events.xml" />
         <exclude domain="sharedpref" path="km_recent_edits.xml" />
         <exclude domain="sharedpref" path="km_timers.xml" />

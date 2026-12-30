@@ -2096,6 +2096,26 @@ public final class NotionManager {
         return out;
     }
 
+    /** What the last sync knows about these pages. */
+    static List<CalendarEvent> cachedEvents(Context context, Set<String> pageIds) {
+        List<CalendarEvent> out = new ArrayList<>();
+        CachedWorkspace ws = hasToken(context) ? loadCache(context) : null;
+        if (ws == null) return out;
+        Set<String> wanted = new HashSet<>();
+        for (String id : pageIds) wanted.add(normalizeUuid(id));
+        for (NotionCachedEvent nev : ws.events) {
+            if (nev.pageId == null || !wanted.contains(normalizeUuid(nev.pageId))) continue;
+            for (NotionSource src : ws.sources) {
+                if (!src.sourceKey.equals(nev.sourceKey)) continue;
+                wanted.remove(normalizeUuid(nev.pageId)); // a page can be in several lists
+                out.add(toCalendarEvent(context, nev, src, loadStatusStages(context),
+                        "Notion · " + ws.workspaceName, getSourceColor(context, src)));
+                break;
+            }
+        }
+        return out;
+    }
+
     /** Query results as events of the app, in the same order; pages without a date are left out. */
     static List<CalendarEvent> toEvents(Context context, NotionSource src, JSONArray pages, ZoneId zone) {
         CachedWorkspace ws = loadCache(context);
@@ -5075,9 +5095,12 @@ public final class NotionManager {
                 NotionEditableSchema schema = schemaOrNull != null
                         ? schemaOrNull
                         : resolveSchemaBlocking(token, src, null);
+                // Without a schema of this very page, the title is the one that the calendar shows.
+                String plainTitle = schemaOrNull != null || title == null ? title
+                        : withoutPageIcon(token, pageId, title);
 
                 JSONObject props = buildMutationPropertiesJson(
-                        schema, title, allDay, startDate, endDate, beginZdt, endZdt, statusOption, noteText,
+                        schema, plainTitle, allDay, startDate, endDate, beginZdt, endZdt, statusOption, noteText,
                         address);
                 putAll(props, moreProps);
                 if (props.length() == 0) {
@@ -5105,6 +5128,22 @@ public final class NotionManager {
                 postMutErr(callback, "更新 Notion 失敗：" + e.getMessage());
             }
         });
+    }
+
+    /** The calendar shows the icon of a page in front of its title; it must not end up in the title itself. */
+    private static String withoutPageIcon(String token, String pageId, String shown) throws Exception {
+        HttpResult res = requestNotion(token, "GET", "/pages/" + formatUuid(pageId), null, null);
+        if (res.code < 200 || res.code >= 300) throw new java.io.IOException(writeFailure(res));
+        JSONObject page = new JSONObject(res.body);
+        String icon = extractEmoji(page.optJSONObject("icon"));
+        if (icon.isEmpty() || !shown.startsWith(icon)) return shown;
+        JSONObject props = page.optJSONObject("properties");
+        for (Iterator<String> it = props == null ? null : props.keys(); it != null && it.hasNext(); ) {
+            JSONObject p = props.optJSONObject(it.next());
+            if (p != null && "title".equals(p.optString("type"))
+                    && extractPlainText(p.optJSONArray("title")).trim().startsWith(icon)) return shown;
+        }
+        return shown.substring(icon.length()).trim();
     }
 
     public static void trashNotionEventAsync(

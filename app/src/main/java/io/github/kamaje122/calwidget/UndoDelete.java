@@ -81,7 +81,7 @@ final class UndoDelete {
     static void start(Activity activity, String title, Target target, Runnable refresh, Runnable delete) {
         Dialog bar = new Dialog(activity);
         Runnable undo = hold(activity, Collections.singletonList(target), bar::dismiss, delete);
-        showBar(activity, bar, title, () -> {
+        showBar(activity, bar, "已刪除「" + title + "」", () -> {
             undo.run();
             refresh.run();
         });
@@ -152,7 +152,7 @@ final class UndoDelete {
         if (commitPending != null) commitPending.run();
     }
 
-    private static void showBar(Activity activity, Dialog bar, String title, Runnable undo) {
+    static void showBar(Activity activity, Dialog bar, String message, Runnable undo) {
         AppTheme.Palette palette = AppTheme.of(activity);
         LinearLayout row = new LinearLayout(activity);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -164,7 +164,7 @@ final class UndoDelete {
         row.setBackground(bg);
 
         TextView text = new TextView(activity);
-        text.setText("已刪除「" + title + "」");
+        text.setText(message);
         text.setTextSize(14.5f);
         text.setTextColor(palette.bgCanvas);
         text.setSingleLine(true);

@@ -43,8 +43,34 @@ final class EventWriter {
         String status = "";
         /** The event this one is a copy of; may be null. Then a null status, description or location stays the same. */
         EventCopy copyOf;
+        /** Candidate times of one plan have the same one; "" for an event that stands alone. See {@link Tentative}. */
+        String holdGroup = "";
         /** Set once it exists: what {@link #removeAll} needs to take it back. */
         String createdKey = "";
+
+        /** The same event at another time. */
+        Draft at(LocalDateTime start, LocalDateTime end) {
+            Draft d = new Draft();
+            d.title = title;
+            d.location = location;
+            d.description = description;
+            d.allDay = allDay;
+            d.start = start;
+            d.end = end;
+            d.color = color;
+            d.colorKey = colorKey;
+            d.reminders.addAll(reminders);
+            d.alarmLead = alarmLead;
+            d.important = important;
+            d.endsOnly = endsOnly;
+            d.travel = travel;
+            d.moreProps = moreProps;
+            d.rrule = rrule;
+            d.status = status;
+            d.copyOf = copyOf;
+            d.holdGroup = holdGroup;
+            return d;
+        }
     }
 
     interface Done {
@@ -81,17 +107,21 @@ final class EventWriter {
             for (Draft d : drafts) {
                 ZonedDateTime begin = d.start.atZone(ZoneId.systemDefault());
                 ZonedDateTime end = d.end.atZone(ZoneId.systemDefault());
+                boolean hold = Tentative.holdsReminders(app, d.title, !d.rrule.isEmpty());
+                List<Integer> reminders = hold ? new ArrayList<>() : d.reminders;
                 long id = CalendarDataRepository.insertRow(app, dest.sysCal.id, d.title, d.location, d.description,
                         d.allDay, d.start.toLocalDate(), d.end.toLocalDate(), begin.toInstant().toEpochMilli(),
                         end.toInstant().toEpochMilli(), d.colorKey.isEmpty() ? pickColor(colors, d.color)
                                 : CalendarDataRepository.EventColorSelection.custom(d.colorKey, d.color),
-                        d.rrule, d.copyOf, d.reminders);
+                        d.rrule, d.copyOf, reminders);
                 if (id < 0L) break;
                 d.createdKey = SYSTEM + id;
+                Tentative.join(app, EventAlarmManager.systemKey(id), d.holdGroup);
+                if (hold) Tentative.hold(app, EventAlarmManager.systemKey(id), d.reminders);
                 if (d.copyOf != null) {
                     d.copyOf.finishRow(app, id, d);
-                } else if (!d.reminders.isEmpty()) {
-                    CalendarDataRepository.saveEventReminders(app, id, d.reminders);
+                } else if (!reminders.isEmpty()) {
+                    CalendarDataRepository.saveEventReminders(app, id, reminders);
                 }
                 setAlarm(app, EventAlarmManager.systemKey(id), d);
                 created++;
@@ -122,6 +152,7 @@ final class EventWriter {
                     public void onCreatedPage(String pageId) {
                         if (!TextUtils.isEmpty(pageId)) {
                             d.createdKey = PAGE + pageId;
+                            Tentative.join(app, EventAlarmManager.notionKey(pageId), d.holdGroup);
                             AppPrefs.setCustomNotionReminders(app, pageId, d.reminders);
                             setAlarm(app, EventAlarmManager.notionKey(pageId), d);
                             if (d.color != 0) AppPrefs.setCustomNotionEventColor(app, pageId, d.color);

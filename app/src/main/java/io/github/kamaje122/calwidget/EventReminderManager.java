@@ -120,6 +120,7 @@ public final class EventReminderManager {
 
     /** @param traffic takes the events whose traffic has to be looked at now */
     private static synchronized void evaluate(Context context, List<LeaveTraffic.Check> traffic) {
+        Tentative.release(context);
         // Event alarms are independent of the reminder-notification setting below.
         EventAlarmManager.scheduleSync(context);
         ensureChannel(context);
@@ -154,6 +155,7 @@ public final class EventReminderManager {
         List<CalendarEvent> events = CalendarDataRepository.loadEventsInRange(
                 context, today.minusDays(important.isEmpty() ? 1 : ImportantEvents.NAG_DAYS),
                 today.plusDays(lookAheadDays(context)), silentCalendars(context));
+        events.removeIf(ev -> ev.tentative); // nothing to be on time for yet
 
         // Batch-load Google/System reminders if mode includes Google/System calendars
         Map<Long, List<Integer>> sysReminders = new HashMap<>();

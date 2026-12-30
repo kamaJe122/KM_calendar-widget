@@ -73,6 +73,11 @@ public final class CalendarEvent {
     boolean ruledColor;
     /** Only the first and the last hour concern the user; see {@link EndsOnly}. */
     boolean endsOnly;
+    /** The time is not settled; see {@link Tentative}. */
+    boolean tentative;
+    /** Which of how many candidate times this is, from 1; 0 for an event that stands alone. */
+    int holdIndex;
+    int holdCount;
     /** The way to this event, or null; see {@link TravelTime#apply}. */
     TravelTime way;
     /** Linked page ids by relation column; null for Google events. */
@@ -180,6 +185,12 @@ public final class CalendarEvent {
     String formatAgendaSubtitle(ZoneId zone, long epochDay) {
         String time = timeOnDay(epochDay, zone);
         return time.isEmpty() ? formatAgendaSubtitle(zone) : agendaSubtitle(time);
+    }
+
+    /** Only the time, for the list of one particular day. */
+    String agendaTime(ZoneId zone, long epochDay) {
+        String time = timeOnDay(epochDay, zone);
+        return !time.isEmpty() ? time : listTime(zone);
     }
 
     private String agendaSubtitle(String time) {

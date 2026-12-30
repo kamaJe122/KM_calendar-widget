@@ -54,6 +54,10 @@ final class Features {
             "行程裡多一個開關：時間表只畫開頭和結尾各一小時，中間不顯示，也當成空檔。"
                     + "關閉後，所有行程都畫完整的時間。", true);
 
+    static final Item TENTATIVE = add("tentative", GROUP_DISPLAY, "「暫定」行程",
+            "標題有 (暫定) 的行程畫成斜線，確定之前不提醒、不響鈴；編輯畫面可以一次排好幾個候選時間。"
+                    + "關閉後，這些行程和一般行程一樣。", true);
+
     static final Item TITLE_RULES = add("titleRules", GROUP_DISPLAY, "標題規則",
             "標題裡有「大夜」「小明」這類字時，自動換顏色或加圖示。側邊欄 → 標題規則 可以修改。", true);
 

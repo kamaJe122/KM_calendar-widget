@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 「暫定」: the bar in front of an event whose time is not settled; colored like the plain one. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="4dp"
+    android:height="36dp"
+    android:viewportWidth="4"
+    android:viewportHeight="36">
+    <path
+        android:fillColor="#40FFFFFF"
+        android:pathData="M0,0h4v36h-4z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M0,3l4,-3v3l-4,3zM0,9l4,-3v3l-4,3zM0,15l4,-3v3l-4,3zM0,21l4,-3v3l-4,3zM0,27l4,-3v3l-4,3zM0,33l4,-3v3l-4,3z" />
+</vector>

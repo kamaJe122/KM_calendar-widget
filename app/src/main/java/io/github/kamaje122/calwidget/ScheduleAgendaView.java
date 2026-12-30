@@ -44,6 +44,11 @@ public final class ScheduleAgendaView extends FrameLayout {
             onEventClicked(event);
         }
 
+        /** The button of an event whose time was not settled: 「確定」, or 「就選這個」 for one of several. */
+        default void onSettleClicked(CalendarEvent event) {
+            onEventClicked(event);
+        }
+
         void onEmptyDayClicked(LocalDate date);
     }
 
@@ -281,8 +286,10 @@ public final class ScheduleAgendaView extends FrameLayout {
             ownSpine.setCornerRadii(new float[]{ri, ri, r, r, r, r, ri, ri});
             ownSpine.setColor(dispColor);
             FrostedColor.outline(ownSpine, dispColor);
+            float density = ctx.getResources().getDisplayMetrics().density;
+            Drawable ground = ev.tentative ? new WayStrip.Ground(dispColor, palette, ri, r, density) : face;
             LayerDrawable cardBg = new LayerDrawable(twoColors
-                    ? new Drawable[]{spine, ownSpine, face} : new Drawable[]{spine, face});
+                    ? new Drawable[]{spine, ownSpine, ground} : new Drawable[]{spine, ground});
             cardBg.setLayerInset(1, dp(5), 0, 0, 0);
             if (twoColors) cardBg.setLayerInset(2, dp(10), 0, 0, 0);
             card.setBackground(cardBg);
@@ -291,7 +298,8 @@ public final class ScheduleAgendaView extends FrameLayout {
             int subColor = palette.textSecondary;
 
             TextView titleTv = new TextView(ctx);
-            titleTv.setText(showStatusIcon ? StatusStage.prefix(ev.shownTitle(), ev.statusStage) : ev.shownTitle());
+            CharSequence title = showStatusIcon ? StatusStage.prefix(ev.shownTitle(), ev.statusStage) : ev.shownTitle();
+            titleTv.setText(ev.tentative ? WayStrip.onPatches(title, dispColor, palette, density) : title);
             titleTv.setTextSize(14.8f);
             titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             titleTv.setTextColor(mainColor);
@@ -302,12 +310,19 @@ public final class ScheduleAgendaView extends FrameLayout {
             String sub = Features.on(ctx, Features.DAY_COUNT)
                     ? ev.formatAgendaSubtitle(ZoneId.systemDefault(), item.date.toEpochDay())
                     : ev.formatAgendaSubtitle(ZoneId.systemDefault());
+            if (ev.tentative) {
+                sub = (Features.on(ctx, Features.DAY_COUNT) ? ev.agendaTime(ZoneId.systemDefault(), item.date.toEpochDay())
+                        : ev.formatTimeRange(ZoneId.systemDefault()))
+                        + (ev.holdCount > 1 ? "　候選 " + Tentative.number(ev.holdIndex, ev.holdCount) : "")
+                        + (TextUtils.isEmpty(ev.location) ? "" : "\n" + ev.location.trim())
+                        + (ev.isNotion() && !TextUtils.isEmpty(ev.statusLabel) ? "\n" + ev.statusLabel : "");
+            }
             if (!TextUtils.isEmpty(sub)) {
                 TextView subTv = new TextView(ctx);
-                subTv.setText(sub);
+                subTv.setText(ev.tentative ? WayStrip.onPatches(sub, dispColor, palette, density) : sub);
                 subTv.setTextSize(12.5f);
                 subTv.setTextColor(subColor);
-                subTv.setMaxLines(1);
+                subTv.setMaxLines(ev.tentative ? 3 : 1);
                 subTv.setEllipsize(TextUtils.TruncateAt.END);
                 LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -321,7 +336,8 @@ public final class ScheduleAgendaView extends FrameLayout {
                 way.addView(new LineIconView(ctx, WayStrip.icon(ev.way), wayColor, 0.76f).bold(),
                         new LinearLayout.LayoutParams(dp(16), dp(16)));
                 TextView wayTv = new TextView(ctx);
-                wayTv.setText(ev.way.describe(ev.beginMillis, ZoneId.systemDefault()));
+                String wayText = ev.way.describe(ev.beginMillis, ZoneId.systemDefault());
+                wayTv.setText(ev.tentative ? WayStrip.onPatches(wayText, dispColor, palette, density) : wayText);
                 wayTv.setTextSize(13f);
                 wayTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
                 wayTv.setTextColor(wayColor);
@@ -331,6 +347,29 @@ public final class ScheduleAgendaView extends FrameLayout {
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 wLp.topMargin = dp(5);
                 card.addView(way, wLp);
+            }
+
+            if (ev.tentative) {
+                TextView settle = new TextView(ctx);
+                settle.setText(ev.holdCount > 1 ? "✓ 就選這個" : "✓ 確定");
+                settle.setTextSize(14.5f);
+                settle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                settle.setTextColor(AppTheme.textColorOnPill(dispColor));
+                settle.setGravity(Gravity.CENTER);
+                settle.setMinHeight(dp(42));
+                settle.setPadding(dp(18), 0, dp(18), 0);
+                GradientDrawable pill = new GradientDrawable();
+                pill.setCornerRadius(dp(21));
+                pill.setColor(dispColor);
+                FrostedColor.outline(pill, dispColor);
+                settle.setBackground(pill);
+                settle.setOnClickListener(v -> {
+                    if (listener != null) listener.onSettleClicked(ev);
+                });
+                LinearLayout.LayoutParams oLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                oLp.topMargin = dp(8);
+                card.addView(settle, oLp);
             }
 
             // The whole strip in front of the title belongs to the status icon: easier to hit than the icon.

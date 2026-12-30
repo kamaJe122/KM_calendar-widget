@@ -13,6 +13,7 @@ import android.provider.CalendarContract.Calendars;
 import android.provider.CalendarContract.Colors;
 import android.provider.CalendarContract.Events;
 import android.provider.CalendarContract.Instances;
+import android.provider.CalendarContract.Reminders;
 
 import org.robolectric.Robolectric;
 import org.robolectric.Shadows;
@@ -37,6 +38,8 @@ public final class FakeCalendar extends ContentProvider {
     static final Map<Long, ContentValues> ROWS = new TreeMap<>();
     /** The tables that were read on the thread that draws the screen. */
     static final List<String> READ_ON_SCREEN_THREAD = Collections.synchronizedList(new ArrayList<>());
+    /** The minutes of the reminders by event. */
+    static final Map<Long, List<Integer>> REMINDERS = new TreeMap<>();
     /** How often an event was written. */
     static final AtomicInteger WRITES = new AtomicInteger();
     /** Whether there is a Google calendar that events can be written to. */
@@ -47,6 +50,7 @@ public final class FakeCalendar extends ContentProvider {
     static void install(Application app) {
         ROWS.clear();
         OTHERS.clear();
+        REMINDERS.clear();
         READ_ON_SCREEN_THREAD.clear();
         WRITES.set(0);
         google = false;
@@ -92,6 +96,18 @@ public final class FakeCalendar extends ContentProvider {
             }
         } else if (table.equals("events")) {
             for (Long id : ROWS.keySet()) if (asksFor(id, uri, where, args)) addRow(c, columns, event(id));
+        } else if (table.equals("reminders") && where != null) {
+            String[] ids = args != null ? args
+                    : where.substring(where.indexOf('(') + 1, where.indexOf(')')).split(",");
+            for (String id : ids) {
+                for (int minutes : REMINDERS.getOrDefault(Long.parseLong(id), Collections.emptyList())) {
+                    ContentValues v = new ContentValues();
+                    v.put(Reminders.EVENT_ID, Long.parseLong(id));
+                    v.put(Reminders.MINUTES, minutes);
+                    v.put(Reminders.METHOD, Reminders.METHOD_ALERT);
+                    addRow(c, columns, v);
+                }
+            }
         } else if (table.equals("calendars") && google) {
             // None is read-only or left out of the sync.
             if (where != null && where.startsWith(Calendars.SYNC_EVENTS + " = 0")) return c;
@@ -152,6 +168,7 @@ public final class FakeCalendar extends ContentProvider {
         v.put(Instances.BEGIN, v.getAsLong(Events.DTSTART));
         v.put(Instances.END, v.getAsLong(Events.DTEND));
         if (v.getAsInteger(Events.ALL_DAY) == null) v.put(Events.ALL_DAY, 0);
+        v.put(Events.DELETED, 0);
         Integer own = v.getAsInteger(Events.EVENT_COLOR);
         v.put(Instances.DISPLAY_COLOR, own != null ? own : v.getAsInteger(Calendars.CALENDAR_COLOR));
         return v;
@@ -181,6 +198,11 @@ public final class FakeCalendar extends ContentProvider {
 
     @Override
     public Uri insert(Uri uri, ContentValues values) {
+        if (google && uri.getPath().equals("/reminders")) {
+            REMINDERS.computeIfAbsent(values.getAsLong(Reminders.EVENT_ID), id -> new ArrayList<>())
+                    .add(values.getAsInteger(Reminders.MINUTES));
+            return Uri.withAppendedPath(Reminders.CONTENT_URI, "1");
+        }
         boolean exception = uri.getPathSegments().get(0).equals("exception");
         if (!google || !exception && !uri.getPath().equals("/events")) return null;
         long id = ROWS.keySet().stream().mapToLong(Long::longValue).max().orElse(0L) + 1;
@@ -199,7 +221,13 @@ public final class FakeCalendar extends ContentProvider {
 
     @Override
     public int delete(Uri uri, String where, String[] args) {
-        return 0;
+        if (!google) return 0;
+        if (uri.getPath().equals("/reminders") && args != null) {
+            List<Integer> gone = REMINDERS.remove(Long.parseLong(args[0]));
+            return gone == null ? 0 : gone.size();
+        }
+        if (!uri.getPathSegments().get(0).equals("events") || uri.getPathSegments().size() < 2) return 0;
+        return ROWS.remove(Long.parseLong(uri.getLastPathSegment())) == null ? 0 : 1;
     }
 
     @Override

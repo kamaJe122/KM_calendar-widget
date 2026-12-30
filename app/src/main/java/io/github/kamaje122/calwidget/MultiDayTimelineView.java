@@ -51,6 +51,11 @@ public final class MultiDayTimelineView extends View {
             onEventClicked(event);
         }
 
+        /** 「確定」 on an event whose time was not settled. */
+        default void onSettleClicked(CalendarEvent event) {
+            onEventClicked(event);
+        }
+
         void onDayHeaderClicked(LocalDate date);
         void onEmptySlotClicked(LocalDate date, int minuteOfDay);
         void onSwipePeriod(int deltaDays);
@@ -110,6 +115,8 @@ public final class MultiDayTimelineView extends View {
         /** Nothing but the strip, up to {@link #startMin}: the event is on the next day or above the hours. */
         boolean wayOnly;
         final RectF wayRect = new RectF();
+        /** The 「確定」 button; empty when the block has none. */
+        final RectF settleRect = new RectF();
 
         TimedBlock(CalendarEvent event, int col, float startMin, float endMin) {
             this.event = event;
@@ -1346,11 +1353,10 @@ public final class MultiDayTimelineView extends View {
     }
 
     /** For a block too low or too narrow for normal text: smaller letters, or one below the other. */
-    private void drawCrampedTitle(Canvas canvas, String title, boolean faded, int blockColor,
+    private void drawCrampedTitle(Canvas canvas, String title, int color,
             float left, float top, float right, float bottom) {
         float normal = eventTitlePaint.getTextSize();
-        int color = AppTheme.textColorOnPill(blockColor);
-        eventTitlePaint.setColor(faded ? (color & 0x00FFFFFF) | 0x66000000 : color);
+        eventTitlePaint.setColor(color);
         canvas.save();
         canvas.clipRect(left, top, right, bottom);
         float width = right - left;
@@ -1376,6 +1382,142 @@ public final class MultiDayTimelineView extends View {
         }
         canvas.restore();
         eventTitlePaint.setTextSize(normal);
+    }
+
+    /** The ground of the event under the finger, in {@link #tmpRect}. */
+    private void drawLifted(Canvas canvas, float radius) {
+        int color = AppTheme.displayEventColor(draggingEvent.color, palette);
+        if (draggingEvent.tentative) {
+            wayStrip.draw(canvas, tmpRect.left, tmpRect.top, tmpRect.right, tmpRect.bottom, radius, false, color,
+                    palette, dp(1f));
+        } else {
+            FrostedColor.block(canvas, tmpRect, radius, draggingEvent.color, color, palette, false, dp(1f), pillPaint);
+        }
+    }
+
+    /**
+     * An event whose time is not settled: stripes, its text on quiet patches, and either which candidate it is or,
+     * for one that stands alone, the 「確定」 button. Leaves the touch areas in the coordinates of the canvas.
+     */
+    private void drawUnsettled(Canvas canvas, TimedBlock b, int color, float left, float top, float right, float bottom,
+                               float textPx, boolean wayTold) {
+        CalendarEvent ev = b.event;
+        wayStrip.draw(canvas, left, top, right, bottom, dp(5.5f), false, color, palette, dp(1f));
+        float from = top < scrollYOffset
+                ? Math.min(Math.max(top, bottom - dp(24f)), scrollYOffset + dp(2f)) : top;
+        float height = bottom - from;
+        float textLeft = left + dp(columnCount >= 7 ? 3f : 5f);
+        int textW = (int) (right - textLeft - dp(3f));
+        if (textW <= dp(6f) || height < dp(8f)) return;
+        int ink = WayStrip.textColor(color, palette);
+
+        // At the bottom: the number of the candidate, or the button. In a wide block both stand beside the text.
+        float bottomTaken = 0f;
+        float numberPx = eventSp(columnCount >= 7 ? 9f : 10.5f);
+        eventSubPaint.setTextSize(numberPx);
+        float numberW = ev.holdCount > 1 ? WayStrip.numberWidth(ev, eventSubPaint, dp(1f)) : 0f;
+        boolean numberBeside = false;
+        if (ev.holdCount > 1) {
+            float numberH = WayStrip.numberHeight(numberPx);
+            if (textW > numberW + textPx * 12f && height >= numberH + dp(7f)) {
+                numberBeside = true;
+                wayStrip.number(canvas, ev, right - dp(3.5f), bottom - dp(3.5f), numberPx, eventSubPaint, color, palette,
+                        dp(1f));
+            } else if (height >= textPx * 1.4f + numberH + dp(6f)) {
+                bottomTaken = numberH + dp(3f);
+                wayStrip.number(canvas, ev, right - dp(3.5f), bottom - dp(3.5f), numberPx, eventSubPaint, color, palette,
+                        dp(1f));
+            } else if (textW > numberW + textPx * 3f && height >= numberH) {
+                numberBeside = true;
+                wayStrip.number(canvas, ev, right - dp(3.5f), from + (height + numberH) * 0.5f, numberPx, eventSubPaint,
+                        color, palette, dp(1f));
+            }
+        } else if (right - left >= dp(230f) && height >= dp(38f)) {
+            textW -= (int) dp(106f);
+            float middle = Math.max(from + dp(19f), Math.min((from + bottom) * 0.5f, from + dp(38f)));
+            drawSettleButton(canvas, b, color, right - dp(104f), middle - dp(16f), right - dp(8f), middle + dp(16f));
+        } else if (columnCount <= 3 && right - left >= dp(66f) && height >= textPx * 2.6f + dp(46f)) {
+            bottomTaken = dp(41f);
+            drawSettleButton(canvas, b, color, left + dp(5f), bottom - dp(39f), right - dp(5f), bottom - dp(5f));
+        }
+
+        eventTitlePaint.setTextSize(clearBlocks ? Math.min(textPx, Math.max(dp(8f), height * 0.82f)) : textPx);
+        eventTitlePaint.setColor(ink);
+        if (numberBeside) textW -= (int) (numberW + dp(4f));
+        if (height < dp(12f) || textW < eventTitlePaint.getTextSize() * 2.2f) {
+            pillPaint.setColor(WayStrip.patchColor(color, palette));
+            canvas.drawRoundRect(textLeft - dp(1f), from + dp(2f), right - dp(3f), bottom - bottomTaken - dp(2f), dp(3f),
+                    dp(3f), pillPaint);
+            drawCrampedTitle(canvas, ev.shownTitle(), ink, textLeft - dp(1f), from, right - dp(1f), bottom - bottomTaken);
+            return;
+        }
+        float lineH = eventSp(13f) * 1.12f;
+        float room = height - bottomTaken - dp(4f);
+        boolean oneLine = room < lineH * 2f;
+        // As for every other event, the icon can be tapped on its own.
+        setStatusRect(b.statusRect, new RectF(left, top, right, bottom), ev, textLeft,
+                oneLine ? from + (height - bottomTaken) * 0.5f : from + dp(2.5f) + eventTitlePaint.getTextSize() * 0.6f);
+        if (oneLine) {
+            float iconW = StatusStage.draw(canvas, stageOf(ev), textLeft, from + (height - bottomTaken) * 0.5f,
+                    eventTitlePaint);
+            CharSequence ellip = TextUtils.ellipsize(ev.shownTitle(), eventTitlePaint, textW - iconW,
+                    TextUtils.TruncateAt.END);
+            Paint.FontMetrics fm = eventTitlePaint.getFontMetrics();
+            wayStrip.text(canvas, ellip, textLeft + iconW,
+                    from + (height - bottomTaken - fm.bottom - fm.top) * 0.5f, eventTitlePaint, color, palette, dp(1f));
+            return;
+        }
+        String title = ev.shownTitle();
+        float iconW = StatusStage.width(stageOf(ev), eventTitlePaint);
+        if (eventTitlePaint.measureText(title) + iconW > textW) title = Tentative.onOwnLine(title);
+        List<String> below = new ArrayList<>();
+        if (EndsOnly.isSplit(ev)) {
+            below.add(endsOnlyTime(b));
+        } else if (columnCount < 7) {
+            below.add(ev.formatTimeRange(zoneForDraw));
+        }
+        // A strip too low for its text: the event says it.
+        if (!wayTold && columnCount == 1) below.add(ev.way.describe(ev.beginMillis, zoneForDraw));
+        if (!TextUtils.isEmpty(ev.location) && !b.lastHour) {
+            below.add((columnCount == 1 ? "📍 " : "") + ev.location.trim());
+        }
+        if (columnCount == 1 && ev.isNotion() && !TextUtils.isEmpty(ev.statusLabel)) below.add(ev.statusLabel);
+        int lines = (int) (room / lineH);
+        StringBuilder body = new StringBuilder(title);
+        for (String line : below) {
+            // What does not even begin to fit must not leave dots behind the mark.
+            if (StaticLayout.Builder.obtain(body, 0, body.length(), eventTitlePaint, Math.max(1, textW - (int) iconW))
+                    .build().getLineCount() >= lines) break;
+            body.append("\n").append(line);
+        }
+        CharSequence styled = WayStrip.onPatches(StatusStage.prefix(body, stageOf(ev)), color, palette, dp(1f));
+        canvas.save();
+        canvas.clipRect(left, from + dp(1f), right, bottom - bottomTaken - dp(1f));
+        canvas.translate(textLeft, from + dp(2.5f));
+        StaticLayout.Builder.obtain(styled, 0, styled.length(), eventTitlePaint, textW)
+                .setIncludePad(false)
+                .setLineSpacing(dp(1f), 1f)
+                .setMaxLines(lines)
+                .setEllipsize(TextUtils.TruncateAt.END)
+                .build()
+                .draw(canvas);
+        canvas.restore();
+    }
+
+    private void drawSettleButton(Canvas canvas, TimedBlock b, int color, float left, float top, float right,
+                                  float bottom) {
+        tmpRect.set(left, top, right, bottom);
+        pillPaint.setColor(color);
+        canvas.drawRoundRect(tmpRect, (bottom - top) * 0.5f, (bottom - top) * 0.5f, pillPaint);
+        if (!palette.isMonochrome) FrostedColor.outline(canvas, tmpRect, (bottom - top) * 0.5f, b.event.color, dp(1f));
+        eventTitlePaint.setTextSize(Math.min(eventSp(13f), (right - left) * 0.26f));
+        eventTitlePaint.setColor(AppTheme.textColorOnPill(color));
+        String label = "✓ 確定";
+        Paint.FontMetrics fm = eventTitlePaint.getFontMetrics();
+        canvas.drawText(label, (left + right - eventTitlePaint.measureText(label)) * 0.5f,
+                (top + bottom - fm.ascent - fm.descent) * 0.5f, eventTitlePaint);
+        // A little more than what is seen, up to the edge of the block.
+        b.settleRect.set(left - dp(5f), top - dp(5f), right + dp(5f), bottom + dp(5f));
     }
 
     private void clickEvent(CalendarEvent event, boolean onStatus) {
@@ -1439,7 +1581,8 @@ public final class MultiDayTimelineView extends View {
         for (int i = timedBlocks.size() - 1; i >= 0; i--) {
             TimedBlock b = timedBlocks.get(i);
             if (b.contains(x, y)) {
-                clickEvent(b.event, b.statusRect.contains(x, y));
+                if (listener != null && b.settleRect.contains(x, y)) listener.onSettleClicked(b.event);
+                else clickEvent(b.event, b.statusRect.contains(x, y));
                 return;
             }
         }
@@ -1544,6 +1687,7 @@ public final class MultiDayTimelineView extends View {
 
         for (TimedBlock b : timedBlocks) {
             b.wayRect.setEmpty();
+            b.settleRect.setEmpty();
             if (b.col < firstVisCol || b.col > lastVisCol) {
                 b.hitRect.setEmpty();
                 continue;
@@ -1598,6 +1742,12 @@ public final class MultiDayTimelineView extends View {
             if (isBeingDragged) {
                 pillPaint.setColor((dispTimedColor & 0x00FFFFFF) | 0x4A000000);
                 canvas.drawRoundRect(tmpRect, dp(5.5f), dp(5.5f), pillPaint);
+            } else if (b.event.tentative) {
+                drawUnsettled(canvas, b, dispTimedColor, left, top, right, bottom, blockTextPx, wayTold);
+                b.settleRect.offset(-horizScrollPx, pinnedH - scrollYOffset);
+                b.statusRect.offset(-horizScrollPx, pinnedH - scrollYOffset);
+                eventTitlePaint.setTextSize(blockTextPx);
+                continue;
             } else {
                 FrostedColor.block(canvas, tmpRect, dp(5.5f), b.event.color, dispTimedColor, palette, false, dp(1f),
                         pillPaint);
@@ -1615,7 +1765,8 @@ public final class MultiDayTimelineView extends View {
                     ? Math.min(blockTextPx, Math.max(dp(8f), visibleH * 0.82f)) : blockTextPx);
             if (clearBlocks && visibleH >= dp(8f)
                     && (visibleH < dp(12f) || textW < eventTitlePaint.getTextSize() * 2.2f)) {
-                drawCrampedTitle(canvas, b.event.shownTitle(), isBeingDragged, dispTimedColor,
+                int ink = AppTheme.textColorOnPill(dispTimedColor);
+                drawCrampedTitle(canvas, b.event.shownTitle(), isBeingDragged ? (ink & 0x00FFFFFF) | 0x66000000 : ink,
                         textLeft - dp(3f), contentTop, right - dp(0.6f), bottom);
             } else if (textW > dp(8f) && visibleH >= dp(12f)) {
                 int baseTxt = AppTheme.textColorOnPill(dispTimedColor);
@@ -1699,8 +1850,7 @@ public final class MultiDayTimelineView extends View {
                 float nLeft = gutterW + c * colW + dp(1.5f);
                 tmpRect.set(nLeft, 0f, nLeft + colW - dp(3f),
                         Math.max(dp(6f), Math.min(1440, overMin) / 60f * hourPx));
-                FrostedColor.block(canvas, tmpRect, dp(6.5f), draggingEvent.color,
-                        AppTheme.displayEventColor(draggingEvent.color, palette), palette, false, dp(1f), pillPaint);
+                drawLifted(canvas, dp(6.5f));
             }
             float dLeft = gutterW + dragTargetCol * colW + dp(1.5f);
             float dRight = dLeft + colW - dp(3f);
@@ -1717,9 +1867,8 @@ public final class MultiDayTimelineView extends View {
             // Vivid lifted block + crisp highlight border
             int dispDragColor = AppTheme.displayEventColor(draggingEvent.color, palette);
             tmpRect.set(dLeft, dTop, dRight, dBottom);
-            FrostedColor.block(canvas, tmpRect, dp(6.5f), draggingEvent.color, dispDragColor, palette, false, dp(1f),
-                    pillPaint);
-            float dragStripeW = AppTheme.drawCalendarStripe(
+            drawLifted(canvas, dp(6.5f));
+            float dragStripeW = draggingEvent.tentative ? 0f : AppTheme.drawCalendarStripe(
                     canvas, tmpRect, dp(6.5f), draggingEvent, palette, false, dp(1f), pillPaint);
             dragStrokePaint.setColor(palette.isDark ? 0xFFFFFFFF : palette.selectedStroke);
             dragStrokePaint.setStrokeWidth(dp(2f));
@@ -1728,7 +1877,8 @@ public final class MultiDayTimelineView extends View {
             int textW = (int) ((dRight - dLeft) - dp(8f) - dragStripeW);
             float boxH = dBottom - dTop;
             if (textW > dp(8f) && boxH >= dp(12f)) {
-                eventTitlePaint.setColor(AppTheme.textColorOnPill(dispDragColor));
+                eventTitlePaint.setColor(draggingEvent.tentative ? WayStrip.textColor(dispDragColor, palette)
+                        : AppTheme.textColorOnPill(dispDragColor));
                 float textCenterY = dTop + Math.min(boxH * 0.5f, dp(12f));
                 float iconW = StatusStage.draw(canvas, stageOf(draggingEvent),
                         dLeft + dragStripeW + dp(4f), textCenterY, eventTitlePaint);
@@ -1806,20 +1956,32 @@ public final class MultiDayTimelineView extends View {
             if (isBeingDragged) {
                 pillPaint.setColor((dispSpanColor & 0x00FFFFFF) | 0x4A000000);
                 canvas.drawRoundRect(tmpRect, dp(5f), dp(5f), pillPaint);
+            } else if (span.event.tentative) {
+                wayStrip.draw(canvas, left, top, right, bottom, dp(5f), false, dispSpanColor, palette, dp(1f));
             } else {
                 FrostedColor.block(canvas, tmpRect, dp(5f), span.event.color, dispSpanColor, palette, false, dp(0.7f),
                         pillPaint);
             }
-            float spanStripeW = isBeingDragged ? 0f : AppTheme.drawCalendarStripe(
+            boolean unsettled = span.event.tentative && !isBeingDragged;
+            float spanStripeW = isBeingDragged || unsettled ? 0f : AppTheme.drawCalendarStripe(
                     canvas, tmpRect, dp(5f), span.event, palette, false, dp(1f), pillPaint);
 
             // Keep spanning all-day title pinned inside the visible left edge
             float textStartX = Math.max(left + spanStripeW + dp(4.5f), gutterW + dp(4.5f));
             float availW = (Math.min(right, gridRightEdge) - dp(4f)) - textStartX;
+            if (unsettled && span.event.holdCount > 1 && availW > dp(84f)) {
+                eventSubPaint.setTextSize(eventSp(9.5f));
+                float numberW = WayStrip.numberWidth(span.event, eventSubPaint, dp(1f));
+                wayStrip.number(canvas, span.event, textStartX + availW + dp(1f),
+                        (top + bottom + WayStrip.numberHeight(eventSp(9.5f))) * 0.5f, eventSp(9.5f), eventSubPaint,
+                        dispSpanColor, palette, dp(1f));
+                availW -= numberW + dp(4f);
+            }
             span.statusRect.setEmpty();
             if (availW > dp(8f)) {
                 eventTitlePaint.setTextSize(eventSp(11f));
-                int baseTxt = AppTheme.textColorOnPill(dispSpanColor);
+                int baseTxt = unsettled ? WayStrip.textColor(dispSpanColor, palette)
+                        : AppTheme.textColorOnPill(dispSpanColor);
                 eventTitlePaint.setColor(isBeingDragged ? ((baseTxt & 0x00FFFFFF) | 0x66000000) : baseTxt);
                 setStatusRect(span.statusRect, span.hitRect, span.event, textStartX, (top + bottom) * 0.5f);
                 float iconW = StatusStage.draw(canvas, stageOf(span.event),
@@ -1828,7 +1990,12 @@ public final class MultiDayTimelineView extends View {
                         span.event.shownTitle(), eventTitlePaint, availW - iconW, TextUtils.TruncateAt.END);
                 Paint.FontMetrics fm = eventTitlePaint.getFontMetrics();
                 float baseline = (top + bottom - fm.bottom - fm.top) * 0.5f;
-                canvas.drawText(ellip, 0, ellip.length(), textStartX + iconW, baseline, eventTitlePaint);
+                if (unsettled) {
+                    wayStrip.text(canvas, ellip, textStartX + iconW, baseline, eventTitlePaint, dispSpanColor, palette,
+                            dp(1f));
+                } else {
+                    canvas.drawText(ellip, 0, ellip.length(), textStartX + iconW, baseline, eventTitlePaint);
+                }
             }
         }
 
@@ -1854,12 +2021,12 @@ public final class MultiDayTimelineView extends View {
             float dRight = gutterW + (eCol + 1f) * colW - dp(1.8f) - horizScrollPx;
             float dTop = dayHeaderH + dp(1.5f);
             float dBottom = dTop + dp(19.5f);
-            int dispDragSpan = AppTheme.displayEventColor(draggingEvent.color, palette);
             tmpRect.set(dLeft, dTop, dRight, dBottom);
-            FrostedColor.block(canvas, tmpRect, dp(5.5f), draggingEvent.color, dispDragSpan, palette, false, dp(1f),
-                    pillPaint);
-            AppTheme.drawCalendarStripe(
-                    canvas, tmpRect, dp(5.5f), draggingEvent, palette, false, dp(1f), pillPaint);
+            drawLifted(canvas, dp(5.5f));
+            if (!draggingEvent.tentative) {
+                AppTheme.drawCalendarStripe(
+                        canvas, tmpRect, dp(5.5f), draggingEvent, palette, false, dp(1f), pillPaint);
+            }
             dragStrokePaint.setColor(palette.isDark ? 0xFFFFFFFF : palette.selectedStroke);
             dragStrokePaint.setStrokeWidth(dp(1.8f));
             canvas.drawRoundRect(tmpRect, dp(5.5f), dp(5.5f), dragStrokePaint);
