@@ -1,6 +1,7 @@
 package io.github.kamaje122.calwidget;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.Context;
 import android.os.Handler;
@@ -11,6 +12,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -18,6 +20,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 
 /** What happens to 「暫定」 events once a time is settled, and to the other candidates when one is changed. */
 final class TentativeActions {
@@ -26,6 +29,8 @@ final class TentativeActions {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     /** Events whose button was just tapped. Main thread only. */
     private static final Set<String> BUSY = new HashSet<>();
+    /** Times that are on their way to the calendar, by group. Main thread only. */
+    private static final Map<String, List<TentativeBox.Slot>> COMING = new HashMap<>();
 
     /** The fields that were changed on one candidate; null = not changed. The rest lives on the phone only. */
     static final class Changes {
@@ -140,20 +145,20 @@ final class TentativeActions {
     /**
      * Takes the mark out of every other candidate that stays. Only when all of that has worked, those that go are
      * taken away. Main thread.
+     *
+     * @param progress gets how many of them are done
+     * @param close    closes the form; runs before anything else is shown
      */
-    static void settleAll(Activity activity, Choice choice, CalendarDialogs.Callbacks callbacks) {
+    static void settleAll(Activity activity, Choice choice, IntConsumer progress, Runnable close,
+                          CalendarDialogs.Callbacks callbacks) {
         List<Kept> kept = new ArrayList<>();
         if (choice.open != null) kept.add(choice.open);
         if (choice.others.isEmpty() && choice.added.isEmpty()) {
+            close.run();
             settled(activity, kept, choice.gone, "", callbacks);
             return;
         }
         Context app = activity.getApplicationContext();
-        for (CalendarEvent ev : choice.others) {
-            if (!ev.isNotion()) continue;
-            Toast.makeText(activity, "正在存到 Notion…", Toast.LENGTH_SHORT).show();
-            break;
-        }
         IO.execute(() -> {
             List<String> errors = Collections.synchronizedList(new ArrayList<>());
             each(choice.others, 0, (i, next) -> {
@@ -173,38 +178,40 @@ final class TentativeActions {
                         RecentEdits.add(app, "修改", title, moved != null ? moved.start.toLocalDate()
                                 : LocalDate.ofEpochDay(ev.startEpochDay), key);
                     }
+                    MAIN.post(() -> progress.accept(i + 1));
                     next.run();
                 });
-            }, () -> MAIN.post(() -> createSettled(activity, choice, kept, errors, callbacks)));
+            }, () -> MAIN.post(() -> createSettled(activity, choice, kept, errors, progress, close, callbacks)));
         });
     }
 
     private static void createSettled(Activity activity, Choice choice, List<Kept> kept, List<String> errors,
-                                      CalendarDialogs.Callbacks callbacks) {
+                                      IntConsumer progress, Runnable close, CalendarDialogs.Callbacks callbacks) {
         if (choice.added.isEmpty()) {
-            finishSettling(activity, choice, kept, errors, "", callbacks);
+            finishSettling(activity, choice, kept, errors, "", close, callbacks);
             return;
         }
         if (choice.dest == null) {
             for (EventWriter.Draft d : choice.added) errors.add("找不到可以寫入的日曆。");
-            finishSettling(activity, choice, kept, errors, "", callbacks);
+            finishSettling(activity, choice, kept, errors, "", close, callbacks);
             return;
         }
         String known = Tentative.groupOf(activity, choice.openKey);
         String group = known.isEmpty() ? Tentative.newGroup() : known;
-        EventWriter.createAll(activity, choice.dest, choice.added, choice.schema, n -> {
-        }, (created, error) -> {
+        EventWriter.createAll(activity, choice.dest, choice.added, choice.schema,
+                n -> progress.accept(choice.others.size() + n), (created, error) -> {
             for (EventWriter.Draft d : choice.added) {
                 CalendarEvent ev = EventWriter.created(d, choice.dest);
                 if (ev == null) errors.add(error.isEmpty() ? "這個時間沒有新增。" : error);
                 else kept.add(new Kept(ev, Tentative.add(d.title), ev.isNotion() ? Collections.emptyList() : d.reminders));
             }
-            finishSettling(activity, choice, kept, errors, group, callbacks);
+            finishSettling(activity, choice, kept, errors, group, close, callbacks);
         });
     }
 
     private static void finishSettling(Activity activity, Choice choice, List<Kept> kept, List<String> errors,
-                                       String group, CalendarDialogs.Callbacks callbacks) {
+                                       String group, Runnable close, CalendarDialogs.Callbacks callbacks) {
+        close.run();
         if (errors.isEmpty()) {
             settled(activity, kept, choice.gone, group, callbacks);
             return;
@@ -233,7 +240,8 @@ final class TentativeActions {
         }
         Runnable delete = () -> {
             for (Kept k : kept) Tentative.leaveGroup(app, RecentEdits.keyOf(k.ev));
-            remove(activity, kept.get(0).ev, others, targets, callbacks);
+            remove(activity, kept.get(0).ev, others, targets, () -> {
+            }, callbacks);
         };
         if (activity.isFinishing() || activity.isDestroyed()) {
             delete.run(); // as when the user leaves while the bar is there
@@ -289,15 +297,19 @@ final class TentativeActions {
         MAIN.post(() -> done.accept(error));
     }
 
+    /**
+     * @param kept   gets the files that only one of those that go has; may be null
+     * @param failed runs when one of them is still there
+     */
     private static void remove(Activity activity, CalendarEvent kept, List<CalendarEvent> events,
-                               List<UndoDelete.Target> targets, CalendarDialogs.Callbacks callbacks) {
+                               List<UndoDelete.Target> targets, Runnable failed, CalendarDialogs.Callbacks callbacks) {
         if (events.isEmpty()) return;
         Context app = activity.getApplicationContext();
         IO.execute(() -> {
             List<String> errors = Collections.synchronizedList(new ArrayList<>());
             each(events, 0, (i, next) -> {
                 CalendarEvent ev = events.get(i);
-                Attachments.rescue(app, RecentEdits.keyOf(ev), RecentEdits.keyOf(kept));
+                if (kept != null) Attachments.rescue(app, RecentEdits.keyOf(ev), RecentEdits.keyOf(kept));
                 Consumer<String> gone = error -> {
                     if (error != null) errors.add(error);
                     else if (ev.isNotion()) CalendarDialogs.afterNotionDelete(app, ev);
@@ -310,6 +322,7 @@ final class TentativeActions {
             }, () -> MAIN.post(() -> {
                 changed(app);
                 callbacks.onEventsMutated();
+                if (!errors.isEmpty()) failed.run();
                 if (!errors.isEmpty() && !activity.isFinishing()) {
                     CalendarDialogs.showError(activity, "有 " + errors.size() + " 個候選沒有刪除", errors.get(0));
                 }
@@ -427,12 +440,17 @@ final class TentativeActions {
      * Times that were added to an event that is already there. Each becomes an event with everything the first
      * one has.
      *
-     * @param dest null when the calendar cannot be written to
+     * @param known    the other candidates that the form showed
+     * @param dest     null when the calendar cannot be written to
+     * @param progress gets how many of them are done
+     * @param close    closes the form; runs before anything else is shown
      */
-    static void addTimes(Activity activity, String key, List<TentativeBox.Slot> times, EventWriter.Draft form,
-                         CalendarDialogs.TargetDestination dest, NotionManager.NotionEditableSchema schema,
+    static void addTimes(Activity activity, String key, List<CalendarEvent> known, List<TentativeBox.Slot> times,
+                         EventWriter.Draft form, CalendarDialogs.TargetDestination dest,
+                         NotionManager.NotionEditableSchema schema, IntConsumer progress, Runnable close,
                          CalendarDialogs.Callbacks callbacks) {
         if (dest == null) {
+            close.run();
             CalendarDialogs.showError(activity, "其他候選時間沒有新增", "找不到可以寫入的日曆。這個行程本身已經儲存。");
             return;
         }
@@ -440,11 +458,31 @@ final class TentativeActions {
         if (group.isEmpty()) group = Tentative.newGroup();
         Tentative.join(activity, key, group);
         form.holdGroup = group;
+        // Someone who does not see them yet may have filled in the same ones again.
+        List<TentativeBox.Slot> coming = COMING.computeIfAbsent(group, g -> new ArrayList<>());
+        List<TentativeBox.Slot> there = new ArrayList<>(coming);
+        Set<String> shown = new HashSet<>();
+        for (CalendarEvent ev : known) shown.add(RecentEdits.keyOf(ev));
+        for (CalendarEvent ev : Tentative.siblings(activity, key)) {
+            if (!shown.contains(RecentEdits.keyOf(ev))) {
+                there.add(TentativeBox.Slot.of(ev, form.allDay, new TentativeBox.Slot(form.start, form.end)));
+            }
+        }
+        List<TentativeBox.Slot> missing = new ArrayList<>(times);
+        missing.removeIf(s -> there.stream().anyMatch(t -> t.sameAs(s, form.allDay)));
+        if (missing.isEmpty()) {
+            close.run();
+            callbacks.onEventsMutated();
+            Toast.makeText(activity, "這些時間已經加過了，沒有重複新增", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        coming.addAll(missing);
         List<EventWriter.Draft> drafts = new ArrayList<>();
-        for (TentativeBox.Slot s : times) drafts.add(form.at(s.start, s.end));
-        EventWriter.createAll(activity, dest, drafts, schema, n -> {
-        }, (created, error) -> {
+        for (TentativeBox.Slot s : missing) drafts.add(form.at(s.start, s.end));
+        EventWriter.createAll(activity, dest, drafts, schema, progress, (created, error) -> {
+            coming.removeAll(missing);
             if (activity.isDestroyed()) return;
+            close.run();
             callbacks.onEventsMutated();
             if (error.isEmpty()) {
                 Toast.makeText(activity, "✅ 已新增 " + created + " 個暫定時間", Toast.LENGTH_SHORT).show();
@@ -453,6 +491,41 @@ final class TentativeActions {
                         "這個行程本身已經儲存。\n\n原因：" + error);
             }
         });
+    }
+
+    /** Takes one candidate away; the others stay as they are. Runs {@code gone} at once, unless it is asked first. */
+    static void delete(Activity activity, CalendarEvent ev, Runnable gone, Runnable back,
+                       CalendarDialogs.Callbacks callbacks) {
+        if (!ev.isNotion() && !CalendarDataRepository.hasWritePermission(activity)) {
+            callbacks.onRequestWritePermission();
+            return;
+        }
+        List<CalendarEvent> one = Collections.singletonList(ev);
+        List<UndoDelete.Target> target = Collections.singletonList(
+                new UndoDelete.Target(ev, false, CalendarDataRepository.EDIT_SCOPE_ALL));
+        String when = TentativeBox.brief(ev);
+        if (!Features.on(activity, Features.UNDO_DELETE)) {
+            new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
+                    .setTitle("刪除這個暫定時間")
+                    .setMessage("確定要刪除 " + when + " 嗎？其他時間會留著。")
+                    .setPositiveButton("刪除", (d, w) -> {
+                        gone.run();
+                        remove(activity, null, one, target, back, callbacks);
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+            return;
+        }
+        gone.run();
+        Dialog bar = new Dialog(activity);
+        Runnable undo = UndoDelete.hold(activity, target, bar::dismiss,
+                () -> remove(activity, null, one, target, back, callbacks));
+        UndoDelete.showBar(activity, bar, "已刪除 " + when, () -> {
+            undo.run();
+            back.run();
+            callbacks.onEventsMutated();
+        });
+        callbacks.onEventsMutated();
     }
 
     private static void keepOnPhone(Context app, CalendarEvent ev, EventWriter.Draft form) {

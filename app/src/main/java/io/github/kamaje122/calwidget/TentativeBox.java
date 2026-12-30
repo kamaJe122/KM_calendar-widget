@@ -26,7 +26,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -129,6 +128,17 @@ final class TentativeBox {
 
         /** The button that turns the ticked times into events like any other. */
         void settle();
+
+        /** The user does not want the event that is open. */
+        void deleteOpen();
+
+        /**
+         * The user does not want this candidate.
+         *
+         * @param gone runs once it is taken away
+         * @param back runs when it is there again
+         */
+        void delete(CalendarEvent other, Runnable gone, Runnable back);
     }
 
     private final Activity activity;
@@ -146,6 +156,8 @@ final class TentativeBox {
     /** The event that is open. */
     private static final Object OPEN = new Object();
     private boolean on;
+    /** How far saving has come, while it takes a while; else null. */
+    private String progress;
 
     /** Above everything else, for an event whose time is not settled. */
     final LinearLayout settleBox;
@@ -165,7 +177,7 @@ final class TentativeBox {
         this.form = form;
         this.isEdit = isEdit;
         this.wasOn = isEdit && on;
-        this.others = others;
+        this.others = new ArrayList<>(others);
         this.on = on;
         ticked.add(OPEN);
 
@@ -226,7 +238,13 @@ final class TentativeBox {
     }
 
     List<CalendarEvent> others() {
-        return others;
+        return new ArrayList<>(others);
+    }
+
+    /** Several times take a while to reach Notion; meanwhile the button says how far it is. */
+    void setProgress(String progress) {
+        this.progress = progress;
+        paintSettleBox(form.color(), WayStrip.textColor(form.color(), palette));
     }
 
     boolean hasSeveral() {
@@ -317,7 +335,7 @@ final class TentativeBox {
         int ink = WayStrip.textColor(color, palette);
         tag.setTextColor(ink);
         tag.setBackground(CalendarDialogs.roundedBg(WayStrip.patchColor(color, palette), dp(8)));
-        toggleHint.setText(hasTicks() ? "勾選要留下的，點日期或時間可以調整"
+        toggleHint.setText(hasTicks() ? "勾選要留下的，點時間可調整，按 ✕ 刪除"
                 : on ? "斜線顯示，標題加上 " + Tentative.MARK
                 : wasOn && !others.isEmpty() ? "只有這一個變成正式行程，其他候選會留著" : "時間還沒確定");
         toggle.setThumbTintList(ColorStateList.valueOf(on ? palette.selectedStroke : palette.textDim));
@@ -391,16 +409,22 @@ final class TentativeBox {
             line.addView(value(sameDay ? "→ 當天" : "→ " + CalendarDialogs.formatSheetDate(s.end.toLocalDate()), marked,
                     "結束日期", v -> pick(candidate, END_DATE)));
         } else {
-            line.addView(value(hm(s.start), marked, "開始時間", v -> pick(candidate, START_TIME)));
+            // From and until of one day stay side by side, however narrow the phone is.
+            LinearLayout hours = new LinearLayout(activity);
+            ViewGroup to = sameDay ? hours : line;
+            to.addView(value(hm(s.start), marked, "開始時間", v -> pick(candidate, START_TIME)));
             TextView dash = text("–", 16f, palette.textSecondary);
             dash.setGravity(Gravity.CENTER_VERTICAL);
             dash.setMinHeight(dp(40));
-            line.addView(dash);
-            if (!sameDay) {
+            if (sameDay) dash.setPadding(dp(4), 0, dp(4), 0);
+            to.addView(dash);
+            if (sameDay) {
+                line.addView(hours);
+            } else {
                 line.addView(value(CalendarDialogs.formatSheetDate(s.end.toLocalDate()), marked, "結束日期",
                         v -> pick(candidate, END_DATE)));
             }
-            line.addView(value(hm(s.end), marked, "結束時間", v -> pick(candidate, END_TIME)));
+            to.addView(value(hm(s.end), marked, "結束時間", v -> pick(candidate, END_TIME)));
         }
         return row(number, line, other != null && isMoved(other)
                 ? "原本是 " + describe(savedTime(other), allDay).replace('　', ' ')
@@ -434,15 +458,12 @@ final class TentativeBox {
         texts.addView(line);
         texts.addView(text(below, 12.5f, palette.textSecondary));
         row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        if (candidate instanceof Slot) {
+        if (candidate instanceof Slot || hasTicks() && !others.isEmpty()) {
             TextView remove = CalendarDialogs.makeIconButton(activity, "✕", palette.textSecondary, 16f);
-            remove.setContentDescription("拿掉第 " + number + " 個時間");
-            remove.setOnClickListener(v -> {
-                added.remove(candidate);
-                ticked.remove(candidate);
-                form.changed();
-            });
-            row.addView(remove);
+            remove.setMinWidth(0);
+            remove.setContentDescription((candidate instanceof Slot ? "拿掉第 " : "刪除第 ") + number + " 個時間");
+            remove.setOnClickListener(v -> remove(candidate));
+            row.addView(remove, new LinearLayout.LayoutParams(dp(38), dp(48)));
         }
         if (hasTicks()) {
             CheckBox tick = new CheckBox(activity);
@@ -458,6 +479,31 @@ final class TentativeBox {
             row.addView(tick);
         }
         return row;
+    }
+
+    private void remove(Object candidate) {
+        if (progress != null) return; // it is being written right now
+        if (candidate == OPEN) {
+            form.deleteOpen();
+            return;
+        }
+        if (candidate instanceof Slot) {
+            added.remove(candidate);
+            ticked.remove(candidate);
+            form.changed();
+            return;
+        }
+        CalendarEvent ev = (CalendarEvent) candidate;
+        boolean stayed = ticked.contains(ev);
+        form.delete(ev, () -> {
+            others.remove(ev);
+            ticked.remove(ev);
+            form.changed();
+        }, () -> {
+            others.add(ev);
+            if (stayed) ticked.add(ev);
+            form.changed();
+        });
     }
 
     private TextView value(String label, boolean bold, String what, View.OnClickListener onClick) {
@@ -510,12 +556,12 @@ final class TentativeBox {
                 dp(4.5f), dp(3));
         settleBox.setBackground(ground);
         int staying = staying();
-        TextView button = text(settleLabel(), 18f, palette.todayText);
+        TextView button = text(progress != null ? progress : settleLabel(), 18f, palette.todayText);
         button.setTypeface(Typeface.DEFAULT_BOLD);
         button.setGravity(Gravity.CENTER);
         button.setMinHeight(dp(56));
         button.setBackground(CalendarDialogs.roundedBg(palette.todayFill, dp(28)));
-        button.setAlpha(staying == 0 ? 0.45f : 1f);
+        button.setAlpha(staying == 0 || progress != null ? 0.45f : 1f);
         button.setOnClickListener(v -> {
             if (staying > 0) form.settle();
             else Toast.makeText(activity, "請先在下面勾選要留下的時間", Toast.LENGTH_SHORT).show();
@@ -568,9 +614,13 @@ final class TentativeBox {
 
     /** Their days, with the hour where the day alone would not tell one of all the candidates from another. */
     private String shortTimes(List<Object> some, List<Object> all) {
-        Set<LocalDate> days = new HashSet<>();
+        Map<LocalDate, LocalDateTime> days = new HashMap<>();
         boolean twice = false;
-        for (Object c : all) twice |= !days.add(slotOf(c).start.toLocalDate());
+        for (Object c : all) {
+            LocalDateTime start = slotOf(c).start;
+            LocalDateTime first = days.putIfAbsent(start.toLocalDate(), start);
+            twice |= first != null && !first.equals(start);
+        }
         List<String> out = new ArrayList<>();
         for (Object c : some) {
             LocalDateTime start = slotOf(c).start;
@@ -578,6 +628,12 @@ final class TentativeBox {
                     + (twice && !form.allDay() ? " " + hm(start) : ""));
         }
         return String.join("、", out);
+    }
+
+    /** 「1月5日 14:00」 */
+    static String brief(CalendarEvent ev) {
+        LocalDateTime start = Slot.of(ev).start;
+        return start.getMonthValue() + "月" + start.getDayOfMonth() + "日" + (ev.allDay ? "" : " " + hm(start));
     }
 
     /** 「1月5日 週二　14:00–17:00」 */
