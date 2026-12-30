@@ -1310,7 +1310,7 @@ public class MainActivity extends Activity {
         drawerContent.addView(calTitleRow);
 
         TextView calHint = new TextView(this);
-        calHint.setText("點色塊換顏色，按住「≡」拖曳排序。"
+        calHint.setText("點色塊換顏色，長按「≡」拖曳排序。"
                 + (unlistedCount > 0 ? "另有 " + unlistedCount + " 個已從清單隱藏。" : ""));
         calHint.setTextSize(12f);
         calHint.setTextColor(palette.textSecondary);

@@ -1055,8 +1055,8 @@ public class WidgetConfigActivity extends Activity {
         listCard.addView(makeCardTitle(forApp ? "App 要顯示的日曆與排序" : "要顯示的日曆"));
         listCard.addView(makeSubtleNote(forApp
                 ? "• 點色塊即可更改這個日曆的顏色。\n"
-                        + "• 按住左側「≡」即可拖曳排序（影響月視曆全天行程順序）。\n"
-                        + "• 同一個 Notion 資料庫會收在一個群組裡：拖曳群組標題可以整組移動，展開後可以在組內排序，"
+                        + "• 長按左側「≡」即可拖曳排序（影響月視曆全天行程順序）。\n"
+                        + "• 同一個 Notion 資料庫會收在一個群組裡：長按拖曳群組標題可以整組移動，展開後可以在組內排序，"
                         + "或點「↗ 獨立」把單一檢視拿出來單獨排。\n"
                         + "• 桌面小工具和捷徑各有自己的勾選，請到上方的「桌面小工具」選取後設定。"
                 : "勾選只影響這個" + (isShortcutTarget ? "捷徑" : "小工具") + "。顏色和拖曳排序是全部共用的。"));

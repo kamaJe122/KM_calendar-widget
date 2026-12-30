@@ -518,6 +518,12 @@ public final class ReorderableCalendarList {
     }
 
     private static final class DragController implements Live {
+        /**
+         * How long a finger has to rest on a row, its grip included, before the row can be moved. Whoever moves
+         * earlier scrolls the list. The same time as for an event on the timeline.
+         */
+        private static final long HOLD_MS = AppPrefs.DEFAULT_EVENT_DRAG_HOLD_MS;
+
         private static final int DRAG_NONE = 0;
         private static final int DRAG_SINGLE_BLOCK = 1;
         private static final int DRAG_GROUP_BLOCK = 2;
@@ -810,7 +816,7 @@ public final class ReorderableCalendarList {
             applyGroupHeaderBackground(hdr, group.collapsed, false);
 
             GripIconView grip = new GripIconView(activity, palette);
-            grip.setContentDescription("拖曳整個 Notion 資料庫群組");
+            grip.setContentDescription("長按拖曳整個 Notion 資料庫群組");
             hdr.addView(grip, new LinearLayout.LayoutParams(dp(28), dp(36)));
 
             int repColor = !group.members.isEmpty() ? group.members.get(0).row.rawColor : group.groupAccentColor;
@@ -867,7 +873,7 @@ public final class ReorderableCalendarList {
             });
             hdr.addView(masterCb);
 
-            // Tap on group title/body toggles expand/collapse; grip or long-press drags the WHOLE group!
+            // Tap on group title/body toggles expand/collapse; a long press drags the WHOLE group!
             attachTouchHandler(
                     hdr,
                     grip,
@@ -900,7 +906,7 @@ public final class ReorderableCalendarList {
             item.addView(branchBar, barLp);
 
             GripIconView grip = new GripIconView(activity, palette);
-            grip.setContentDescription("組內拖曳排序，或拖出群組外獨立排列");
+            grip.setContentDescription("長按拖曳在組內排序，或拖出群組外獨立排列");
             item.addView(grip, new LinearLayout.LayoutParams(dp(26), dp(34)));
 
             View colorChip = buildColorChip(row.rawColor);
@@ -1246,23 +1252,12 @@ public final class ReorderableCalendarList {
                         lastRawY = downRawY[0];
                         touchedOnGrip[0] = ev.getX() <= gripView.getRight() + dp(10);
                         pendingLongPress[0] = true;
-                        if (touchedOnGrip[0]) {
-                            requestParentsDisallowIntercept(true);
-                            handler.postDelayed(triggerDrag, 70L);
-                        } else {
-                            handler.postDelayed(triggerDrag, 300L);
-                        }
+                        handler.postDelayed(triggerDrag, HOLD_MS);
                         return true;
                     }
                     case MotionEvent.ACTION_MOVE: {
                         float dx = Math.abs(ev.getX() - downX[0]);
                         float dy = Math.abs(ev.getY() - downY[0]);
-                        if (touchedOnGrip[0] && dy > dp(3) && pendingLongPress[0]) {
-                            handler.removeCallbacks(triggerDrag);
-                            pendingLongPress[0] = false;
-                            dragStarter.start(ev.getRawY());
-                            return true;
-                        }
                         if (dx > touchSlop || dy > touchSlop) {
                             pendingLongPress[0] = false;
                             handler.removeCallbacks(triggerDrag);
