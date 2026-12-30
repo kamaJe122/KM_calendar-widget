@@ -524,6 +524,89 @@ public class TentativeTest {
         assertEquals("健身 健身 健身(暫定)", title(1) + " " + title(2) + " " + title(4));
     }
 
+    // ===================== Deleting one of them =====================
+
+    @Test
+    public void oneTimeIsDeletedRightInTheList() {
+        start();
+        for (int i = 1; i <= 4; i++) add(i, "健身(暫定)", "", i - 1, 18, 19);
+        group(1, 2, 3, 4);
+        View form = open(1);
+        tick(form, 3);
+        press(form, "刪除第 3 個時間");
+        assertEquals("gone at once", "1 2 4", shown());
+        assertNull(find(form, "刪除第 4 個時間"));
+        assertNotNull("no longer one that stays", text(form, "就選這個時間"));
+        assertEquals("已刪除 " + shortDay(2) + " 18:00", message());
+        press(ShadowDialog.getLatestDialog().getWindow().getDecorView(), "復原");
+        assertEquals("1 2 3 4", shown());
+        assertTrue("and its tick", box(form, 3).isChecked());
+        later();
+        assertEquals(4, FakeCalendar.ROWS.size());
+
+        // Two in a row, without waiting for the first one.
+        press(form, "刪除第 4 個時間");
+        press(form, "刪除第 2 個時間");
+        later();
+        until(() -> FakeCalendar.ROWS.size() == 2);
+        assertEquals("[1, 3]", FakeCalendar.ROWS.keySet().toString());
+        assertEquals("1／2 2／2", numbers(1, 3));
+
+        // What is left can still be settled in the same form.
+        changes = 0;
+        press(form, "確定這 2 個時間");
+        until(() -> changes > 0 && message().startsWith("2 個"));
+        assertEquals("2 個已變成正式行程", message());
+    }
+
+    @Test
+    public void theOpenOneIsDeletedLikeWithTheBin() {
+        start();
+        for (int i = 1; i <= 3; i++) add(i, "健身(暫定)", "", i - 1, 18, 19);
+        group(1, 2, 3);
+        press(open(2), "刪除第 2 個時間");
+        android.app.AlertDialog ask = (android.app.AlertDialog) ShadowDialog.getLatestDialog();
+        ask.getButton(Dialog.BUTTON_POSITIVE).performClick();
+        idle();
+        later();
+        until(() -> FakeCalendar.ROWS.size() == 2);
+        assertEquals("1／2 2／2", numbers(1, 3));
+    }
+
+    @Test
+    public void withoutUndoItIsAskedFirst() {
+        start();
+        Features.set(app, Features.UNDO_DELETE, false);
+        for (int i = 1; i <= 3; i++) add(i, "健身(暫定)", "", i - 1, 18, 19);
+        group(1, 2, 3);
+        View form = open(1);
+        press(form, "刪除第 3 個時間");
+        assertEquals(3, FakeCalendar.ROWS.size());
+        assertNotNull(find(form, "刪除第 3 個時間"));
+        ((android.app.AlertDialog) ShadowDialog.getLatestDialog()).getButton(Dialog.BUTTON_POSITIVE).performClick();
+        until(() -> FakeCalendar.ROWS.size() == 2);
+        assertNull(find(form, "刪除第 3 個時間"));
+    }
+
+    /** Equal times that got there twice must not keep the form from being used. */
+    @Test
+    public void equalTimesCanBeCleanedUp() {
+        start();
+        for (int i = 1; i <= 3; i++) add(i, "健身(暫定)", "", i == 3 ? 1 : i - 1, 18, 19);
+        group(1, 2, 3);
+        View form = open(1);
+        type(form, "新增位置", "二樓");
+        press(form, "儲存");
+        confirmClash();
+        assertEquals("", String.valueOf(FakeCalendar.ROWS.get(1L).getAsString(Events.EVENT_LOCATION)));
+        press(form, "刪除第 3 個時間");
+        press(form, "儲存");
+        confirmClash();
+        until(() -> "二樓".equals(FakeCalendar.ROWS.get(1L).getAsString(Events.EVENT_LOCATION)));
+        later();
+        until(() -> FakeCalendar.ROWS.size() == 2);
+    }
+
     // ===================== Changing candidates =====================
 
     @Test
@@ -795,6 +878,63 @@ public class TentativeTest {
         assertEquals(0, page(second).holdCount);
     }
 
+    /** Notion takes seconds for each page; the form stays until all are there. */
+    @Test
+    public void slowPagesAreNotAddedTwice() throws Exception {
+        openNotion("33333333-3333-3333-3333-333333333333");
+        add(1, "別的事", "", 1, 13, 18); // so that it is asked before saving
+        View form = open(page(PAGE));
+        Dialog sheet = ShadowDialog.getLatestDialog();
+        waitFor(150);
+        for (int i = 0; i < 3; i++) press(form, "＋ 再加一個時間");
+        notion.adding = new java.util.concurrent.CountDownLatch(1);
+        View save = text(form, "儲存");
+        save.performClick();
+        save.performClick(); // impatient
+        idle();
+        int asked = 0;
+        for (Dialog d : ShadowDialog.getShownDialogs()) {
+            if (!(d instanceof android.app.AlertDialog) || !d.isShowing()) continue;
+            asked++;
+            android.widget.Button yes = ((android.app.AlertDialog) d).getButton(Dialog.BUTTON_POSITIVE);
+            yes.performClick();
+            yes.performClick();
+        }
+        waitFor(100);
+        assertEquals("one question", 1, asked);
+        assertTrue("still there", sheet.isShowing());
+        assertNotNull(text(form, "0/3"));
+        assertNotNull(text(form, "儲存中 0/3"));
+
+        // Closed all the same, and the same times are filled in again.
+        press(form, "關閉");
+        assertFalse(sheet.isShowing());
+        form = open(page(PAGE));
+        waitFor(150);
+        for (int i = 0; i < 4; i++) press(form, "＋ 再加一個時間");
+        press(form, "拿掉第 3 個時間");
+        press(form, "儲存");
+        confirmClash();
+        notion.adding.countDown();
+        until(() -> Tentative.siblings(app, EventAlarmManager.notionKey(PAGE)).size() == 4);
+        waitFor(300);
+        List<String> starts = new ArrayList<>();
+        for (CalendarEvent ev : Tentative.siblings(app, EventAlarmManager.notionKey(PAGE))) {
+            starts.add(TentativeBox.brief(ev));
+        }
+        assertEquals(Arrays.asList(shortDay(1) + " 14:00", shortDay(2) + " 14:00", shortDay(3) + " 14:00",
+                shortDay(4) + " 14:00"), starts);
+
+        // One page goes to the bin of Notion.
+        form = open(page(PAGE));
+        waitFor(150);
+        press(form, "刪除第 5 個時間");
+        assertEquals(6, notion.pages.size());
+        later();
+        until(() -> notion.pages.size() == 5);
+        assertEquals(3, Tentative.siblings(app, EventAlarmManager.notionKey(PAGE)).size());
+    }
+
     /** The calendar shows the icon of a page in front of its title. */
     @Test
     public void theIconOfAPageStaysOutOfItsTitle() throws Exception {
@@ -927,7 +1067,7 @@ public class TentativeTest {
     /** What the bar at the bottom says. */
     private static String message() {
         View bar = ShadowDialog.getLatestDialog().getWindow().getDecorView();
-        View said = FrostedEventsTest.text(bar, t -> t.contains("已變成"));
+        View said = FrostedEventsTest.text(bar, t -> t.contains("已變成") || t.startsWith("已刪除"));
         return said == null ? "" : ((TextView) said).getText().toString();
     }
 
@@ -937,6 +1077,11 @@ public class TentativeTest {
                 && ("留下第 " + number + " 個時間").contentEquals(String.valueOf(x.getContentDescription())));
         assertNotNull("candidate " + number, v);
         return (CheckBox) v;
+    }
+
+    private static View find(View form, String description) {
+        return FrostedEventsTest.find(form, x -> x.isShown()
+                && description.contentEquals(String.valueOf(x.getContentDescription())));
     }
 
     private static View row(View form, int number) {
@@ -1111,6 +1256,14 @@ public class TentativeTest {
 
             @Override
             public void settle() {
+            }
+
+            @Override
+            public void deleteOpen() {
+            }
+
+            @Override
+            public void delete(CalendarEvent other, Runnable gone, Runnable back) {
             }
         };
     }

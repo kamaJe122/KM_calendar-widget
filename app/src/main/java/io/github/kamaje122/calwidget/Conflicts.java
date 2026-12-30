@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 
+import java.lang.ref.WeakReference;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -26,6 +27,9 @@ final class Conflicts {
     }
 
     private static final int SHOWN = 5;
+    /** The question that is on the screen, and where. */
+    private static WeakReference<AlertDialog> asking = new WeakReference<>(null);
+    private static WeakReference<Activity> askingIn = new WeakReference<>(null);
 
     private Conflicts() {
     }
@@ -98,17 +102,21 @@ final class Conflicts {
 
     /** Runs {@code save} at once when there is no clash, otherwise asks first. */
     static void askThen(Activity activity, List<String> clashes, Runnable save) {
+        AlertDialog open = asking.get();
+        if (open != null && open.isShowing() && askingIn.get() == activity) return; // tapped twice, asked once
         if (clashes.isEmpty()) {
             save.run();
             return;
         }
         List<String> shown = clashes.subList(0, Math.min(SHOWN, clashes.size()));
-        new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
+        AlertDialog ask = new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
                 .setTitle("和 " + clashes.size() + " 筆行程撞期")
                 .setMessage(String.join("\n", shown) + (clashes.size() > SHOWN ? "\n…" : "")
                         + "\n\n不想再看到這個提醒：設定中心 → 功能開關。")
                 .setPositiveButton("仍要儲存", (d, w) -> save.run())
                 .setNegativeButton("回去改", null)
                 .show();
+        asking = new WeakReference<>(ask);
+        askingIn = new WeakReference<>(activity);
     }
 }

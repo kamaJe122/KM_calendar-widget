@@ -809,6 +809,9 @@ public final class CalendarDialogs {
         final TextView[] pickers = new TextView[4];
         final Button[] saveButton = new Button[1];
         final java.util.function.BooleanSupplier saving = () -> !saveButton[0].isEnabled();
+        final Runnable[] deleteRef = new Runnable[1];
+        /** Saved, but its other times are still on their way; the form may be closed without a question. */
+        final boolean[] finishing = {false};
         final TentativeBox box = readOnly || !Features.on(activity, Features.TENTATIVE) ? null : new TentativeBox(
                 activity, palette, isEdit, Tentative.has(wholeTitle[0]),
                 isEdit ? Tentative.siblings(activity, RecentEdits.keyOf(existingEvent)) : Collections.emptyList(),
@@ -851,6 +854,16 @@ public final class CalendarDialogs {
                         if (saving.getAsBoolean()) return; // already on its way
                         settling[0] = true;
                         performSaveRef[0].run();
+                    }
+
+                    @Override
+                    public void deleteOpen() {
+                        deleteRef[0].run();
+                    }
+
+                    @Override
+                    public void delete(CalendarEvent other, Runnable gone, Runnable back) {
+                        TentativeActions.delete(activity, other, gone, back, callbacks);
                     }
                 });
 
@@ -2605,6 +2618,7 @@ public final class CalendarDialogs {
         }
 
         // ---- Delete (scope aware for recurring Google events)
+        deleteRef[0] = deleteBtn::performClick;
         deleteBtn.setOnClickListener(v -> {
             if (editingNotion) {
                 new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
@@ -2681,7 +2695,8 @@ public final class CalendarDialogs {
 
         // ---- Save action (invoked by Save button AND by "儲存" in the unsaved-changes guard dialog)
         final Runnable saveNow = () -> {
-            if (readOnly) return;
+            // Tapped twice, or two questions answered: it is saved already, or on its way.
+            if (readOnly || !dialog.isShowing() || saving.getAsBoolean()) return;
             final boolean settle = settling[0];
             settling[0] = false;
             final String marked = fullTitle.get();
@@ -2782,7 +2797,7 @@ public final class CalendarDialogs {
             final List<TentativeBox.Slot> moreTimes = box == null || drafts.size() != 1
                     ? Collections.emptyList() : settle ? box.addedToStay() : box.added();
             if (box != null && box.hasTwins(settle)) {
-                Toast.makeText(activity, "有兩個候選時間一樣，請改掉其中一個", Toast.LENGTH_SHORT).show();
+                Toast.makeText(activity, "有兩個時間一樣，請改掉或按 ✕ 刪除其中一個", Toast.LENGTH_SHORT).show();
                 return;
             }
             if (!isEdit && !moreTimes.isEmpty()) {
@@ -2790,6 +2805,27 @@ public final class CalendarDialogs {
                 first.holdGroup = Tentative.newGroup();
                 for (TentativeBox.Slot s : moreTimes) drafts.add(first.at(s.start, s.end));
             }
+            // Until every time has reached Notion the form stays, or it looks as if they had not been saved.
+            final boolean waits = isEdit && box != null && box.isOn()
+                    && (!moreTimes.isEmpty() || settle && !box.others(true).isEmpty());
+            final int all = moreTimes.size() + (settle ? box.others(true).size() : 0);
+            final java.util.function.IntConsumer progress = n -> {
+                String how = "儲存中 " + n + "/" + all;
+                saveBtn.setText(n + "/" + all);
+                box.setProgress(how);
+            };
+            final Runnable closeForm = () -> {
+                if (!activity.isDestroyed()) dialog.dismiss();
+            };
+            final Runnable saved = () -> {
+                if (!waits) {
+                    dialog.dismiss();
+                    return;
+                }
+                finishing[0] = true;
+                saveBtn.setEnabled(false);
+                progress.accept(0);
+            };
             /** What else a saved event means for 「暫定」. True when the user was told about it. */
             final java.util.function.BiPredicate<CalendarEvent, TentativeActions.Changes> afterEdit = (now, changes) -> {
                 String key = RecentEdits.keyOf(now);
@@ -2802,7 +2838,10 @@ public final class CalendarDialogs {
                 forAll.form = drafts.get(0);
                 if (!settle) {
                     TentativeActions.share(activity, box.others(), forAll, box.moved(), callbacks);
-                    if (changes == null) return false;
+                    if (changes == null) {
+                        closeForm.run();
+                        return false;
+                    }
                 }
                 if (!settle && moreTimes.isEmpty()) return false;
                 EventWriter.Draft form = drafts.get(0).at(drafts.get(0).start, drafts.get(0).end);
@@ -2844,10 +2883,11 @@ public final class CalendarDialogs {
                     for (TentativeBox.Slot s : moreTimes) choice.added.add(form.at(s.start, s.end));
                     choice.dest = dest;
                     choice.schema = schema;
-                    TentativeActions.settleAll(activity, choice, callbacks);
+                    TentativeActions.settleAll(activity, choice, progress, closeForm, callbacks);
                     return true;
                 }
-                TentativeActions.addTimes(activity, key, moreTimes, form, dest, schema, callbacks);
+                TentativeActions.addTimes(activity, key, box.others(), moreTimes, form, dest, schema, progress,
+                        closeForm, callbacks);
                 callbacks.onEventsMutated();
                 return true;
             };
@@ -3010,10 +3050,11 @@ public final class CalendarDialogs {
                         }
                         CalendarWidgetProvider.updateAll(activity);
                         EventReminderManager.scheduleAsync(activity);
-                        dialog.dismiss();
+                        saved.run();
                         if (isEdit && originalRemoved && !now.notionPageId.isEmpty() && afterEdit.test(now, changes)) {
                             return;
                         }
+                        dialog.dismiss();
                         if (originalRemoved) {
                             Toast.makeText(activity, movingToNotion ? "✅ 已搬到 Notion"
                                             : !editingNotion ? "✅ 已新增至 Notion"
@@ -3065,6 +3106,7 @@ public final class CalendarDialogs {
                     return;
                 }
                 final Runnable writeToNotion = () -> {
+                    if (!saveBtn.isEnabled()) return; // already on its way
                     saveBtn.setEnabled(false);
                     saveBtn.setText("同步中…");
                     if (editingNotion) {
@@ -3162,6 +3204,7 @@ public final class CalendarDialogs {
 
             final boolean hold = Tentative.holdsReminders(activity, title, isRecurring || repeats);
             java.util.function.IntConsumer doUpdate = scope -> {
+                if (!dialog.isShowing()) return; // asked twice, answered twice
                 String oldKey = RecentEdits.keyOf(existingEvent);
                 // Before the mark goes, or they would be given back as they were.
                 if (!hold && heldReminders != null) Tentative.hold(activity, oldKey, Collections.emptyList());
@@ -3212,7 +3255,7 @@ public final class CalendarDialogs {
                         }
                     }
                     EventReminderManager.scheduleAsync(activity);
-                    dialog.dismiss();
+                    saved.run();
                     CalendarEvent now = new CalendarEvent();
                     now.eventId = resultId;
                     now.title = title;
@@ -3229,6 +3272,7 @@ public final class CalendarDialogs {
                         changes.color = colorSel;
                     }
                     if (afterEdit.test(now, isRecurring || repeats ? null : changes)) return;
+                    dialog.dismiss();
                     Toast.makeText(activity, "✅ 已儲存，正在上傳到日曆雲端…", Toast.LENGTH_SHORT).show();
                     callbacks.onEventsMutated();
                 } else {
@@ -3361,7 +3405,7 @@ public final class CalendarDialogs {
 
         final boolean[] confirmShowing = {false};
         attemptCloseRef[0] = () -> {
-            if (!hasUnsavedChanges.getAsBoolean()) {
+            if (finishing[0] || !hasUnsavedChanges.getAsBoolean()) {
                 dialog.dismiss();
                 return;
             }
