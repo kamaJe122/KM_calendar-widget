@@ -13,7 +13,7 @@
         android:layout_height="wrap_content"
         android:includeFontPadding="false"
         android:textColor="@color/text_primary"
-        android:textSize="15dp"
+        android:textSize="18dp"
         android:fontFamily="serif" />
 
     <TextView
@@ -23,6 +23,6 @@
         android:layout_marginStart="4dp"
         android:includeFontPadding="false"
         android:textColor="@color/accent"
-        android:textSize="15dp"
+        android:textSize="18dp"
         android:fontFamily="serif" />
 </LinearLayout>
