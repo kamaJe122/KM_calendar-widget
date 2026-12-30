@@ -39,6 +39,8 @@ final class LineIconView extends View {
     static final int PENCIL = 27;
     static final int CHECK = 28;
     static final int NEXT = 29;
+    /** A clock that is crossed out: the time is not settled. */
+    static final int HOLD = 30;
 
     private final float scale;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -267,6 +269,11 @@ final class LineIconView extends View {
                 break;
             case CHECK:
                 line(path, 5f, 12.5f, 9.5f, 17f, 19f, 7.5f);
+                break;
+            case HOLD:
+                path.addCircle(12f, 12f, 8f, Path.Direction.CW);
+                line(path, 12f, 7.5f, 12f, 12f, 15f, 13.8f);
+                line(path, 3f, 21f, 21f, 3f);
                 break;
             case NEXT:
                 line(path, 9f, 5f, 16f, 12f, 9f, 19f);

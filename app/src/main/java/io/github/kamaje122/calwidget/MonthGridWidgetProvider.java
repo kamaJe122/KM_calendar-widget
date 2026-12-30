@@ -976,6 +976,7 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
         linePaint.setStrokeWidth(gridStrokePx);
 
         Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        WayStrip strip = new WayStrip();
         fillPaint.setStyle(Paint.Style.FILL);
 
         TextPaint weekdayPaint = new TextPaint(TEXT_PAINT_FLAGS);
@@ -1163,15 +1164,20 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
                     int pillBg = faded
                             ? AppTheme.pastPillColor(ev.color, refPalette)
                             : AppTheme.displayEventColor(ev.color, refPalette);
-                    FrostedColor.block(canvas, rect, pillRadius, ev.color, pillBg, refPalette, faded, d * 0.5f,
-                            fillPaint);
-                    if (!contLeft) {
+                    if (ev.tentative) {
+                        strip.draw(canvas, pLeft, pillTop, pRight, pillBottom, pillRadius, false, pillBg, refPalette,
+                                d * 0.8f);
+                    } else {
+                        FrostedColor.block(canvas, rect, pillRadius, ev.color, pillBg, refPalette, faded, d * 0.5f,
+                                fillPaint);
+                    }
+                    if (!contLeft && !ev.tentative) {
                         pLeft += Math.round(AppTheme.drawCalendarStripe(
                                 canvas, rect, pillRadius, ev, refPalette, faded, d, fillPaint));
                     }
 
                     if (pRight - pLeft > 8f * d && !TextUtils.isEmpty(ev.title)) {
-                        int pillFg = faded
+                        int pillFg = ev.tentative ? WayStrip.textColor(pillBg, refPalette) : faded
                                 ? AppTheme.pastTextColorOnPill(ev.color, refPalette)
                                 : AppTheme.textColorOnPill(pillBg);
                         pillTextPaint.setColor(pillFg);
@@ -1187,7 +1193,11 @@ public class MonthGridWidgetProvider extends AppWidgetProvider {
                                 textX += StatusStage.draw(canvas, ev.statusStage, textX,
                                         (pillTop + pillBottom) * 0.5f, pillTextPaint);
                             }
-                            canvas.drawText(ev.shownTitle(), textX, pBase, pillTextPaint);
+                            if (ev.tentative) {
+                                strip.text(canvas, ev.shownTitle(), textX, pBase, pillTextPaint, pillBg, refPalette, d);
+                            } else {
+                                canvas.drawText(ev.shownTitle(), textX, pBase, pillTextPaint);
+                            }
                             canvas.restore();
                         }
                     }

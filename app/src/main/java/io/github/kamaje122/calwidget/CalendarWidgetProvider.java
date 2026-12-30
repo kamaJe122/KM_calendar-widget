@@ -126,6 +126,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         boolean ruledColor;
         int travelMinutes;
         TravelTime way;
+        boolean tentative;
     }
 
     @Override
@@ -839,7 +840,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                     int barColor = mono
                             ? (sysDark ? 0xFFFFFFFF : 0xFF111111)
                             : (ev.color | 0xFF000000);
-                    FrostedColor.bar(row, R.id.item_bar, barColor);
+                    FrostedColor.bar(row, R.id.item_bar, barColor, ev.tentative);
                     row.setTextViewText(R.id.item_title, TitleRules.shown(ev.badge, ev.title));
                     if (statusIcon && ev.statusStage != StatusStage.NONE) {
                         row.setImageViewResource(R.id.item_status, StatusStage.drawableRes(ev.statusStage));
@@ -874,7 +875,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                     ce.ruledColor = ev.ruledColor;
                     if (ce.hasOwnColor() && !mono) {
                         row.setViewVisibility(R.id.item_calendar_bar, View.VISIBLE);
-                        FrostedColor.bar(row, R.id.item_calendar_bar, ev.calendarColor | 0xFF000000);
+                        FrostedColor.bar(row, R.id.item_calendar_bar, ev.calendarColor | 0xFF000000, false);
                     }
                     ce.allDay = ev.allDay;
                     ce.startEpochDay = ev.startEpochDay != 0 ? ev.startEpochDay : day.toEpochDay();
@@ -1104,6 +1105,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         FrostedEvents.applyToWidget(context, list);
         TitleRules.applyToWidget(context, list);
         EndsOnly.applyToWidget(context, list, zone);
+        Tentative.applyToWidget(context, list);
         return list;
     }
 

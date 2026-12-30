@@ -729,6 +729,7 @@ public final class CalendarDataRepository {
         TitleRules.apply(context, all);
         EndsOnly.apply(context, all);
         TravelTime.apply(context, all);
+        Tentative.apply(context, all);
         sortEvents(all);
         return all;
     }
@@ -1444,6 +1445,48 @@ public final class CalendarDataRepository {
         } catch (NumberFormatException e) {
             return -1L;
         }
+    }
+
+    /** What changes on an event that does not repeat; null and 0 leave a value as it is. */
+    static final class Patch {
+        String title;
+        String location;
+        String description;
+        EventColorSelection color;
+        long calendarId;
+        TentativeBox.Slot time;
+        /** Goes with {@link #time}. */
+        boolean allDay;
+    }
+
+    /** Changes only what is given in one row and uploads it. */
+    static boolean patchSystemEvent(Context context, long eventId, Patch p) {
+        sLastWriteError = "";
+        SystemEventMeta meta = hasWritePermission(context) ? inspectSystemEvent(context, eventId) : null;
+        if (meta == null) return false;
+        ContentValues cv = new ContentValues();
+        if (p.title != null) cv.put(CalendarContract.Events.TITLE, p.title);
+        if (p.location != null) cv.put(CalendarContract.Events.EVENT_LOCATION, p.location);
+        if (p.description != null) cv.put(CalendarContract.Events.DESCRIPTION, p.description);
+        if (p.calendarId > 0L) cv.put(CalendarContract.Events.CALENDAR_ID, p.calendarId);
+        if (p.time != null) {
+            ZoneId zone = ZoneId.systemDefault();
+            populateEventTimeValues(cv, p.allDay, p.time.start.toLocalDate(), p.time.end.toLocalDate(),
+                    p.time.start.atZone(zone).toInstant().toEpochMilli(),
+                    p.time.end.atZone(zone).toInstant().toEpochMilli());
+        }
+        applyEventColorValues(cv, p.color, false);
+        if (cv.size() == 0) return true;
+        try {
+            if (context.getContentResolver().update(ContentUris.withAppendedId(
+                    CalendarContract.Events.CONTENT_URI, eventId), cv, null, null) < 1) return false;
+        } catch (RuntimeException e) {
+            sLastWriteError = describe(e);
+            return false;
+        }
+        if (p.color != null) FrostedEvents.follow(context, meta, EDIT_SCOPE_SINGLE, eventId, p.color);
+        finishMutation(context, p.calendarId > 0L ? p.calendarId : meta.calendarId);
+        return true;
     }
 
     private static void finishMutation(Context context, long calendarId) {

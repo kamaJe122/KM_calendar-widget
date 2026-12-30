@@ -40,8 +40,15 @@ final class Conflicts {
         boolean byPlace = Features.on(context, Features.WARN_SAME_PLACE);
         if (slots.isEmpty() || !byTime && !byPlace) return out;
         ZoneId zone = ZoneId.systemDefault();
-        LocalDate first = day(slots.get(0).begin, zone);
-        LocalDate last = day(slots.get(slots.size() - 1).end, zone);
+        long begin = Long.MAX_VALUE;
+        long end = Long.MIN_VALUE;
+        for (Slot slot : slots) {
+            begin = Math.min(begin, slot.begin);
+            end = Math.max(end, slot.end);
+        }
+        LocalDate first = day(begin, zone);
+        LocalDate last = day(end, zone);
+        String group = except == null ? "" : Tentative.groupOf(context, RecentEdits.keyOf(except));
         List<CalendarEvent> events = CalendarDataRepository.loadEventsInRange(
                 context, first, last, AppPrefs.getAppHiddenCalendars(context));
         String place = location == null ? "" : normal(location);
@@ -49,6 +56,8 @@ final class Conflicts {
             for (CalendarEvent ev : events) {
                 // Something that runs for days (a campaign, a trip) is no reason to warn every time.
                 if (ev.allDay || end(ev) - ev.beginMillis >= 86_400_000L || isSame(ev, except)) continue;
+                // The other candidate times of the same plan: only one of them will stay.
+                if (!group.isEmpty() && group.equals(Tentative.groupOf(context, RecentEdits.keyOf(ev)))) continue;
                 boolean overlap = byTime && overlaps(ev, slot);
                 boolean samePlace = byPlace && !place.isEmpty() && place.equals(normal(ev.location))
                         && day(ev.beginMillis, zone).equals(day(slot.begin, zone));

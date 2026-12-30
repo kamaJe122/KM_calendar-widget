@@ -194,7 +194,7 @@ final class WidgetExtras {
             CalendarWidgetProvider.Event ev = nextOf(day, name, selected.equals(today) ? System.currentTimeMillis() : 0L);
             RemoteViews row = CalendarWidgetProvider.eventRow(context);
             FrostedColor.bar(row, R.id.item_bar, mono ? (dark ? 0xFFFFFFFF : 0xFF111111)
-                    : ev == null ? 0xFF9E9B93 : ev.color | 0xFF000000);
+                    : ev == null ? 0xFF9E9B93 : ev.color | 0xFF000000, ev != null && ev.tentative);
             String icon = ev == null || ev.badge.isEmpty() ? TitleRules.iconFor(context, name) : ev.badge;
             row.setTextViewText(R.id.item_title, TitleRules.shown(icon, name));
             row.setTextViewText(R.id.item_time, ev == null ? (selected.equals(today) ? "今天沒有行程了" : "沒有行程")

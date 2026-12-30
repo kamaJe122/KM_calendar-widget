@@ -739,6 +739,11 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public void onSettleClicked(CalendarEvent event) {
+                TentativeActions.settleNow(MainActivity.this, event, () -> onEventClicked(event), dialogCallbacks);
+            }
+
+            @Override
             public void onDayHeaderClicked(LocalDate date) {
                 anchorDate = date;
                 if (viewMode != AppPrefs.VIEW_DAY_1) {
@@ -798,6 +803,11 @@ public class MainActivity extends Activity {
             @Override
             public void onEventClicked(CalendarEvent event) {
                 CalendarDialogs.showEventDetailDialog(MainActivity.this, event, palette, dialogCallbacks);
+            }
+
+            @Override
+            public void onSettleClicked(CalendarEvent event) {
+                TentativeActions.settleNow(MainActivity.this, event, () -> onEventClicked(event), dialogCallbacks);
             }
 
             @Override

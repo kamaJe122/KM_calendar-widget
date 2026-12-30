@@ -60,6 +60,7 @@ public final class MonthCalendarView extends View {
     private final Paint cellPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final WayStrip strip = new WayStrip();
     private final TextPaint weekdayPaint = new TextPaint(TEXT_PAINT_FLAGS);
     private final TextPaint dayLabelPaint = new TextPaint(TEXT_PAINT_FLAGS);
     private final TextPaint lunarPaint = new TextPaint(TEXT_PAINT_FLAGS);
@@ -358,14 +359,19 @@ public final class MonthCalendarView extends View {
                     int pColor = faded
                             ? AppTheme.pastPillColor(ev.color, palette)
                             : AppTheme.displayEventColor(ev.color, palette);
-                    FrostedColor.block(canvas, tmpRect, dp(3.6f), ev.color, pColor, palette, faded, dp(0.6f),
-                            pillPaint);
-                    float stripeW = continuesLeft ? 0f : AppTheme.drawCalendarStripe(
+                    if (ev.tentative) {
+                        strip.draw(canvas, pLeft, yCursor, pRight, yCursor + pillH, dp(3.6f), false, pColor, palette,
+                                dp(0.8f));
+                    } else {
+                        FrostedColor.block(canvas, tmpRect, dp(3.6f), ev.color, pColor, palette, faded, dp(0.6f),
+                                pillPaint);
+                    }
+                    float stripeW = continuesLeft || ev.tentative ? 0f : AppTheme.drawCalendarStripe(
                             canvas, tmpRect, dp(3.6f), ev, palette, faded, dp(1f), pillPaint);
 
                     float textAvailW = (pRight - pLeft) - dp(5f) - stripeW;
                     if (textAvailW > dp(6f)) {
-                        pillTextPaint.setColor(faded
+                        pillTextPaint.setColor(ev.tentative ? WayStrip.textColor(pColor, palette) : faded
                                 ? AppTheme.pastTextColorOnPill(ev.color, palette)
                                 : AppTheme.textColorOnPill(pColor));
                         float textX = pLeft + stripeW + dp(2.8f);
@@ -380,7 +386,11 @@ public final class MonthCalendarView extends View {
                                 ev.shownTitle(), pillTextPaint, textAvailW, TextUtils.TruncateAt.END);
                         Paint.FontMetrics fm = pillTextPaint.getFontMetrics();
                         float baseline = yCursor + (pillH - fm.bottom - fm.top) * 0.5f;
-                        canvas.drawText(ellip, 0, ellip.length(), textX, baseline, pillTextPaint);
+                        if (ev.tentative) {
+                            strip.text(canvas, ellip, textX, baseline, pillTextPaint, pColor, palette, dp(1f));
+                        } else {
+                            canvas.drawText(ellip, 0, ellip.length(), textX, baseline, pillTextPaint);
+                        }
                     }
                     yCursor += pillH + pillGap;
                 }
