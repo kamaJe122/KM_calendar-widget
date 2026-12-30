@@ -550,7 +550,7 @@ public class TentativeTest {
         add(4, "剪輯", "", 0, 20, 21);
         group(2, 3);
         RemoteViews.RemoteCollectionItems list = CalendarWidgetProvider.buildAgenda(app, 1, day, LocalDate.now(),
-                ZoneId.systemDefault());
+                ZoneId.systemDefault(), day, 200f);
         assertEquals("12:00–14:00", widgetTime(list.getItemView(0).apply(app, new FrameLayout(app))));
         View used = list.getItemView(1).apply(app, new FrameLayout(app));
         assertEquals("16:00–18:00 · 1／2 · 一號棚", widgetTime(used));

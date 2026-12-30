@@ -94,8 +94,9 @@ final class WidgetExtras {
 
     // ===================== On the widget =====================
 
+    /** @param besideAdd whether they begin at the very top, where the add button is */
     static void apply(Context context, RemoteViews views, int widgetId, LocalDate selected, LocalDate today,
-                      ZoneId zone, PendingIntent openDay) {
+                      ZoneId zone, PendingIntent openDay, boolean besideAdd) {
         Setup s = load(context, widgetId);
         views.setViewVisibility(R.id.extra_big, s.big ? View.VISIBLE : View.GONE);
         if (s.big) {
@@ -121,6 +122,14 @@ final class WidgetExtras {
             views.setTextViewText(R.id.extra_clock_here_name, "這裡");
             views.setTextViewText(R.id.extra_clock_there_name, cityName(s.city));
             views.setString(R.id.extra_clock_there, "setTimeZone", s.city);
+        }
+        float density = context.getResources().getDisplayMetrics().density;
+        boolean first = besideAdd;
+        for (int[] line : new int[][]{{R.id.extra_big, s.big ? 1 : 0}, {R.id.extra_countdown, next == null ? 0 : 1},
+                {R.id.extra_clocks, s.city.isEmpty() ? 0 : 1}}) {
+            views.setViewPadding(line[0], 0, 0, first && line[1] == 1 ? Math.round(28 * density) : 0,
+                    Math.round(5 * density));
+            if (line[1] == 1) first = false;
         }
     }
 

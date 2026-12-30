@@ -69,6 +69,8 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
     /** Month shown in the grid (year * 12 + month - 1) while the user is browsing with the arrows. */
     private static final String KEY_MONTH = "shownMonth";
     private static final String KEY_TOUCHED_AT = "touchedAtMillis";
+    /** The first day of the list as it was last sent to the launcher; none = show the list from its top again. */
+    private static final String KEY_TOP_DAY = "topEpochDay";
     /** Widgets are never told that the user left, so go back to today this long after the last tap. */
     static final long BROWSE_TIMEOUT_MS = 60_000L;
     private static final String KEY_INIT_PREFIX = "init_";
@@ -141,6 +143,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                     prefs(context).edit()
                             .putLong(scopedKey(KEY_SELECTED, widgetId), epochDay)
                             .remove(scopedKey(KEY_MONTH, widgetId))
+                            .remove(scopedKey(KEY_TOP_DAY, widgetId))
                             .apply();
                     markTouched(context, widgetId);
                     updateWidget(context, widgetId);
@@ -199,6 +202,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
             }
             if (widgetId > 0) {
                 clearBrowsing(context, widgetId);
+                prefs(context).edit().remove(scopedKey(KEY_TOP_DAY, widgetId)).apply();
                 updateWidget(context, widgetId);
             } else {
                 clearBrowsing(context, PROFILE_DEFAULT);
@@ -294,7 +298,8 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                     .remove(scopedKey(KEY_HIDDEN_CALENDARS, id))
                     .remove(scopedKey(KEY_SELECTED, id))
                     .remove(scopedKey(KEY_MONTH, id))
-                    .remove(scopedKey(KEY_TOUCHED_AT, id));
+                    .remove(scopedKey(KEY_TOUCHED_AT, id))
+                    .remove(scopedKey(KEY_TOP_DAY, id));
         }
         ed.apply();
     }
@@ -623,11 +628,16 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
 
     private static RemoteViews buildViews(Context context, int appWidgetId) {
         List<SizeF> sizes = widgetSizes(context, appWidgetId);
-        if (sizes.size() == 1) return buildViews(context, appWidgetId, sizes.get(0));
+        // The launcher leaves the list where it was scrolled to, which is no good once it begins with another day.
+        String topKey = scopedKey(KEY_TOP_DAY, appWidgetId);
+        long top = selectedDay(context, appWidgetId, LocalDate.now()).toEpochDay();
+        boolean toTop = prefs(context).getLong(topKey, Long.MIN_VALUE) != top;
+        if (toTop) prefs(context).edit().putLong(topKey, top).apply();
+        if (sizes.size() == 1) return buildViews(context, appWidgetId, sizes.get(0), toTop);
         // Portrait and landscape differ, and the launcher picks the matching one by itself.
         Map<SizeF, RemoteViews> bySize = new LinkedHashMap<>();
         for (SizeF size : sizes) {
-            bySize.put(size, buildViews(context, appWidgetId, size));
+            bySize.put(size, buildViews(context, appWidgetId, size, toTop));
         }
         return new RemoteViews(bySize);
     }
@@ -667,7 +677,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         return Math.min(side, innerW * 0.55f);
     }
 
-    private static RemoteViews buildViews(Context context, int appWidgetId, SizeF size) {
+    private static RemoteViews buildViews(Context context, int appWidgetId, SizeF size, boolean toTop) {
         ZoneId zone = ZoneId.systemDefault();
         LocalDate today = LocalDate.now(zone);
         LocalDate selected = selectedDay(context, appWidgetId, today);
@@ -680,6 +690,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         views.setInt(android.R.id.background, "setBackgroundResource",
                 mono ? R.drawable.widget_bg_mono : R.drawable.widget_bg);
         views.setImageViewResource(R.id.add, mono ? R.drawable.fab_plus_mono : R.drawable.fab_plus);
+        views.setInt(R.id.add, "setBackgroundResource", mono ? R.drawable.fab_edge_mono : R.drawable.fab_edge);
         float side = monthPanelSide(size);
         views.setViewLayoutWidth(R.id.month_panel, side, TypedValue.COMPLEX_UNIT_DIP);
         // The card's 10dp top margin is part of the panel.
@@ -743,10 +754,8 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                 ? context.getString(R.string.day_title, selected.getDayOfMonth())
                 : context.getString(R.string.month_day_title, selected.getMonthValue(), selected.getDayOfMonth()));
         views.setColor(R.id.day_title, "setTextColor", mono ? R.color.text_primary : R.color.accent);
-        // On narrow widgets the date shrinks to fit next to the add button instead of being cut off.
         float headerW = size.getWidth() - 20f - side - 12f - 28f;
-        float neededW = selectedShown ? 80f : 122f;
-        float headerText = Math.max(8f, Math.min(18f, 18f * headerW / neededW));
+        float headerText = dateSize(headerW, !selectedShown);
         views.setTextViewTextSize(R.id.weekday_title, TypedValue.COMPLEX_UNIT_DIP, headerText);
         views.setTextViewTextSize(R.id.day_title, TypedValue.COMPLEX_UNIT_DIP, headerText);
 
@@ -763,9 +772,15 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         if (hasCalPerm || hasNotion) {
             views.setViewVisibility(R.id.empty, View.GONE);
             views.setViewVisibility(R.id.agenda_list, View.VISIBLE);
+            // Widgets are never told how far a list was scrolled. With several days in it, a date above the list
+            // would be wrong as soon as it moves, so there every date is a row of the list.
+            boolean severalDays = daysToShow(context, appWidgetId) > 1;
+            views.setViewVisibility(R.id.day_header, severalDays ? View.GONE : View.VISIBLE);
             views.setOnClickPendingIntent(R.id.day_header, openDayIntent);
-            WidgetExtras.apply(context, views, appWidgetId, selected, today, zone, openDayIntent);
-            views.setRemoteAdapter(R.id.agenda_list, buildAgenda(context, appWidgetId, selected, today, zone));
+            WidgetExtras.apply(context, views, appWidgetId, selected, today, zone, openDayIntent, severalDays);
+            views.setRemoteAdapter(R.id.agenda_list,
+                    buildAgenda(context, appWidgetId, selected, today, zone, monthStart, headerW));
+            if (toTop) views.setScrollPosition(R.id.agenda_list, 0);
 
             Intent tpl = new Intent(context, OpenActivity.class)
                     .setData(Uri.parse("calwidget://open/" + appWidgetId));
@@ -775,6 +790,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         } else {
             views.setViewVisibility(R.id.agenda_list, View.GONE);
             views.setViewVisibility(R.id.empty, View.VISIBLE);
+            views.setViewVisibility(R.id.day_header, View.VISIBLE);
             views.setTextViewText(R.id.empty, context.getString(R.string.need_permission));
             Intent cfgIntent = new Intent(context, WidgetConfigActivity.class)
                     .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
@@ -793,8 +809,21 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         return views;
     }
 
-    static RemoteViews.RemoteCollectionItems buildAgenda(
-            Context context, int appWidgetId, LocalDate startDay, LocalDate today, ZoneId zone) {
+    /**
+     * Size of a date in dp. On narrow widgets it shrinks to fit next to the add button instead of being cut off.
+     *
+     * @param width what there is for it
+     */
+    private static float dateSize(float width, boolean withMonth) {
+        return Math.max(8f, Math.min(18f, 18f * width / (withMonth ? 122f : 80f)));
+    }
+
+    /**
+     * @param month     the one next to the list; days of other months are shown with theirs
+     * @param dateWidth what there is for a date, in dp
+     */
+    static RemoteViews.RemoteCollectionItems buildAgenda(Context context, int appWidgetId, LocalDate startDay,
+            LocalDate today, ZoneId zone, LocalDate month, float dateWidth) {
         String pkg = context.getPackageName();
         RemoteViews.RemoteCollectionItems.Builder builder = new RemoteViews.RemoteCollectionItems.Builder()
                 .setHasStableIds(false)
@@ -806,9 +835,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         boolean mono = AppPrefs.isMonochromeMode(context);
         boolean sysDark = AppTheme.resolveIsDark(context);
 
-        for (RemoteViews person : WidgetExtras.people(context, appWidgetId, startDay, today, zone, mono, sysDark)) {
-            builder.addItem(itemId++, person);
-        }
+        float density = context.getResources().getDisplayMetrics().density;
         for (int offset = 0; offset < days; offset++) {
             LocalDate day = startDay.plusDays(offset);
             long dayMillis = day.atStartOfDay(zone).toInstant().toEpochMilli();
@@ -816,13 +843,28 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                     .putExtra(OpenActivity.EXTRA_EPOCH_DAY, day.toEpochDay())
                     .putExtra(OpenActivity.EXTRA_DAY_MILLIS, dayMillis);
 
-            if (offset > 0) {
+            if (days > 1) {
+                boolean ownMonth = !day.withDayOfMonth(1).equals(month.withDayOfMonth(1));
                 RemoteViews dayHeader = new RemoteViews(pkg, R.layout.widget_day_item);
                 dayHeader.setTextViewText(R.id.item_weekday, WEEKDAYS[day.getDayOfWeek().getValue() - 1]);
-                dayHeader.setTextViewText(R.id.item_day, context.getString(R.string.day_title, day.getDayOfMonth()));
+                dayHeader.setTextViewText(R.id.item_day, ownMonth
+                        ? context.getString(R.string.month_day_title, day.getMonthValue(), day.getDayOfMonth())
+                        : context.getString(R.string.day_title, day.getDayOfMonth()));
                 dayHeader.setColor(R.id.item_day, "setTextColor", mono ? R.color.text_primary : R.color.accent);
+                for (int id : new int[]{R.id.item_weekday, R.id.item_day}) {
+                    dayHeader.setTextViewTextSize(id, TypedValue.COMPLEX_UNIT_DIP, dateSize(dateWidth, ownMonth));
+                }
+                // The first one stands as high as the name of the month on the left.
+                dayHeader.setViewPadding(R.id.item_root, 0, offset == 0 ? 0 : Math.round(4 * density),
+                        0, Math.round(6 * density));
                 dayHeader.setOnClickFillInIntent(R.id.item_root, dayFill);
                 builder.addItem(itemId++, dayHeader);
+            }
+            if (offset == 0) {
+                for (RemoteViews person
+                        : WidgetExtras.people(context, appWidgetId, startDay, today, zone, mono, sysDark)) {
+                    builder.addItem(itemId++, person);
+                }
             }
 
             boolean isToday = day.equals(today);
@@ -847,6 +889,11 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                         row.setViewVisibility(R.id.item_status, View.VISIBLE);
                     }
                     row.setTextViewText(R.id.item_time, ev.subtitle);
+                    if (days > 1) {
+                        row.setViewVisibility(R.id.item_date, View.VISIBLE);
+                        row.setTextViewText(R.id.item_date, context.getString(R.string.day_title, day.getDayOfMonth()));
+                        row.setColor(R.id.item_date, "setTextColor", mono ? R.color.text_muted : R.color.accent);
+                    }
                     if (ev.way != null && ev.startEpochDay == day.toEpochDay()) {
                         int wayColor = mono ? R.color.text_primary : R.color.accent;
                         row.setViewVisibility(R.id.item_way_line, View.VISIBLE);
@@ -907,7 +954,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
     static RemoteViews eventRow(Context context) {
         RemoteViews row = new RemoteViews(context.getPackageName(), R.layout.widget_event_item);
         for (int part : new int[]{
-                R.id.item_calendar_bar, R.id.item_status, R.id.item_status_tap, R.id.item_way_line}) {
+                R.id.item_calendar_bar, R.id.item_status, R.id.item_status_tap, R.id.item_way_line, R.id.item_date}) {
             row.setViewVisibility(part, View.GONE);
         }
         return row;

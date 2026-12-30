@@ -146,7 +146,7 @@ public class WidgetWayTest {
 
     /** The list of the widget for this day. */
     private RemoteViews.RemoteCollectionItems show(LocalDate d) {
-        return CalendarWidgetProvider.buildAgenda(app, 1, d, LocalDate.now(), ZoneId.systemDefault());
+        return CalendarWidgetProvider.buildAgenda(app, 1, d, LocalDate.now(), ZoneId.systemDefault(), d, 200f);
     }
 
     private View row(RemoteViews.RemoteCollectionItems list, int i) {

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Keeps the text that is scrolled under the add button off its edge. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:width="30dp"
+        android:height="30dp"
+        android:gravity="top|left"
+        android:left="18dp"
+        android:top="9dp">
+        <shape android:shape="oval">
+            <solid android:color="@color/widget_bg_mono" />
+        </shape>
+    </item>
+</layer-list>
