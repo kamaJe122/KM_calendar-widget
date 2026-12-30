@@ -121,6 +121,7 @@ final class VoiceCommandPanel {
     }
 
     private void load() {
+        if (panel.isDestroyed()) return;
         if (!CalendarDataRepository.hasReadPermission(panel) && !askedPermission) {
             askedPermission = true;
             panel.askForCalendar();
@@ -774,11 +775,7 @@ final class VoiceCommandPanel {
 
     private void notChanged(String why) {
         busy(false);
-        if (panel.isFinishing() || panel.isDestroyed()) {
-            Toast.makeText(panel.getApplicationContext(), "修改失敗：" + why, Toast.LENGTH_LONG).show();
-        } else {
-            CalendarDialogs.showError(panel, "修改失敗", why);
-        }
+        CalendarDialogs.showError(panel, "修改失敗", why);
     }
 
     private void busy(boolean on) {

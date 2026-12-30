@@ -492,13 +492,13 @@ public class MainActivity extends Activity {
         final CalendarEvent tappedEvent = CalendarEvent.fromIntent(intent);
         if (tappedEvent != null) {
             intent.removeExtra(CalendarEvent.EXTRA_HAS_EVENT);
-            mainHandler.post(() -> CalendarDialogs.showEventDetailDialog(
+            showSoon(() -> CalendarDialogs.showEventDetailDialog(
                     this, tappedEvent, palette, dialogCallbacks));
         } else if (intent.hasExtra(EXTRA_SHARED_TEXT)) {
             final String sharedText = intent.getStringExtra(EXTRA_SHARED_TEXT);
             final String sharedSubject = intent.getStringExtra(EXTRA_SHARED_SUBJECT);
             intent.removeExtra(EXTRA_SHARED_TEXT);
-            mainHandler.post(() -> CalendarDialogs.showCreateFromSharedText(
+            showSoon(() -> CalendarDialogs.showCreateFromSharedText(
                     this, sharedSubject, sharedText, palette, dialogCallbacks));
         } else if (intent.hasExtra(EXTRA_SPOKEN_TEXT)) {
             final String said = intent.getStringExtra(EXTRA_SPOKEN_TEXT);
@@ -506,14 +506,14 @@ public class MainActivity extends Activity {
             final int index = intent.getIntExtra(EXTRA_SPOKEN_INDEX, -1);
             final LocalDateTime at = LocalDateTime.parse(intent.getStringExtra(EXTRA_SPOKEN_AT));
             intent.removeExtra(EXTRA_SPOKEN_TEXT);
-            mainHandler.post(() -> {
+            showSoon(() -> {
                 List<SpokenEvents.Item> items = SpokenEvents.parse(said, at, LunarCalendarHelper::next).items;
                 CalendarDialogs.showCreateFromSpoken(this, index >= 0 && index < items.size() ? items.get(index) : null,
                         SpokenEvents.titleOnly(said), calendar, anchorDate, palette, dialogCallbacks);
             });
         } else if (intent.getBooleanExtra(EXTRA_OPEN_CREATE_EVENT, false)) {
             intent.removeExtra(EXTRA_OPEN_CREATE_EVENT);
-            mainHandler.post(() -> CalendarDialogs.showCreateEventDialog(
+            showSoon(() -> CalendarDialogs.showCreateEventDialog(
                     this, anchorDate, -1, palette, dialogCallbacks));
         } else if (intent.getBooleanExtra(EXTRA_OPEN_DAY_OVERVIEW, false)) {
             intent.removeExtra(EXTRA_OPEN_DAY_OVERVIEW);
@@ -533,14 +533,17 @@ public class MainActivity extends Activity {
                     dayList = timedOnly;
                 }
                 final List<CalendarEvent> finalDayList = dayList;
-                mainHandler.post(() -> {
-                    if (!isFinishing()) {
-                        CalendarDialogs.showDayOverviewDialog(
-                                MainActivity.this, targetDay, finalDayList, palette, dialogCallbacks);
-                    }
-                });
+                showSoon(() -> CalendarDialogs.showDayOverviewDialog(
+                        MainActivity.this, targetDay, finalDayList, palette, dialogCallbacks));
             });
         }
+    }
+
+    /** Once the screen is there, unless it has been closed again. */
+    private void showSoon(Runnable dialog) {
+        mainHandler.post(() -> {
+            if (!Screens.isGone(this)) dialog.run();
+        });
     }
 
     private void buildUiHierarchy() {
@@ -961,7 +964,7 @@ public class MainActivity extends Activity {
     }
 
     private void updateSyncStatusBanner(int state, String message) {
-        if (syncStatusStrip == null || syncStatusLabel == null || isFinishing()) return;
+        if (syncStatusStrip == null || syncStatusLabel == null || Screens.isGone(this)) return;
         if (state == CalendarSyncEngine.STATE_IDLE || TextUtils.isEmpty(message)) {
             syncStatusStrip.setVisibility(View.GONE);
             return;
@@ -1016,6 +1019,7 @@ public class MainActivity extends Activity {
 
     /** Expands the timeline's ±28-day event buffer seamlessly mid-scroll without resetting drag offset. */
     private void reloadTimelineBufferSeamless(LocalDate centerDate) {
+        if (Screens.isGone(this)) return;
         final LocalDate bufS = centerDate.minusDays(28);
         final LocalDate bufE = centerDate.plusDays(34);
         timelineBufStart = bufS;
@@ -1029,7 +1033,7 @@ public class MainActivity extends Activity {
                     getApplicationContext(), bufS, bufE, hiddenKeys);
             FocusFilter.apply(events);
             mainHandler.post(() -> {
-                if (gen != loadGeneration || isFinishing()) return;
+                if (gen != loadGeneration || Screens.isGone(this)) return;
                 if (viewMode == AppPrefs.VIEW_DAY_1
                         || viewMode == AppPrefs.VIEW_DAY_3
                         || viewMode == AppPrefs.VIEW_WEEK) {
@@ -1040,6 +1044,7 @@ public class MainActivity extends Activity {
     }
 
     private void reloadCalendarData() {
+        if (Screens.isGone(this)) return; // e.g. Notion has answered after it was closed
         boolean hasPerm = CalendarDataRepository.hasReadPermission(this);
         boolean hasNotion = NotionManager.hasToken(this);
         permissionBanner.setVisibility((!hasPerm && !hasNotion) ? View.VISIBLE : View.GONE);
@@ -1125,7 +1130,7 @@ public class MainActivity extends Activity {
                     : Collections.emptyMap();
 
             mainHandler.post(() -> {
-                if (gen != loadGeneration || isFinishing()) return;
+                if (gen != loadGeneration || Screens.isGone(this)) return;
                 if (mode == AppPrefs.VIEW_MONTH) {
                     monthView.setData(YearMonth.from(anchor), anchor, startMonday, pal, grouped);
                 } else if (mode == AppPrefs.VIEW_SCHEDULE) {
@@ -1180,7 +1185,7 @@ public class MainActivity extends Activity {
         DRAWER_IO.execute(() -> {
             ReorderableCalendarList.Content now = ReorderableCalendarList.read(app);
             mainHandler.post(() -> {
-                if (request != drawerRequest || isFinishing() || isDestroyed()) return;
+                if (request != drawerRequest || Screens.isGone(this)) return;
                 drawerWaiting = now;
                 whenUntouched.run(this::showWaitingDrawer);
             });
@@ -1190,7 +1195,7 @@ public class MainActivity extends Activity {
     private void showWaitingDrawer() {
         ReorderableCalendarList.Content now = drawerWaiting;
         drawerWaiting = null;
-        if (now == null || isFinishing() || isDestroyed()) return;
+        if (now == null || Screens.isGone(this)) return;
         ShortcutProfileManager.ShortcutProfile activeShortcut = isShortcutMode()
                 ? ShortcutProfileManager.getProfile(this, activeShortcutId) : null;
         String topLook = TextUtils.join("\n", new Object[]{

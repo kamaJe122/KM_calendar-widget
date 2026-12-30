@@ -145,7 +145,7 @@ final class ImportDialog {
             EventWriter.createAll(activity, destinations.get(dest[0]), chosen, null,
                     n -> go.setText(n + " / " + chosen.size()),
                     (created, error) -> {
-                        if (activity.isFinishing()) return;
+                        if (Screens.isGone(activity)) return;
                         done[0] = true;
                         dialog.dismiss();
                         result(activity, chosen, created, error, onClosed);

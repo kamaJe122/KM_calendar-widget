@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 
 /**
  * The 「暫定」 part of the event editor: the switch, the candidate times and, for an event that is already in the
@@ -348,16 +349,54 @@ final class TentativeBox {
             TextView more = CalendarDialogs.makeChipButton(activity, "＋ 再加一個時間", palette.textPrimary,
                     palette.cardElevated, 16f);
             more.setMinHeight(dp(46));
-            more.setOnClickListener(v -> {
-                added.add(lastTime().plusDays(1));
-                form.changed();
-            });
+            more.setOnClickListener(v -> pickNew());
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lp.setMargins(dp(10), dp(4), 0, dp(8));
             list.addView(more, lp);
         }
         paintSettleBox(color, ink);
+    }
+
+    /** Asks for the day and then for the time of one more candidate. Without an answer nothing is added. */
+    private void pickNew() {
+        if (progress != null) return; // it is being written right now
+        Slot next = lastTime().plusDays(1);
+        pickDay(next.start.toLocalDate(), day -> {
+            next.startOn(day);
+            if (form.allDay()) {
+                add(next);
+                return;
+            }
+            pickHour(next.start, time -> {
+                next.startAt(time); // as long as the one before
+                add(next);
+            });
+        });
+    }
+
+    private void add(Slot slot) {
+        List<Slot> all = new ArrayList<>(added);
+        all.add(form.time());
+        for (CalendarEvent ev : others) all.add(timeOf(ev));
+        for (Slot s : all) {
+            if (!s.sameAs(slot, form.allDay())) continue;
+            Toast.makeText(activity, "這個時間已經在清單裡了", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        added.add(slot);
+        form.changed();
+    }
+
+    private void pickDay(LocalDate at, Consumer<LocalDate> picked) {
+        new DatePickerDialog(activity, AppTheme.dialogTheme(activity),
+                (p, y, m, d) -> picked.accept(LocalDate.of(y, m + 1, d)),
+                at.getYear(), at.getMonthValue() - 1, at.getDayOfMonth()).show();
+    }
+
+    private void pickHour(LocalDateTime at, Consumer<LocalTime> picked) {
+        new TimePickerDialog(activity, AppTheme.dialogTheme(activity),
+                (p, h, m) -> picked.accept(LocalTime.of(h, m)), at.getHour(), at.getMinute(), true).show();
     }
 
     /** The last one in the list, which the next one follows. */
@@ -529,19 +568,17 @@ final class TentativeBox {
             form.changed();
         };
         if (what == START_DATE || what == END_DATE) {
-            LocalDate at = (what == START_DATE ? extra.start : extra.end).toLocalDate();
-            new DatePickerDialog(activity, AppTheme.dialogTheme(activity), (p, y, m, d) -> {
-                if (what == START_DATE) extra.startOn(LocalDate.of(y, m + 1, d));
-                else extra.endOn(LocalDate.of(y, m + 1, d), form.allDay());
+            pickDay((what == START_DATE ? extra.start : extra.end).toLocalDate(), day -> {
+                if (what == START_DATE) extra.startOn(day);
+                else extra.endOn(day, form.allDay());
                 picked.run();
-            }, at.getYear(), at.getMonthValue() - 1, at.getDayOfMonth()).show();
+            });
         } else {
-            LocalDateTime at = what == START_TIME ? extra.start : extra.end;
-            new TimePickerDialog(activity, AppTheme.dialogTheme(activity), (p, h, m) -> {
-                if (what == START_TIME) extra.startAt(LocalTime.of(h, m));
-                else extra.endAt(LocalTime.of(h, m));
+            pickHour(what == START_TIME ? extra.start : extra.end, time -> {
+                if (what == START_TIME) extra.startAt(time);
+                else extra.endAt(time);
                 picked.run();
-            }, at.getHour(), at.getMinute(), true).show();
+            });
         }
     }
 

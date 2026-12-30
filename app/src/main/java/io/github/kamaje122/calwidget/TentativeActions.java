@@ -85,14 +85,13 @@ final class TentativeActions {
             if (!ev.isNotion() && (meta == null || !meta.writable || meta.recurring)) {
                 MAIN.post(() -> {
                     BUSY.remove(key);
-                    if (!activity.isFinishing()) open.run();
+                    if (!Screens.isGone(activity)) open.run();
                 });
                 return;
             }
             List<Integer> held = Tentative.held(activity, key);
             rename(activity, ev, title, error -> {
                 BUSY.remove(key);
-                if (activity.isFinishing()) return;
                 if (error != null) {
                     CalendarDialogs.showError(activity, "還沒有變成正式行程", error);
                     return;
@@ -220,7 +219,6 @@ final class TentativeActions {
         for (Kept k : kept) Tentative.leaveGroup(app, RecentEdits.keyOf(k.ev));
         changed(app);
         callbacks.onEventsMutated();
-        if (activity.isFinishing() || activity.isDestroyed()) return;
         CalendarDialogs.showError(activity, "有 " + errors.size() + " 個時間還沒有變成正式行程",
                 (choice.gone.isEmpty() ? "" : "沒有勾選的時間先留著，還沒刪掉。\n\n") + "原因：" + errors.get(0));
     }
@@ -243,7 +241,7 @@ final class TentativeActions {
             remove(activity, kept.get(0).ev, others, targets, () -> {
             }, callbacks);
         };
-        if (activity.isFinishing() || activity.isDestroyed()) {
+        if (Screens.isGone(activity)) {
             delete.run(); // as when the user leaves while the bar is there
             changed(app);
             return;
@@ -271,7 +269,7 @@ final class TentativeActions {
                 }, () -> MAIN.post(() -> {
                     changed(app);
                     callbacks.onEventsMutated();
-                    if (!errors.isEmpty() && !activity.isFinishing()) {
+                    if (!errors.isEmpty()) {
                         CalendarDialogs.showError(activity, kept.size() == 1 ? "沒有復原"
                                 : "有 " + errors.size() + " 個沒有復原", errors.get(0));
                     }
@@ -322,8 +320,8 @@ final class TentativeActions {
             }, () -> MAIN.post(() -> {
                 changed(app);
                 callbacks.onEventsMutated();
-                if (!errors.isEmpty()) failed.run();
-                if (!errors.isEmpty() && !activity.isFinishing()) {
+                if (!errors.isEmpty()) {
+                    failed.run();
                     CalendarDialogs.showError(activity, "有 " + errors.size() + " 個候選沒有刪除", errors.get(0));
                 }
             }));
@@ -354,7 +352,7 @@ final class TentativeActions {
             }, () -> MAIN.post(() -> {
                 changed(app);
                 callbacks.onEventsMutated();
-                if (!errors.isEmpty() && !activity.isFinishing()) {
+                if (!errors.isEmpty()) {
                     CalendarDialogs.showError(activity, "其他候選沒有一起改到", "有 " + errors.size()
                             + " 個候選還是原本的內容。\n\n原因：" + errors.get(0));
                 }
@@ -481,7 +479,6 @@ final class TentativeActions {
         for (TentativeBox.Slot s : missing) drafts.add(form.at(s.start, s.end));
         EventWriter.createAll(activity, dest, drafts, schema, progress, (created, error) -> {
             coming.removeAll(missing);
-            if (activity.isDestroyed()) return;
             close.run();
             callbacks.onEventsMutated();
             if (error.isEmpty()) {

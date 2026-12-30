@@ -260,9 +260,7 @@ final class NotionLinksRow {
                     state = "";
                     draw();
                     host.onLinksChanged();
-                    if (!activity.isDestroyed()) {
-                        CalendarDialogs.showError(activity, "「" + f.prop + "」沒有存進去", message);
-                    }
+                    CalendarDialogs.showError(activity, "「" + f.prop + "」沒有存進去", message);
                 }
             });
         });

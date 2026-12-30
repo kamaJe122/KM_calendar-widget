@@ -218,7 +218,7 @@ final class ShiftPlannerDialog {
                 EventWriter.createAll(activity, destinations.get(dest[0]), drafts, null,
                         n -> save.setText(n + " / " + drafts.size()),
                         (created, error) -> {
-                            dialog.dismiss();
+                            Screens.close(activity, dialog);
                             callbacks.onEventsMutated();
                             if (error.isEmpty()) {
                                 Toast.makeText(activity, "✅ 已新增 " + created + " 筆", Toast.LENGTH_SHORT).show();

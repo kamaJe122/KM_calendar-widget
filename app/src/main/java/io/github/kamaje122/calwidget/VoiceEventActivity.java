@@ -549,7 +549,7 @@ public class VoiceEventActivity extends Activity {
                                 drafts.get(0).start.toLocalDate().toEpochDay()), false);
                         return;
                     }
-                    if (isFinishing() || isDestroyed()) return;
+                    if (Screens.isGone(this)) return;
                     setBusy(false, "");
                     drawCards();
                     // Only what is missing is written again, so nothing is there twice.

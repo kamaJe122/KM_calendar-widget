@@ -34,6 +34,8 @@ final class FakeNotion implements AutoCloseable, NotionManager.Server {
     volatile boolean offline;
     /** Pages are only added once this is open. */
     volatile CountDownLatch adding = new CountDownLatch(0);
+    /** Changes to pages are only answered once this is open. */
+    volatile CountDownLatch changing = new CountDownLatch(0);
     private int added;
     /** Runs while a query is on its way, before its answer. */
     volatile Runnable duringQuery;
@@ -68,6 +70,7 @@ final class FakeNotion implements AutoCloseable, NotionManager.Server {
     @Override
     public NotionManager.HttpResult answer(String method, String path, String body) throws Exception {
         asked.add(method + " " + path);
+        if (method.equals("PATCH")) changing.await();
         if (offline) throw new java.net.UnknownHostException("api.notion.com");
         JSONObject given = body == null ? new JSONObject() : new JSONObject(body);
         if (path.equals("/data_sources/" + DATABASE)) return ok(new JSONObject().put("properties", schema()));
