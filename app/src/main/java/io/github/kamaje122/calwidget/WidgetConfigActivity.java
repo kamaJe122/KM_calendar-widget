@@ -332,12 +332,17 @@ public class WidgetConfigActivity extends Activity {
     private void ensureValidProfileSelections() {
         boolean validEdit = editingProfileId == CalendarWidgetProvider.PROFILE_DEFAULT
                 || editingProfileId == MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT
+                || editingProfileId == AgendaWidgetProvider.PROFILE_AGENDA_DEFAULT
                 || (configureWidgetId > 0 && editingProfileId == configureWidgetId);
         for (int id : MonthGridWidgetProvider.getActiveWidgetIds(this)) {
             MonthGridWidgetProvider.ensureInitialized(this, id);
             if (id == editingProfileId) validEdit = true;
         }
         for (int id : CalendarWidgetProvider.getActiveWidgetIds(this)) {
+            CalendarWidgetProvider.ensureWidgetInitialized(this, id);
+            if (id == editingProfileId) validEdit = true;
+        }
+        for (int id : AgendaWidgetProvider.getActiveWidgetIds(this)) {
             CalendarWidgetProvider.ensureWidgetInitialized(this, id);
             if (id == editingProfileId) validEdit = true;
         }
@@ -595,17 +600,23 @@ public class WidgetConfigActivity extends Activity {
         card.addView(makeCardTitle("選一個小工具來設定"));
         int[] monthIds = MonthGridWidgetProvider.getActiveWidgetIds(this);
         int[] listIds = CalendarWidgetProvider.getActiveWidgetIds(this);
-        if (monthIds.length + listIds.length == 0) {
+        int[] agendaIds = AgendaWidgetProvider.getActiveWidgetIds(this);
+        if (monthIds.length + listIds.length + agendaIds.length == 0) {
             card.addView(makeSubtleNote("桌面上還沒有小工具。用下面的按鈕放一個，再回來設定。"));
         }
         for (int id : monthIds) addWidgetPick(card, id);
         for (int id : listIds) addWidgetPick(card, id);
+        for (int id : agendaIds) addWidgetPick(card, id);
 
         LinearLayout pinRow = makeEqualRow();
         pinRow.setPadding(0, dp(12), 0, 0);
         addEqualButton(pinRow, "＋ 放全月曆", false, () -> requestPin(MonthGridWidgetProvider.class));
         addEqualButton(pinRow, "＋ 放 5×2 清單", false, () -> requestPin(CalendarWidgetProvider.class));
         card.addView(pinRow);
+        LinearLayout pinRow2 = makeEqualRow();
+        pinRow2.setPadding(0, dp(8), 0, 0);
+        addEqualButton(pinRow2, "＋ 放純行程清單", false, () -> requestPin(AgendaWidgetProvider.class));
+        card.addView(pinRow2);
         bodyContent.addView(card);
 
         LinearLayout scCard = makeCard();
@@ -632,6 +643,7 @@ public class WidgetConfigActivity extends Activity {
         defCard.addView(makeSubtleNote("新放到桌面的小工具，一開始就照這裡的樣子。已經在桌面上的不會改變。"));
         addWidgetPick(defCard, MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT);
         addWidgetPick(defCard, CalendarWidgetProvider.PROFILE_DEFAULT);
+        addWidgetPick(defCard, AgendaWidgetProvider.PROFILE_AGENDA_DEFAULT);
         bodyContent.addView(defCard);
     }
 
@@ -742,7 +754,8 @@ public class WidgetConfigActivity extends Activity {
         addEqualButton(actionRow, "勾選日曆", false, () -> bodyScroll.smoothScrollTo(0, calendars.getTop()));
         if (pid > 0) addEqualButton(actionRow, "改名", false, this::showRenameWidgetDialog);
         int others = MonthGridWidgetProvider.getActiveWidgetIds(this).length
-                + CalendarWidgetProvider.getActiveWidgetIds(this).length - (pid > 0 ? 1 : 0);
+                + CalendarWidgetProvider.getActiveWidgetIds(this).length
+                + AgendaWidgetProvider.getActiveWidgetIds(this).length - (pid > 0 ? 1 : 0);
         if (others > 0) addEqualButton(actionRow, "套用全部", false, this::confirmCopyToAllWidgets);
         top.addView(actionRow);
 
@@ -854,7 +867,14 @@ public class WidgetConfigActivity extends Activity {
             dispCard.addView(makeSubtleNote(
                     "💡 桌面長按任一小工具 → 點「設定／鉛筆」亦可直接進入該小工具專屬設定；拖拉邊框最高可放大至 10×10 格。"));
         } else {
-            // 5x2 Agenda List Widget Settings
+            // 5x2 Agenda List / Agenda-Only Widget Settings
+            boolean agendaOnly = CalendarWidgetProvider.isAgendaOnly(this, pid);
+            dispCard.addView(makeSwitchRow("只顯示行程清單（隱藏左側月曆）",
+                    agendaOnly, chk -> {
+                        CalendarWidgetProvider.setAgendaOnly(this, pid, chk);
+                        CalendarWidgetProvider.updateWidget(this, pid);
+                        rebuildActiveTabBody();
+                    }));
             dispCard.addView(makeSwitchRow("顯示全天行程",
                     CalendarWidgetProvider.showAllDay(this, pid), chk -> {
                         CalendarWidgetProvider.setShowAllDay(this, pid, chk);
@@ -867,7 +887,7 @@ public class WidgetConfigActivity extends Activity {
                     }));
             int curDays = CalendarWidgetProvider.daysToShow(this, pid);
             dispCard.addView(makeStepperRow(
-                    "右側清單顯示天數",
+                    agendaOnly ? "清單顯示天數" : "右側清單顯示天數",
                     curDays + " 天",
                     () -> {
                         CalendarWidgetProvider.setDaysToShow(this, pid, curDays - 1);

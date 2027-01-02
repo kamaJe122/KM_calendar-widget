@@ -63,6 +63,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
     private static final String KEY_DAYS = "daysToShow";
     private static final String KEY_SHOW_ALL_DAY = "showAllDay";
     private static final String KEY_STATUS_ICON = "showStatusIcon";
+    private static final String KEY_AGENDA_ONLY = "agendaOnly";
     private static final String KEY_HIDDEN_CALENDARS = "hiddenCalendars";
     private static final String KEY_LAST_SYNC = "lastSyncRequest";
     private static final String KEY_SELECTED = "selectedEpochDay";
@@ -75,6 +76,7 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
     static final long BROWSE_TIMEOUT_MS = 60_000L;
     private static final String KEY_INIT_PREFIX = "init_";
     private static final String KEY_NAME_PREFIX = "name_";
+    private static final String KEY_AGENDA_PROVIDER_PREFIX = "ag_provider_";
 
     static final int MAX_DAYS = 14;
     static final long SYNC_ON_TOUCH_MS = 20_000L;
@@ -292,9 +294,11 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
             WidgetExtras.forget(context, id);
             ed.remove(KEY_INIT_PREFIX + id)
                     .remove(KEY_NAME_PREFIX + id)
+                    .remove(KEY_AGENDA_PROVIDER_PREFIX + id)
                     .remove(scopedKey(KEY_DAYS, id))
                     .remove(scopedKey(KEY_SHOW_ALL_DAY, id))
                     .remove(scopedKey(KEY_STATUS_ICON, id))
+                    .remove(scopedKey(KEY_AGENDA_ONLY, id))
                     .remove(scopedKey(KEY_HIDDEN_CALENDARS, id))
                     .remove(scopedKey(KEY_SELECTED, id))
                     .remove(scopedKey(KEY_MONTH, id))
@@ -306,59 +310,82 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
 
     @Override
     public void onDisabled(Context context) {
+        if (getAllActiveWidgetIds(context).length > 0) return;
         AlarmManager am = context.getSystemService(AlarmManager.class);
         if (am != null) {
             am.cancel(tickIntent(context));
         }
     }
 
+    static boolean isMarkedAsAgendaProvider(Context context, int profileId) {
+        return profileId > 0 && prefs(context).getBoolean(KEY_AGENDA_PROVIDER_PREFIX + profileId, false);
+    }
+
     public static int[] getActiveWidgetIds(Context context) {
         AppWidgetManager mgr = AppWidgetManager.getInstance(context);
+        if (mgr == null) return new int[0];
         ComponentName cn = new ComponentName(context, CalendarWidgetProvider.class);
         int[] ids = mgr.getAppWidgetIds(cn);
         return ids != null ? ids : new int[0];
     }
 
     public static int[] getAllActiveWidgetIds(Context context) {
-        int[] listIds = getActiveWidgetIds(context);
         int[] monthIds = MonthGridWidgetProvider.getActiveWidgetIds(context);
-        if (monthIds.length == 0) return listIds;
-        if (listIds.length == 0) return monthIds;
-        int[] merged = new int[listIds.length + monthIds.length];
-        System.arraycopy(monthIds, 0, merged, 0, monthIds.length);
-        System.arraycopy(listIds, 0, merged, monthIds.length, listIds.length);
+        int[] agendaIds = AgendaWidgetProvider.getActiveWidgetIds(context);
+        int[] listIds = getActiveWidgetIds(context);
+        int total = monthIds.length + agendaIds.length + listIds.length;
+        if (total == 0) return new int[0];
+        int[] merged = new int[total];
+        int pos = 0;
+        System.arraycopy(monthIds, 0, merged, pos, monthIds.length);
+        pos += monthIds.length;
+        System.arraycopy(agendaIds, 0, merged, pos, agendaIds.length);
+        pos += agendaIds.length;
+        System.arraycopy(listIds, 0, merged, pos, listIds.length);
         return merged;
     }
 
     public static void ensureWidgetInitialized(Context context, int appWidgetId) {
         if (appWidgetId <= 0) return;
         SharedPreferences sp = prefs(context);
+        boolean isMonth = MonthGridWidgetProvider.isMonthGridWidget(context, appWidgetId);
+        boolean isAgendaProvider = !isMonth && AgendaWidgetProvider.isAgendaProviderWidget(context, appWidgetId);
+        if (isAgendaProvider && !sp.getBoolean(KEY_AGENDA_PROVIDER_PREFIX + appWidgetId, false)) {
+            sp.edit().putBoolean(KEY_AGENDA_PROVIDER_PREFIX + appWidgetId, true).apply();
+        }
         if (sp.contains(KEY_INIT_PREFIX + appWidgetId)) return;
 
-        boolean isMonth = MonthGridWidgetProvider.isMonthGridWidget(context, appWidgetId);
-        int defProfile = isMonth ? MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT : PROFILE_DEFAULT;
-        int defDays = daysToShow(context, PROFILE_DEFAULT);
+        int defProfile = isMonth
+                ? MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT
+                : (isAgendaProvider ? AgendaWidgetProvider.PROFILE_AGENDA_DEFAULT : PROFILE_DEFAULT);
+        int defDays = daysToShow(context, defProfile);
         boolean defAllDay = showAllDay(context, defProfile);
         Set<String> defHidden;
-        if (isMonth && !sp.contains(scopedKey(KEY_HIDDEN_CALENDARS, defProfile))) {
+        if ((isMonth || isAgendaProvider) && !sp.contains(scopedKey(KEY_HIDDEN_CALENDARS, defProfile))) {
             defHidden = AppPrefs.getAppHiddenCalendars(context);
         } else {
             defHidden = hiddenCalendars(context, defProfile);
         }
 
-        if (!isMonth) WidgetExtras.copy(context, PROFILE_DEFAULT, appWidgetId);
-        sp.edit()
+        if (!isMonth) WidgetExtras.copy(context, defProfile, appWidgetId);
+        SharedPreferences.Editor ed = sp.edit()
                 .putBoolean(KEY_INIT_PREFIX + appWidgetId, true)
                 .putInt(scopedKey(KEY_DAYS, appWidgetId), defDays)
                 .putBoolean(scopedKey(KEY_SHOW_ALL_DAY, appWidgetId), defAllDay)
                 .putBoolean(scopedKey(KEY_STATUS_ICON, appWidgetId), showStatusIcon(context, defProfile))
-                .putStringSet(scopedKey(KEY_HIDDEN_CALENDARS, appWidgetId), defHidden)
-                .apply();
+                .putStringSet(scopedKey(KEY_HIDDEN_CALENDARS, appWidgetId), defHidden);
+        if (!isMonth) {
+            ed.putBoolean(scopedKey(KEY_AGENDA_ONLY, appWidgetId), isAgendaOnly(context, defProfile));
+        }
+        ed.apply();
     }
 
     public static String getWidgetName(Context context, int profileId) {
         if (profileId == MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT) {
             return "預設樣式（全月曆）";
+        }
+        if (profileId == AgendaWidgetProvider.PROFILE_AGENDA_DEFAULT) {
+            return "預設樣式（純行程清單）";
         }
         if (profileId <= 0) {
             return "預設樣式（5×2 清單）";
@@ -368,7 +395,9 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         if (!custom.isEmpty()) {
             return custom + " (#" + profileId + ")";
         }
-        return (isMonth ? "全月曆小工具 #" : "5×2 清單小工具 #") + profileId;
+        if (isMonth) return "全月曆小工具 #" + profileId;
+        if (isAgendaOnly(context, profileId)) return "純行程清單 #" + profileId;
+        return "5×2 清單小工具 #" + profileId;
     }
 
     public static String getRawWidgetNickname(Context context, int profileId) {
@@ -395,6 +424,11 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                 .putStringSet(KEY_HIDDEN_CALENDARS, new HashSet<>(hidden))
                 .putBoolean(scopedKey(KEY_SHOW_ALL_DAY, MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT), allDay)
                 .putStringSet(scopedKey(KEY_HIDDEN_CALENDARS, MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT),
+                        new HashSet<>(hidden))
+                .putInt(scopedKey(KEY_DAYS, AgendaWidgetProvider.PROFILE_AGENDA_DEFAULT), days)
+                .putBoolean(scopedKey(KEY_SHOW_ALL_DAY, AgendaWidgetProvider.PROFILE_AGENDA_DEFAULT), allDay)
+                .putBoolean(scopedKey(KEY_STATUS_ICON, AgendaWidgetProvider.PROFILE_AGENDA_DEFAULT), statusIcon)
+                .putStringSet(scopedKey(KEY_HIDDEN_CALENDARS, AgendaWidgetProvider.PROFILE_AGENDA_DEFAULT),
                         new HashSet<>(hidden));
 
         for (int id : getAllActiveWidgetIds(context)) {
@@ -410,13 +444,15 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
             MonthGridWidgetProvider.copyMonthDisplaySettingsToAll(context, sourceProfileId);
         } else {
             WidgetExtras.copy(context, sourceProfileId, PROFILE_DEFAULT);
+            WidgetExtras.copy(context, sourceProfileId, AgendaWidgetProvider.PROFILE_AGENDA_DEFAULT);
             for (int id : getActiveWidgetIds(context)) WidgetExtras.copy(context, sourceProfileId, id);
+            for (int id : AgendaWidgetProvider.getActiveWidgetIds(context)) WidgetExtras.copy(context, sourceProfileId, id);
         }
         updateAll(context);
     }
 
     /**
-     * Returns true ONLY if the main Calendar App, every active widget (both 5x2 and Full-Month),
+     * Returns true ONLY if the main Calendar App, every active widget (5x2, Agenda-Only, and Full-Month),
      * AND the default profiles all hide this calendar key.
      */
     public static boolean isHiddenInAllProfiles(Context context, String calendarKey) {
@@ -431,6 +467,10 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         }
         if (prefs(context).contains(scopedKey(KEY_HIDDEN_CALENDARS, MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT))
                 && !hiddenCalendars(context, MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT).contains(calendarKey)) {
+            return false;
+        }
+        if (prefs(context).contains(scopedKey(KEY_HIDDEN_CALENDARS, AgendaWidgetProvider.PROFILE_AGENDA_DEFAULT))
+                && !hiddenCalendars(context, AgendaWidgetProvider.PROFILE_AGENDA_DEFAULT).contains(calendarKey)) {
             return false;
         }
         for (int id : getAllActiveWidgetIds(context)) {
@@ -516,12 +556,17 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         EventReminderManager.scheduleAsync(context);
         AppWidgetManager mgr = AppWidgetManager.getInstance(context);
         int[] ids = getActiveWidgetIds(context);
+        int[] agendaIds = AgendaWidgetProvider.getActiveWidgetIds(context);
         for (int id : ids) {
             ensureWidgetInitialized(context, id);
             mgr.updateAppWidget(id, buildViews(context, id));
         }
+        for (int id : agendaIds) {
+            ensureWidgetInitialized(context, id);
+            mgr.updateAppWidget(id, buildViews(context, id));
+        }
         MonthGridWidgetProvider.updateAll(context);
-        if (ids.length > 0 || MonthGridWidgetProvider.getActiveWidgetIds(context).length > 0) {
+        if (ids.length > 0 || agendaIds.length > 0 || MonthGridWidgetProvider.getActiveWidgetIds(context).length > 0) {
             scheduleNextTick(context);
         }
     }
@@ -547,9 +592,23 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         CalendarSyncEngine.requestAllExpeditedPull(context);
     }
 
+    static boolean isAgendaOnly(Context context, int profileId) {
+        if (profileId > 0) ensureWidgetInitialized(context, profileId);
+        boolean defaultVal = profileId == AgendaWidgetProvider.PROFILE_AGENDA_DEFAULT
+                || AgendaWidgetProvider.isAgendaProviderWidget(context, profileId);
+        return prefs(context).getBoolean(scopedKey(KEY_AGENDA_ONLY, profileId), defaultVal);
+    }
+
+    static void setAgendaOnly(Context context, int profileId, boolean agendaOnly) {
+        if (profileId > 0) ensureWidgetInitialized(context, profileId);
+        prefs(context).edit().putBoolean(scopedKey(KEY_AGENDA_ONLY, profileId), agendaOnly).apply();
+    }
+
     static int daysToShow(Context context, int profileId) {
         if (profileId > 0) ensureWidgetInitialized(context, profileId);
-        int val = prefs(context).getInt(scopedKey(KEY_DAYS, profileId), 1);
+        int defaultDays = (profileId == AgendaWidgetProvider.PROFILE_AGENDA_DEFAULT
+                || AgendaWidgetProvider.isAgendaProviderWidget(context, profileId)) ? 14 : 1;
+        int val = prefs(context).getInt(scopedKey(KEY_DAYS, profileId), defaultDays);
         return Math.max(1, Math.min(MAX_DAYS, val));
     }
 
@@ -587,6 +646,10 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                 && !prefs(context).contains(scopedKey(KEY_HIDDEN_CALENDARS, profileId))) {
             return AppPrefs.getAppHiddenCalendars(context);
         }
+        if (profileId == AgendaWidgetProvider.PROFILE_AGENDA_DEFAULT
+                && !prefs(context).contains(scopedKey(KEY_HIDDEN_CALENDARS, profileId))) {
+            return hiddenCalendars(context, PROFILE_DEFAULT);
+        }
         return new HashSet<>(prefs(context).getStringSet(
                 scopedKey(KEY_HIDDEN_CALENDARS, profileId), Collections.emptySet()));
     }
@@ -623,6 +686,9 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         if (profileId == MonthGridWidgetProvider.PROFILE_MONTH_DEFAULT) {
             return base + "_mg_def";
         }
+        if (profileId == AgendaWidgetProvider.PROFILE_AGENDA_DEFAULT) {
+            return base + "_ag_def";
+        }
         return profileId > 0 ? (base + "_" + profileId) : base;
     }
 
@@ -630,7 +696,10 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
         List<SizeF> sizes = widgetSizes(context, appWidgetId);
         // The launcher leaves the list where it was scrolled to, which is no good once it begins with another day.
         String topKey = scopedKey(KEY_TOP_DAY, appWidgetId);
-        long top = selectedDay(context, appWidgetId, LocalDate.now()).toEpochDay();
+        LocalDate nowDay = LocalDate.now();
+        long top = isAgendaOnly(context, appWidgetId)
+                ? nowDay.toEpochDay()
+                : selectedDay(context, appWidgetId, nowDay).toEpochDay();
         boolean toTop = prefs(context).getLong(topKey, Long.MIN_VALUE) != top;
         if (toTop) prefs(context).edit().putLong(topKey, top).apply();
         if (sizes.size() == 1) return buildViews(context, appWidgetId, sizes.get(0), toTop);
@@ -680,73 +749,89 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
     private static RemoteViews buildViews(Context context, int appWidgetId, SizeF size, boolean toTop) {
         ZoneId zone = ZoneId.systemDefault();
         LocalDate today = LocalDate.now(zone);
-        LocalDate selected = selectedDay(context, appWidgetId, today);
-        int shown = shownMonth(context, appWidgetId, selected);
-        LocalDate monthStart = LocalDate.of(Math.floorDiv(shown, 12), Math.floorMod(shown, 12) + 1, 1);
-        boolean selectedShown = monthStart.equals(selected.withDayOfMonth(1));
+        boolean agendaOnly = isAgendaOnly(context, appWidgetId);
+        LocalDate selected = agendaOnly ? today : selectedDay(context, appWidgetId, today);
+        LocalDate monthStart;
+        boolean selectedShown;
+        if (agendaOnly) {
+            monthStart = today.withDayOfMonth(1);
+            selectedShown = true;
+        } else {
+            int shown = shownMonth(context, appWidgetId, selected);
+            monthStart = LocalDate.of(Math.floorDiv(shown, 12), Math.floorMod(shown, 12) + 1, 1);
+            selectedShown = monthStart.equals(selected.withDayOfMonth(1));
+        }
         boolean mono = AppPrefs.isMonochromeMode(context);
 
-        RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_calendar);
+        RemoteViews views = new RemoteViews(context.getPackageName(),
+                agendaOnly ? R.layout.widget_agenda_only : R.layout.widget_calendar);
         views.setInt(android.R.id.background, "setBackgroundResource",
                 mono ? R.drawable.widget_bg_mono : R.drawable.widget_bg);
         views.setImageViewResource(R.id.add, mono ? R.drawable.fab_plus_mono : R.drawable.fab_plus);
         views.setInt(R.id.add, "setBackgroundResource", mono ? R.drawable.fab_edge_mono : R.drawable.fab_edge);
-        float side = monthPanelSide(size);
-        views.setViewLayoutWidth(R.id.month_panel, side, TypedValue.COMPLEX_UNIT_DIP);
-        // The card's 10dp top margin is part of the panel.
-        float panelH = Math.min(side, size.getHeight() - 20f);
-        views.setViewLayoutHeight(R.id.month_panel, panelH + 10f, TypedValue.COMPLEX_UNIT_DIP);
-        views.setViewVisibility(R.id.week_title, side >= 155f ? View.VISIBLE : View.GONE);
-        // Header 25dp, then seven rows: shrink the numbers on low widgets instead of cutting them off.
-        float dayText = Math.max(6f, Math.min(12f, (panelH - 25f) / 7f * 0.84f));
-        views.setTextViewText(R.id.month_title, context.getString(R.string.month_title, monthStart.getMonthValue()));
-        views.setColor(R.id.month_title, "setTextColor", mono ? R.color.text_primary : R.color.accent);
-        views.setTextViewText(R.id.week_title, selectedShown
-                ? context.getString(R.string.week_title, weekNumber(selected))
-                : context.getString(R.string.year_title, monthStart.getYear()));
-        views.setOnClickPendingIntent(R.id.month_prev, monthIntent(context, appWidgetId, -1));
-        views.setOnClickPendingIntent(R.id.month_next, monthIntent(context, appWidgetId, 1));
 
-        Intent todayIntent = new Intent(context, CalendarWidgetProvider.class)
-                .setAction(ACTION_TODAY)
-                .setData(Uri.parse("calwidget://today/" + appWidgetId));
-        views.setOnClickPendingIntent(R.id.month_header, broadcast(context, todayIntent));
+        float headerW;
+        if (agendaOnly) {
+            headerW = Math.max(80f, size.getWidth() - 22f - 28f);
+        } else {
+            float side = monthPanelSide(size);
+            views.setViewLayoutWidth(R.id.month_panel, side, TypedValue.COMPLEX_UNIT_DIP);
+            // The card's 10dp top margin is part of the panel.
+            float panelH = Math.min(side, size.getHeight() - 20f);
+            views.setViewLayoutHeight(R.id.month_panel, panelH + 10f, TypedValue.COMPLEX_UNIT_DIP);
+            views.setViewVisibility(R.id.week_title, side >= 155f ? View.VISIBLE : View.GONE);
+            // Header 25dp, then seven rows: shrink the numbers on low widgets instead of cutting them off.
+            float dayText = Math.max(6f, Math.min(12f, (panelH - 25f) / 7f * 0.84f));
+            views.setTextViewText(R.id.month_title, context.getString(R.string.month_title, monthStart.getMonthValue()));
+            views.setColor(R.id.month_title, "setTextColor", mono ? R.color.text_primary : R.color.accent);
+            views.setTextViewText(R.id.week_title, selectedShown
+                    ? context.getString(R.string.week_title, weekNumber(selected))
+                    : context.getString(R.string.year_title, monthStart.getYear()));
+            views.setOnClickPendingIntent(R.id.month_prev, monthIntent(context, appWidgetId, -1));
+            views.setOnClickPendingIntent(R.id.month_next, monthIntent(context, appWidgetId, 1));
 
-        LocalDate gridStart = monthStart
-                .with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY));
+            Intent todayIntent = new Intent(context, CalendarWidgetProvider.class)
+                    .setAction(ACTION_TODAY)
+                    .setData(Uri.parse("calwidget://today/" + appWidgetId));
+            views.setOnClickPendingIntent(R.id.month_header, broadcast(context, todayIntent));
 
-        for (int row = 0; row < 6; row++) {
-            views.setTextViewTextSize(WEEK_IDS[row], TypedValue.COMPLEX_UNIT_DIP, Math.min(9f, dayText));
-            views.setTextViewText(WEEK_IDS[row], String.valueOf(weekNumber(gridStart.plusDays(row * 7L))));
-        }
+            LocalDate gridStart = monthStart
+                    .with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY));
 
-        for (int i = 0; i < 42; i++) {
-            LocalDate d = gridStart.plusDays(i);
-            int cellId = DAY_IDS[i];
-            views.setTextViewTextSize(cellId, TypedValue.COMPLEX_UNIT_DIP, dayText);
-            views.setTextViewText(cellId, String.valueOf(d.getDayOfMonth()));
-
-            int textColorRes;
-            if (d.equals(selected)) {
-                textColorRes = mono ? R.color.widget_bg : R.color.on_accent;
-                views.setInt(cellId, "setBackgroundResource",
-                        mono ? R.drawable.day_selected_mono : R.drawable.day_selected);
-            } else {
-                views.setInt(cellId, "setBackgroundResource", 0);
-                if (d.equals(today)) {
-                    textColorRes = mono ? R.color.text_primary : R.color.accent;
-                } else if (d.getMonth() == monthStart.getMonth()) {
-                    textColorRes = R.color.text_primary;
-                } else {
-                    textColorRes = R.color.text_dim;
-                }
+            for (int row = 0; row < 6; row++) {
+                views.setTextViewTextSize(WEEK_IDS[row], TypedValue.COMPLEX_UNIT_DIP, Math.min(9f, dayText));
+                views.setTextViewText(WEEK_IDS[row], String.valueOf(weekNumber(gridStart.plusDays(row * 7L))));
             }
-            views.setColor(cellId, "setTextColor", textColorRes);
 
-            Intent selIntent = new Intent(context, CalendarWidgetProvider.class)
-                    .setAction(ACTION_SELECT)
-                    .setData(Uri.parse("calwidget://select/" + appWidgetId + "/" + d.toEpochDay()));
-            views.setOnClickPendingIntent(cellId, broadcast(context, selIntent));
+            for (int i = 0; i < 42; i++) {
+                LocalDate d = gridStart.plusDays(i);
+                int cellId = DAY_IDS[i];
+                views.setTextViewTextSize(cellId, TypedValue.COMPLEX_UNIT_DIP, dayText);
+                views.setTextViewText(cellId, String.valueOf(d.getDayOfMonth()));
+
+                int textColorRes;
+                if (d.equals(selected)) {
+                    textColorRes = mono ? R.color.widget_bg : R.color.on_accent;
+                    views.setInt(cellId, "setBackgroundResource",
+                            mono ? R.drawable.day_selected_mono : R.drawable.day_selected);
+                } else {
+                    views.setInt(cellId, "setBackgroundResource", 0);
+                    if (d.equals(today)) {
+                        textColorRes = mono ? R.color.text_primary : R.color.accent;
+                    } else if (d.getMonth() == monthStart.getMonth()) {
+                        textColorRes = R.color.text_primary;
+                    } else {
+                        textColorRes = R.color.text_dim;
+                    }
+                }
+                views.setColor(cellId, "setTextColor", textColorRes);
+
+                Intent selIntent = new Intent(context, CalendarWidgetProvider.class)
+                        .setAction(ACTION_SELECT)
+                        .setData(Uri.parse("calwidget://select/" + appWidgetId + "/" + d.toEpochDay()));
+                views.setOnClickPendingIntent(cellId, broadcast(context, selIntent));
+            }
+            headerW = size.getWidth() - 20f - side - 12f - 28f;
         }
 
         views.setTextViewText(R.id.weekday_title, WEEKDAYS[selected.getDayOfWeek().getValue() - 1]);
@@ -754,7 +839,6 @@ public class CalendarWidgetProvider extends AppWidgetProvider {
                 ? context.getString(R.string.day_title, selected.getDayOfMonth())
                 : context.getString(R.string.month_day_title, selected.getMonthValue(), selected.getDayOfMonth()));
         views.setColor(R.id.day_title, "setTextColor", mono ? R.color.text_primary : R.color.accent);
-        float headerW = size.getWidth() - 20f - side - 12f - 28f;
         float headerText = dateSize(headerW, !selectedShown);
         views.setTextViewTextSize(R.id.weekday_title, TypedValue.COMPLEX_UNIT_DIP, headerText);
         views.setTextViewTextSize(R.id.day_title, TypedValue.COMPLEX_UNIT_DIP, headerText);
