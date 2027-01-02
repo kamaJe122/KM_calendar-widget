@@ -17,13 +17,89 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Builds shareable links / plain text for one event. Read-only: never writes to any calendar source. */
+/** Builds shareable links / plain text for one event (including multi-time tentative events). Read-only. */
 final class EventShareHelper {
+
+    /** One candidate time of a tentative event, with its optional source link (Notion page or Google event). */
+    static final class Candidate {
+        final LocalDate startDate;
+        final LocalDate endDate;
+        final LocalTime startTime;
+        final LocalTime endTime;
+        final boolean showEnd;
+        String originLink;
+
+        Candidate(LocalDate startDate, LocalDate endDate, LocalTime startTime, LocalTime endTime,
+                  boolean showEnd, String originLink) {
+            this.startDate = startDate;
+            this.endDate = endDate;
+            this.startTime = startTime;
+            this.endTime = endTime;
+            this.showEnd = showEnd;
+            this.originLink = clean(originLink);
+        }
+
+        static Candidate of(TentativeBox.Slot slot, boolean showEnd, String originLink) {
+            return new Candidate(slot.start.toLocalDate(), slot.end.toLocalDate(),
+                    slot.start.toLocalTime(), slot.end.toLocalTime(), showEnd, originLink);
+        }
+
+        Snapshot asSnapshot(Snapshot base) {
+            Snapshot s = new Snapshot();
+            s.title = base.title;
+            s.location = base.location;
+            s.description = base.description;
+            s.allDay = base.allDay;
+            s.tentative = base.tentative;
+            s.showEnd = showEnd;
+            s.startDate = startDate;
+            s.endDate = endDate;
+            s.startTime = startTime;
+            s.endTime = endTime;
+            return s;
+        }
+
+        boolean sameTime(Candidate other, boolean allDay) {
+            if (!startDate.equals(other.startDate) || !endDate.equals(other.endDate)) return false;
+            if (allDay) return true;
+            if (!startTime.equals(other.startTime) || showEnd != other.showEnd) return false;
+            return !showEnd || endTime.equals(other.endTime);
+        }
+
+        static List<Candidate> sortAndDedupe(List<Candidate> raw, boolean allDay) {
+            List<Candidate> sorted = new ArrayList<>(raw);
+            sorted.sort(Comparator
+                    .comparing((Candidate c) -> c.startDate)
+                    .thenComparing(c -> allDay ? LocalTime.MIN : c.startTime)
+                    .thenComparing(c -> c.endDate)
+                    .thenComparing(c -> allDay || !c.showEnd ? LocalTime.MIN : c.endTime));
+            List<Candidate> out = new ArrayList<>();
+            for (Candidate c : sorted) {
+                Candidate dup = null;
+                for (Candidate prev : out) {
+                    if (prev.sameTime(c, allDay)) {
+                        dup = prev;
+                        break;
+                    }
+                }
+                if (dup == null) {
+                    out.add(c);
+                } else if (dup.originLink.isEmpty() && !c.originLink.isEmpty()) {
+                    dup.originLink = c.originLink;
+                }
+            }
+            return out;
+        }
+    }
 
     /** What is currently shown in the editor, independent of the event's source. */
     static final class Snapshot {
@@ -31,12 +107,15 @@ final class EventShareHelper {
         String location = "";
         String description = "";
         boolean allDay;
+        boolean tentative;
         /** False when the source has no end time, so none is invented in the shared text. */
         boolean showEnd = true;
         LocalDate startDate;
         LocalDate endDate;
         LocalTime startTime;
         LocalTime endTime;
+        /** Chronologically sorted candidate times when {@link #tentative} is true. */
+        List<Candidate> candidates = new ArrayList<>();
     }
 
     private static final String[] DOW = {"一", "二", "三", "四", "五", "六", "日"};
@@ -51,13 +130,75 @@ final class EventShareHelper {
             "<a\\s[^>]*?href\\s*=\\s*[\"']([^\"']+)[\"'][^>]*>(.*?)</a>",
             Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
+    static List<Candidate> effectiveCandidates(Snapshot s, String fallbackOriginLink) {
+        if (!s.candidates.isEmpty()) return s.candidates;
+        return Collections.singletonList(new Candidate(
+                s.startDate, s.endDate, s.startTime, s.endTime, s.showEnd, fallbackOriginLink));
+    }
+
+    private static boolean needsYearInCompactList(List<Candidate> list, ZoneId zone) {
+        int curYear = LocalDate.now(zone).getYear();
+        for (Candidate c : list) {
+            if (c.startDate.getYear() != curYear || c.endDate.getYear() != curYear) return true;
+        }
+        return false;
+    }
+
+    /** Compact preview lines of all tentative candidates for the share dialog header. */
+    static String buildCandidatePreviewLines(Snapshot s, ZoneId zone) {
+        List<Candidate> list = effectiveCandidates(s, "");
+        boolean showYear = needsYearInCompactList(list, zone);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < list.size(); i++) {
+            if (i > 0) sb.append("\n");
+            if (list.size() > 1) sb.append(i + 1).append(". ");
+            else sb.append("・");
+            sb.append(formatCandidateWhen(list.get(i), s.allDay, showYear));
+        }
+        return sb.toString();
+    }
+
+    /** Ready-to-send confirmation / poll message asking recipients which tentative time works. */
+    static String buildConfirmRequestText(Snapshot s, ZoneId zone) {
+        List<Candidate> list = effectiveCandidates(s, "");
+        boolean showYear = needsYearInCompactList(list, zone);
+        StringBuilder sb = new StringBuilder("【待確認時間】").append(baseTitle(s));
+        if (list.size() > 1) {
+            sb.append("\n目前有以下 ").append(list.size()).append(" 個暫定時間，再請協助確認哪個時段方便：");
+            for (int i = 0; i < list.size(); i++) {
+                sb.append("\n").append(i + 1).append(". ")
+                        .append(formatCandidateWhen(list.get(i), s.allDay, showYear));
+            }
+        } else {
+            sb.append("\n想請您協助確認以下暫定時間是否方便：");
+            sb.append("\n・").append(formatCandidateWhen(list.get(0), s.allDay, showYear));
+        }
+        String loc = clean(s.location);
+        if (!loc.isEmpty()) sb.append("\n地點：").append(loc);
+        return sb.toString();
+    }
+
     static String buildPlainText(Snapshot s) {
         return buildPlainText(s, true, true);
     }
 
     static String buildPlainText(Snapshot s, boolean withNote, boolean withPlace) {
         StringBuilder sb = new StringBuilder(displayTitle(s));
-        sb.append("\n時間：").append(formatWhen(s));
+        if (s.tentative) {
+            List<Candidate> list = effectiveCandidates(s, "");
+            if (list.size() > 1) {
+                sb.append("\n暫定時間（共 ").append(list.size()).append(" 個，待確認）：");
+                for (int i = 0; i < list.size(); i++) {
+                    sb.append("\n").append(i + 1).append(". ")
+                            .append(formatCandidateWhen(list.get(i), s.allDay, true));
+                }
+            } else {
+                sb.append("\n暫定時間（待確認）：")
+                        .append(formatCandidateWhen(list.get(0), s.allDay, true));
+            }
+        } else {
+            sb.append("\n時間：").append(formatWhen(s));
+        }
         String loc = clean(s.location);
         if (withPlace && !loc.isEmpty()) sb.append("\n地點：").append(loc);
         String desc = withNote ? stripHtml(s.description) : "";
@@ -77,6 +218,18 @@ final class EventShareHelper {
         start += formatTime(s.startTime);
         if (!s.showEnd) return start;
         return start + " – " + (sameDay ? "" : end) + formatTime(s.endTime);
+    }
+
+    static String formatCandidateWhen(Candidate c, boolean allDay, boolean withStartYear) {
+        boolean sameDay = !c.endDate.isAfter(c.startDate);
+        String start = formatDate(c.startDate, withStartYear);
+        String end = sameDay ? "" : formatDate(c.endDate, c.endDate.getYear() != c.startDate.getYear());
+        if (allDay) {
+            return start + (sameDay ? "" : " – " + end) + "全天";
+        }
+        start += formatTime(c.startTime);
+        if (!c.showEnd) return start;
+        return start + " – " + (sameDay ? "" : end) + formatTime(c.endTime);
     }
 
     /** Google Calendar "add this event" link: anyone can open it, no access to the source is needed. */
@@ -105,6 +258,70 @@ final class EventShareHelper {
             sb.append("&details=").append(Uri.encode(desc));
         }
         return sb.toString();
+    }
+
+    /** Single link for normal events; consolidated per-candidate links for tentative events. */
+    static String buildAddToCalendarShareText(Snapshot s, ZoneId zone) {
+        if (!s.tentative) return buildAddToCalendarLink(s, zone);
+        List<Candidate> list = effectiveCandidates(s, "");
+        if (list.size() == 1) {
+            Candidate c = list.get(0);
+            return "【待確認時間】" + displayTitle(s)
+                    + "\n暫定時間：" + formatCandidateWhen(c, s.allDay, true)
+                    + "\n一鍵加入 Google 日曆：\n" + buildAddToCalendarLink(c.asSnapshot(s), zone);
+        }
+        StringBuilder sb = new StringBuilder("【待確認時間】").append(displayTitle(s));
+        sb.append("\n以下共有 ").append(list.size()).append(" 個暫定時間（待確認），可點選對應連結加入 Google 日曆：");
+        String rawDesc = stripHtml(s.description);
+        for (int i = 0; i < list.size(); i++) {
+            Candidate c = list.get(i);
+            Snapshot cs = c.asSnapshot(s);
+            String tag = "暫定候選時間 " + Tentative.number(i + 1, list.size()) + "（待確認）";
+            cs.description = rawDesc.isEmpty() ? tag : tag + "\n" + rawDesc;
+            sb.append("\n\n").append(i + 1).append(". ")
+                    .append(formatCandidateWhen(c, s.allDay, true))
+                    .append("\n").append(buildAddToCalendarLink(cs, zone));
+        }
+        return sb.toString();
+    }
+
+    static boolean hasAnyOriginLink(Snapshot s, String fallbackOriginLink) {
+        if (!TextUtils.isEmpty(fallbackOriginLink)) return true;
+        for (Candidate c : s.candidates) {
+            if (!c.originLink.isEmpty()) return true;
+        }
+        return false;
+    }
+
+    /** Single origin link for normal events; consolidated per-candidate origin links for tentative events. */
+    static String buildOriginLinksShareText(Snapshot s, String fallbackOriginLink, boolean notion) {
+        if (!s.tentative) return fallbackOriginLink;
+        List<Candidate> list = effectiveCandidates(s, fallbackOriginLink);
+        if (list.size() == 1) {
+            String link = !list.get(0).originLink.isEmpty() ? list.get(0).originLink : fallbackOriginLink;
+            return "【待確認時間】" + displayTitle(s)
+                    + "\n暫定時間：" + formatCandidateWhen(list.get(0), s.allDay, true)
+                    + "\n" + (notion ? "Notion 頁面連結：" : "Google 日曆活動連結：") + "\n" + link;
+        }
+        StringBuilder sb = new StringBuilder("【待確認時間】").append(displayTitle(s));
+        sb.append("\n暫定時間與").append(notion ? " Notion 頁面" : " Google 活動")
+                .append("連結（共 ").append(list.size()).append(" 個，待確認）：");
+        for (int i = 0; i < list.size(); i++) {
+            Candidate c = list.get(i);
+            sb.append("\n\n").append(i + 1).append(". ")
+                    .append(formatCandidateWhen(c, s.allDay, true))
+                    .append("\n")
+                    .append(!c.originLink.isEmpty() ? c.originLink : "（尚未儲存，儲存後即產生連結）");
+        }
+        return sb.toString();
+    }
+
+    static String originLink(Context context, CalendarEvent ev, CalendarDataRepository.SystemEventMeta meta) {
+        if (ev == null) return "";
+        if (ev.isNotion()) return notionPageLink(ev);
+        CalendarDataRepository.SystemEventMeta m = meta != null ? meta
+                : CalendarDataRepository.inspectSystemEvent(context, ev.eventId);
+        return googleEventLink(context, ev, m);
     }
 
     static String notionPageLink(CalendarEvent ev) {
@@ -154,7 +371,13 @@ final class EventShareHelper {
         return Intent.createChooser(send, "分享行程");
     }
 
+    static String baseTitle(Snapshot s) {
+        String t = Tentative.strip(clean(s.title));
+        return t.isEmpty() ? "（無標題）" : t;
+    }
+
     static String displayTitle(Snapshot s) {
+        if (s.tentative) return Tentative.add(baseTitle(s));
         String t = clean(s.title);
         return t.isEmpty() ? "（無標題）" : t;
     }

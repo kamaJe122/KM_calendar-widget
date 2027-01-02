@@ -21,6 +21,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import android.app.TimePickerDialog;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ContentUris;
 import android.content.Context;
 import android.content.Intent;
@@ -810,6 +812,7 @@ public final class CalendarDialogs {
         final Button[] saveButton = new Button[1];
         final java.util.function.BooleanSupplier saving = () -> !saveButton[0].isEnabled();
         final Runnable[] deleteRef = new Runnable[1];
+        final Runnable[] shareRef = new Runnable[1];
         /** Saved, but its other times are still on their way; the form may be closed without a question. */
         final boolean[] finishing = {false};
         final TentativeBox box = readOnly || !Features.on(activity, Features.TENTATIVE) ? null : new TentativeBox(
@@ -864,6 +867,11 @@ public final class CalendarDialogs {
                     @Override
                     public void delete(CalendarEvent other, Runnable gone, Runnable back) {
                         TentativeActions.delete(activity, other, gone, back, callbacks);
+                    }
+
+                    @Override
+                    public void share() {
+                        if (shareRef[0] != null) shareRef[0].run();
                     }
                 });
 
@@ -932,7 +940,8 @@ public final class CalendarDialogs {
         applyRipple(shareBtn, true);
         shareBtn.setContentDescription("分享");
         shareBtn.setTooltipText("分享");
-        if (isEdit) topBar.addView(shareBtn);
+        shareBtn.setVisibility(isEdit || (box != null && box.isOn()) ? View.VISIBLE : View.GONE);
+        topBar.addView(shareBtn);
 
         View deleteBtn = new LineIconView(activity, LineIconView.TRASH, palette.textPrimary);
         deleteBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(activity, 42), dp(activity, 42)));
@@ -2120,6 +2129,7 @@ public final class CalendarDialogs {
             }
             box.tag.setVisibility(box.isOn() && !Tentative.has(titleInput.getText().toString())
                     ? View.VISIBLE : View.GONE);
+            shareBtn.setVisibility(isEdit || box.isOn() ? View.VISIBLE : View.GONE);
             renderColorPicker[0].run();
             renderReminders[0].run();
             refreshTime.run();
@@ -2594,28 +2604,49 @@ public final class CalendarDialogs {
             });
         }
 
-        // ---- Share (link / plain text of what the editor currently shows)
-        if (isEdit) {
-            shareBtn.setOnClickListener(v -> {
-                EventShareHelper.Snapshot snap = new EventShareHelper.Snapshot();
-                String curTitle = fullTitle.get();
-                snap.title = !curTitle.isEmpty() ? curTitle : existingEvent.title;
-                snap.location = locInput.getText().toString();
-                snap.description = descInput.getText().toString();
-                snap.allDay = allDay[0];
-                snap.startDate = startDate[0];
-                snap.endDate = endDate[0];
-                snap.startTime = startTime[0];
-                snap.endTime = endTime[0];
-                // The editor fills in +1h when the source has no end time; don't share that as a fact.
-                snap.showEnd = existingEvent.hasExplicitEnd || !endDate[0].atTime(endTime[0])
-                        .equals(startDate[0].atTime(startTime[0]).plusHours(1));
-                String originLink = editingNotion
-                        ? EventShareHelper.notionPageLink(existingEvent)
-                        : EventShareHelper.googleEventLink(activity, existingEvent, sysMeta);
-                showShareDialog(activity, palette, snap, editingNotion, originLink, zone);
-            });
-        }
+        // ---- Share (link / plain text of what the editor currently shows, consolidating all tentative times)
+        shareRef[0] = () -> {
+            EventShareHelper.Snapshot snap = new EventShareHelper.Snapshot();
+            String curTitle = fullTitle.get();
+            snap.title = !curTitle.isEmpty() ? curTitle : (isEdit ? existingEvent.title : "");
+            snap.location = locInput.getText().toString();
+            snap.description = descInput.getText().toString();
+            snap.allDay = allDay[0];
+            snap.startDate = startDate[0];
+            snap.endDate = endDate[0];
+            snap.startTime = startTime[0];
+            snap.endTime = endTime[0];
+            // The editor fills in +1h when the source has no end time; don't share that as a fact.
+            snap.showEnd = !isEdit || existingEvent.hasExplicitEnd || !endDate[0].atTime(endTime[0])
+                    .equals(startDate[0].atTime(startTime[0]).plusHours(1));
+            boolean isTentative = box != null ? box.isOn()
+                    : (Tentative.isOn(activity) && Tentative.has(snap.title));
+            snap.tentative = isTentative;
+            String originLink = !isEdit ? "" : (editingNotion
+                    ? EventShareHelper.notionPageLink(existingEvent)
+                    : EventShareHelper.googleEventLink(activity, existingEvent, sysMeta));
+            if (isTentative) {
+                if (box != null) {
+                    snap.candidates = box.candidatesForShare(activity, originLink, snap.showEnd);
+                } else {
+                    List<EventShareHelper.Candidate> raw = new ArrayList<>();
+                    raw.add(new EventShareHelper.Candidate(
+                            snap.startDate, snap.endDate, snap.startTime, snap.endTime, snap.showEnd, originLink));
+                    if (isEdit) {
+                        for (CalendarEvent sib : Tentative.siblings(activity, RecentEdits.keyOf(existingEvent))) {
+                            TentativeBox.Slot sl = TentativeBox.Slot.of(sib);
+                            raw.add(EventShareHelper.Candidate.of(sl,
+                                    sib.allDay || sib.hasExplicitEnd,
+                                    EventShareHelper.originLink(activity, sib, null)));
+                        }
+                    }
+                    snap.candidates = EventShareHelper.Candidate.sortAndDedupe(raw, snap.allDay);
+                }
+            }
+            boolean shareNotion = isEdit ? editingNotion : targetNotion[0];
+            showShareDialog(activity, palette, snap, shareNotion, originLink, zone);
+        };
+        shareBtn.setOnClickListener(v -> shareRef[0].run());
 
         // ---- Delete (scope aware for recurring Google events)
         deleteRef[0] = deleteBtn::performClick;
@@ -4239,32 +4270,104 @@ public final class CalendarDialogs {
             EventShareHelper.Snapshot snap, boolean notion, String originLink, ZoneId zone) {
         LinearLayout list = new LinearLayout(activity);
         list.setOrientation(LinearLayout.VERTICAL);
-        list.setPadding(dp(activity, 10), dp(activity, 8), dp(activity, 10), 0);
+        list.setPadding(dp(activity, 10), dp(activity, 8), dp(activity, 10), dp(activity, 4));
+        ScrollView scroll = new ScrollView(activity);
+        scroll.addView(list, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        int n = snap.tentative ? EventShareHelper.effectiveCandidates(snap, originLink).size() : 1;
+        String dialogTitle = !snap.tentative ? "分享行程"
+                : n > 1 ? "分享暫定行程（共 " + n + " 個候選時間）" : "分享暫定行程";
         AlertDialog dialog = new AlertDialog.Builder(activity, AppTheme.dialogTheme(activity))
-                .setTitle("分享行程")
-                .setView(list)
+                .setTitle(dialogTitle)
+                .setView(scroll)
                 .setNegativeButton("取消", null)
                 .create();
-        addShareRow(activity, palette, dialog, list, LineIconView.CALENDAR, "「加入行事曆」連結",
-                "任何人都能打開，一鍵加進自己的 Google 日曆",
-                snap, EventShareHelper.buildAddToCalendarLink(snap, zone));
-        if (!TextUtils.isEmpty(originLink)) {
-            addShareRow(activity, palette, dialog, list, LineIconView.LINK,
-                    notion ? "Notion 原始頁面連結" : "Google 原始活動連結",
-                    notion ? "對方需要有這個 Notion 頁面的權限" : "對方需要有這個日曆的檢視權限",
-                    snap, originLink);
+
+        if (snap.tentative) {
+            LinearLayout preview = new LinearLayout(activity);
+            preview.setOrientation(LinearLayout.VERTICAL);
+            preview.setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10));
+            preview.setBackground(roundedBg(AppTheme.blend(palette.selectedStroke,
+                    palette.chipBg, palette.isDark ? 0.18f : 0.10f), dp(activity, 12)));
+            TextView head = new TextView(activity);
+            head.setText(n > 1
+                    ? "已自動統整全部 " + n + " 個暫定時間（依時間排序）："
+                    : "暫定時間（待確認）：");
+            head.setTextSize(12.5f);
+            head.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            head.setTextColor(palette.isMonochrome ? palette.textPrimary : palette.selectedStroke);
+            preview.addView(head);
+            TextView times = new TextView(activity);
+            times.setText(EventShareHelper.buildCandidatePreviewLines(snap, zone));
+            times.setTextSize(13.5f);
+            times.setTextColor(palette.textPrimary);
+            times.setLineSpacing(dp(activity, 2), 1.0f);
+            times.setPadding(0, dp(activity, 4), 0, 0);
+            preview.addView(times);
+            LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            pLp.setMargins(dp(activity, 4), 0, dp(activity, 4), dp(activity, 6));
+            list.addView(preview, pLp);
+
+            addShareRow(activity, palette, dialog, list, LineIconView.HOLD,
+                    "快速詢問確認（聊天室推薦）",
+                    n > 1 ? "附詢問語＋編號列出全部 " + n + " 個暫定時間，方便對方直接回覆號碼"
+                            : "附詢問語＋暫定時間，方便傳訊息請對方回覆確認",
+                    snap, EventShareHelper.buildConfirmRequestText(snap, zone));
+            addShareRow(activity, palette, dialog, list, LineIconView.NOTE,
+                    "純文字（完整資訊）",
+                    n > 1 ? "統整標題、全部 " + n + " 個暫定時間、地點與說明"
+                            : "標題、暫定時間、地點與說明，適合貼到群組或信件",
+                    snap, EventShareHelper.buildPlainText(snap));
+            if (!TextUtils.isEmpty(EventShareHelper.toPlainText(snap.description))) {
+                addShareRow(activity, palette, dialog, list, LineIconView.NOTE,
+                        "純文字，不含備註",
+                        n > 1 ? "統整標題、全部 " + n + " 個暫定時間與地點，隱藏內部備註"
+                                : "只有標題、暫定時間與地點，內部備註不會給出去",
+                        snap, EventShareHelper.buildPlainText(snap, false, true));
+            }
+            addShareRow(activity, palette, dialog, list, LineIconView.CLOCK,
+                    "精簡清單",
+                    n > 1 ? "只有標題與全部 " + n + " 個暫定時間清單，最簡潔"
+                            : "只有標題與暫定時間，最簡潔",
+                    snap, EventShareHelper.buildPlainText(snap, false, false));
+            addShareRow(activity, palette, dialog, list, LineIconView.CALENDAR,
+                    "「加入行事曆」連結",
+                    n > 1 ? "統整全部 " + n + " 個暫定時間，每個時段皆附一鍵加入 Google 日曆連結"
+                            : "任何人都能打開，一鍵把此暫定時間加進 Google 日曆",
+                    snap, EventShareHelper.buildAddToCalendarShareText(snap, zone));
+            if (EventShareHelper.hasAnyOriginLink(snap, originLink)) {
+                addShareRow(activity, palette, dialog, list, LineIconView.LINK,
+                        notion ? "Notion 原始頁面連結" : "Google 原始活動連結",
+                        notion ? (n > 1 ? "統整各暫定時間與對應的 Notion 頁面連結（需頁面權限）"
+                                : "附上暫定時間與 Notion 原始頁面連結（需頁面權限）")
+                                : (n > 1 ? "統整各暫定時間與對應的 Google 活動連結（需檢視權限）"
+                                : "附上暫定時間與 Google 原始活動連結（需檢視權限）"),
+                        snap, EventShareHelper.buildOriginLinksShareText(snap, originLink, notion));
+            }
+        } else {
+            addShareRow(activity, palette, dialog, list, LineIconView.CALENDAR, "「加入行事曆」連結",
+                    "任何人都能打開，一鍵加進自己的 Google 日曆",
+                    snap, EventShareHelper.buildAddToCalendarLink(snap, zone));
+            if (!TextUtils.isEmpty(originLink)) {
+                addShareRow(activity, palette, dialog, list, LineIconView.LINK,
+                        notion ? "Notion 原始頁面連結" : "Google 原始活動連結",
+                        notion ? "對方需要有這個 Notion 頁面的權限" : "對方需要有這個日曆的檢視權限",
+                        snap, originLink);
+            }
+            addShareRow(activity, palette, dialog, list, LineIconView.NOTE, "純文字",
+                    "標題、時間、地點與說明，適合貼到聊天室",
+                    snap, EventShareHelper.buildPlainText(snap));
+            if (!TextUtils.isEmpty(EventShareHelper.toPlainText(snap.description))) {
+                addShareRow(activity, palette, dialog, list, LineIconView.NOTE, "純文字，不含備註",
+                        "只有標題、時間、地點，內部備註不會給出去",
+                        snap, EventShareHelper.buildPlainText(snap, false, true));
+            }
+            addShareRow(activity, palette, dialog, list, LineIconView.CLOCK, "精簡版",
+                    "只有標題和時間，適合給家人看",
+                    snap, EventShareHelper.buildPlainText(snap, false, false));
         }
-        addShareRow(activity, palette, dialog, list, LineIconView.NOTE, "純文字",
-                "標題、時間、地點與說明，適合貼到聊天室",
-                snap, EventShareHelper.buildPlainText(snap));
-        if (!TextUtils.isEmpty(EventShareHelper.toPlainText(snap.description))) {
-            addShareRow(activity, palette, dialog, list, LineIconView.NOTE, "純文字，不含備註",
-                    "只有標題、時間、地點，內部備註不會給出去",
-                    snap, EventShareHelper.buildPlainText(snap, false, true));
-        }
-        addShareRow(activity, palette, dialog, list, LineIconView.CLOCK, "精簡版",
-                "只有標題和時間，適合給家人看",
-                snap, EventShareHelper.buildPlainText(snap, false, false));
         dialog.show();
     }
 
@@ -4274,7 +4377,7 @@ public final class CalendarDialogs {
         LinearLayout row = new LinearLayout(activity);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(activity, 4), dp(activity, 10), dp(activity, 12), dp(activity, 10));
+        row.setPadding(dp(activity, 4), dp(activity, 10), dp(activity, 4), dp(activity, 10));
         applyRipple(row, false);
         row.addView(new LineIconView(activity, icon, palette.textPrimary),
                 new LinearLayout.LayoutParams(dp(activity, 42), dp(activity, 42)));
@@ -4296,6 +4399,24 @@ public final class CalendarDialogs {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         colLp.setMarginStart(dp(activity, 6));
         row.addView(col, colLp);
+
+        View copyIcon = new LineIconView(activity, LineIconView.COPY, palette.textSecondary);
+        LinearLayout.LayoutParams copyLp = new LinearLayout.LayoutParams(dp(activity, 38), dp(activity, 38));
+        copyLp.setMarginStart(dp(activity, 4));
+        copyIcon.setLayoutParams(copyLp);
+        applyRipple(copyIcon, true);
+        copyIcon.setContentDescription("直接複製「" + title + "」");
+        copyIcon.setTooltipText("直接複製文字");
+        copyIcon.setOnClickListener(v -> {
+            ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText(EventShareHelper.displayTitle(snap), text));
+                Toast.makeText(activity, "📋 已複製「" + title + "」", Toast.LENGTH_SHORT).show();
+            }
+            dialog.dismiss();
+        });
+        row.addView(copyIcon);
+
         row.setOnClickListener(v -> {
             dialog.dismiss();
             activity.startActivity(EventShareHelper.buildShareIntent(

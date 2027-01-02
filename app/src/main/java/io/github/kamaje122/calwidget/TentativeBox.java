@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -140,6 +141,9 @@ final class TentativeBox {
          * @param back runs when it is there again
          */
         void delete(CalendarEvent other, Runnable gone, Runnable back);
+
+        /** Opens the share dialog with all tentative candidate times consolidated. */
+        void share();
     }
 
     private final Activity activity;
@@ -329,6 +333,22 @@ final class TentativeBox {
         return false;
     }
 
+    /** Collects all active candidate times currently in the form, sorted chronologically. */
+    List<EventShareHelper.Candidate> candidatesForShare(Context context, String openOriginLink, boolean openShowEnd) {
+        boolean ad = form.allDay();
+        List<EventShareHelper.Candidate> raw = new ArrayList<>();
+        raw.add(EventShareHelper.Candidate.of(form.time(), ad || openShowEnd, openOriginLink));
+        for (CalendarEvent other : others) {
+            Slot s = timeOf(other);
+            boolean showEnd = ad || isMoved(other) || (other.allDay ? openShowEnd : other.hasExplicitEnd);
+            raw.add(EventShareHelper.Candidate.of(s, showEnd, EventShareHelper.originLink(context, other, null)));
+        }
+        for (Slot s : added) {
+            raw.add(EventShareHelper.Candidate.of(s, ad || openShowEnd, ""));
+        }
+        return EventShareHelper.Candidate.sortAndDedupe(raw, ad);
+    }
+
     // ===================== Painting =====================
 
     void refresh() {
@@ -345,15 +365,39 @@ final class TentativeBox {
                 palette.cardElevated, palette.isDark ? 0.16f : 0.09f), dp(14)));
         list.removeAllViews();
         if (showsTimes()) addTimes();
-        if (on && form.takesMoreTimes() && added.size() + others.size() + 1 < Tentative.MAX_CANDIDATES) {
-            TextView more = CalendarDialogs.makeChipButton(activity, "＋ 再加一個時間", palette.textPrimary,
-                    palette.cardElevated, 16f);
-            more.setMinHeight(dp(46));
-            more.setOnClickListener(v -> pickNew());
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+        if (on) {
+            boolean canAddMore = form.takesMoreTimes() && added.size() + others.size() + 1 < Tentative.MAX_CANDIDATES;
+            int totalCandidates = 1 + others.size() + added.size();
+            LinearLayout btnRow = new LinearLayout(activity);
+            btnRow.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.setMargins(dp(10), dp(4), 0, dp(8));
-            list.addView(more, lp);
+            rowLp.setMargins(dp(10), dp(4), 0, dp(8));
+            if (canAddMore) {
+                TextView more = CalendarDialogs.makeChipButton(activity, "＋ 再加一個時間", palette.textPrimary,
+                        palette.cardElevated, 14.5f);
+                more.setMinHeight(dp(46));
+                more.setSingleLine(true);
+                more.setEllipsize(TextUtils.TruncateAt.END);
+                more.setOnClickListener(v -> pickNew());
+                LinearLayout.LayoutParams moreLp = new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                moreLp.setMarginEnd(dp(8));
+                btnRow.addView(more, moreLp);
+            }
+            String shareLabel = totalCandidates > 1
+                    ? "↗ 分享 " + totalCandidates + " 個時間"
+                    : "↗ 分享暫定時間";
+            TextView share = CalendarDialogs.makeChipButton(activity, shareLabel,
+                    palette.isMonochrome ? palette.textPrimary : palette.selectedStroke,
+                    palette.cardElevated, 14.5f);
+            share.setMinHeight(dp(46));
+            share.setSingleLine(true);
+            share.setEllipsize(TextUtils.TruncateAt.END);
+            share.setOnClickListener(v -> form.share());
+            btnRow.addView(share, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            list.addView(btnRow, rowLp);
         }
         paintSettleBox(color, ink);
     }
